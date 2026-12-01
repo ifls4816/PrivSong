@@ -7,13 +7,14 @@ struct SearchView: View {
     /// Cleared when a search is chosen on the page, so the keyboard steps aside for its results.
     /// Only the keyboard goes: the search stays open with its text and scope.
     @FocusState private var isSearchFocused: Bool
-    /// Whether the search is active. A term chosen from 最近搜索 activates it as typing does, so
-    /// its results come with the same search bar and scope bar as a typed term's.
-    @State private var isSearchPresented = false
     @State private var searchText = ""
     @State private var scope: SearchResultScope = .all
     /// Library artists, albums and completions for the term, matched again on every keystroke.
     @State private var matches = LocalSearchMatches()
+    /// The search `matches` were made for: its term against that library.
+    @State private var matchedRequest: SongSearchRequest?
+    /// Matches the library for a term chosen from 最近搜索 before the term goes in.
+    @State private var recentSearchTask: Task<Void, Never>?
     /// The song search last started; `store.searchResults` belong to it.
     @State private var startedSongSearch: SongSearchRequest?
     /// The term last searched with Return or from 最近搜索. Its suggestions stay hidden so they
@@ -39,7 +40,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        let liveSearch = songSearchRequest
+        let liveSearch = LiveSearch(request: songSearchRequest, isSubmitted: term == submittedTerm)
 
         NavigationStack(path: $path) {
             ZStack {
@@ -62,20 +63,12 @@ struct SearchView: View {
             .navigationDestination(item: $openedSongList) { list in
                 HomeRouteDestination(route: .songList(list))
             }
-            .searchable(text: $searchText, isPresented: $isSearchPresented, placement: .automatic, prompt: "歌曲、专辑、艺人")
+            .searchable(text: $searchText, placement: .automatic, prompt: "歌曲、专辑、艺人")
             .searchFocused($isSearchFocused)
             .searchSuggestions {
                 ForEach(visibleSuggestions) { completion in
                     TermCompletionRow(completion: completion)
                         .searchCompletion(completion.text)
-                }
-            }
-            // Shown whenever the active search has a term. Text put in the field by 最近搜索
-            // isn't typed, so `.onTextEntry` alone left its results without the scope bar.
-            .searchScopes($scope, activation: term.isEmpty ? .onTextEntry : .onSearchPresentation) {
-                ForEach(SearchResultScope.allCases) { scope in
-                    Text(scope.title)
-                        .tag(scope)
                 }
             }
             // Only the scope bar changes the scope, so this ticks for the user's own choice.
@@ -85,7 +78,7 @@ struct SearchView: View {
                 submit(term)
             }
             .task(id: liveSearch) {
-                await updateLiveResults(for: liveSearch)
+                await updateLiveResults(for: liveSearch.request)
             }
         }
         // Reaches every page pushed here, so their links push as views too.
@@ -266,6 +259,25 @@ struct SearchView: View {
             // Not with Reduce Motion: a section arriving slides the ones below it.
             .animation(reduceMotion ? nil : motion, value: sections)
         }
+        .safeAreaBar(edge: .top) {
+            scopeBar
+        }
+    }
+
+    /// 全部, 歌曲, 专辑 and 艺人, over every term's results. The page's own rather than
+    /// `searchScopes`: the system's scope bar only comes up as a term is typed, so a term from
+    /// 最近搜索 or a suggestion got its results without it.
+    private var scopeBar: some View {
+        Picker("搜索范围", selection: $scope) {
+            ForEach(SearchResultScope.allCases) { scope in
+                Text(scope.title)
+                    .tag(scope)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, SearchLayout.horizontalMargin)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     private func artistSection(_ artists: [MusicArtist], isLimited: Bool) -> some View {
@@ -393,12 +405,15 @@ struct SearchView: View {
 
     // MARK: Searching
 
-    /// Matches the library for the term off the main thread and starts the song search
-    /// once typing pauses, so a request isn't sent for every keystroke.
+    /// Matches the library for the term off the main thread, then starts the song search, so the
+    /// best match, artists and albums are in place before the songs arrive below them. A typed
+    /// term waits for typing to pause, so a request isn't sent for every keystroke; a term searched
+    /// with Return or from 最近搜索 doesn't wait.
     private func updateLiveResults(for request: SongSearchRequest) async {
         let term = request.term
         guard !term.isEmpty else {
             matches = LocalSearchMatches()
+            matchedRequest = nil
             submittedTerm = nil
             if startedSongSearch != nil {
                 startedSongSearch = nil
@@ -407,21 +422,34 @@ struct SearchView: View {
             return
         }
 
+        // Coming back from a result reruns this task; the library isn't matched again.
+        if matchedRequest != request {
+            if term != submittedTerm {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            }
+            guard let found = await matchLibrary(for: term) else { return }
+            matches = found
+            matchedRequest = request
+        }
+
+        // Nor is the song search already done.
+        guard startedSongSearch != request else { return }
+        startSongSearch(request)
+    }
+
+    /// The library's artists, albums and completions for the term, or nil if this was cancelled
+    /// first. A large library has thousands of names to compare, so they're compared off the main
+    /// thread.
+    private func matchLibrary(for term: String) async -> LocalSearchMatches? {
         let artists = store.artists
         let albums = store.albums
         let songs = store.songs
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled else { return }
         let scan = Task.detached(priority: .userInitiated) {
             LocalSearchMatches(term: term, artists: artists, albums: albums, songs: songs)
         }
         let found = await awaitCancellably(scan)
-        guard !Task.isCancelled else { return }
-        matches = found
-
-        // Coming back from a result reruns this task; the search already done isn't repeated.
-        guard startedSongSearch != request else { return }
-        startSongSearch(request)
+        return Task.isCancelled ? nil : found
     }
 
     private func startSongSearch(_ request: SongSearchRequest) {
@@ -448,26 +476,41 @@ struct SearchView: View {
         submittedTerm = term
         store.addRecentSearch(term)
         let request = SongSearchRequest(term: term, accountId: store.session?.account.id, libraryVersion: store.libraryVersion)
-        // Return searches now instead of after the typing pause. A search already running or
-        // finished for the term isn't repeated, unless it failed.
+        // Until the library is matched for the term, the live search starts the songs once it
+        // is, without the typing pause (see `LiveSearch`). A search already running or finished
+        // for the term isn't repeated, unless it failed.
+        guard matchedRequest == request else { return }
         if startedSongSearch != request || (!store.isSearching && store.searchErrorMessage != nil) {
             startSongSearch(request)
         }
     }
 
+    /// Matches the library before the term goes in the field, so its results open the way a
+    /// typed term's settle: the best match, artists and albums in place and the songs loading
+    /// below them. Put in at once, the songs came first and were pushed down as the rest arrived.
     private func searchAgain(_ recent: String) {
-        searchText = recent
-        let wasPresented = isSearchPresented
-        isSearchPresented = true
-        submit(recent)
-        if !wasPresented {
-            // Presenting the search focuses its field after this update, so the keyboard is sent
-            // away again once it has, as after Return.
-            DispatchQueue.main.async {
-                dismissKeyboard()
+        dismissKeyboard()
+        let request = SongSearchRequest(term: recent, accountId: store.session?.account.id, libraryVersion: store.libraryVersion)
+        recentSearchTask?.cancel()
+        recentSearchTask = Task {
+            if matchedRequest != request {
+                guard let found = await matchLibrary(for: recent) else { return }
+                matches = found
+                matchedRequest = request
             }
+            // A term typed in the meantime wins over the tap.
+            guard term.isEmpty else { return }
+            searchText = recent
+            submit(recent)
         }
     }
+}
+
+/// What the live search follows: the song search for the term, and whether the term was searched
+/// with Return or from 最近搜索, which ends the typing pause the live search waits through.
+private struct LiveSearch: Equatable {
+    let request: SongSearchRequest
+    let isSubmitted: Bool
 }
 
 // MARK: - Model
