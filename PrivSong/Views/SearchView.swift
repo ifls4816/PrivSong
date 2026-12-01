@@ -7,6 +7,9 @@ struct SearchView: View {
     /// Cleared when a search is chosen on the page, so the keyboard steps aside for its results.
     /// Only the keyboard goes: the search stays open with its text and scope.
     @FocusState private var isSearchFocused: Bool
+    /// Whether the search is active. A term chosen from 最近搜索 activates it as typing does, so
+    /// its results come with the same search bar and scope bar as a typed term's.
+    @State private var isSearchPresented = false
     @State private var searchText = ""
     @State private var scope: SearchResultScope = .all
     /// Library artists, albums and completions for the term, matched again on every keystroke.
@@ -59,7 +62,7 @@ struct SearchView: View {
             .navigationDestination(item: $openedSongList) { list in
                 HomeRouteDestination(route: .songList(list))
             }
-            .searchable(text: $searchText, placement: .automatic, prompt: "歌曲、专辑、艺人")
+            .searchable(text: $searchText, isPresented: $isSearchPresented, placement: .automatic, prompt: "歌曲、专辑、艺人")
             .searchFocused($isSearchFocused)
             .searchSuggestions {
                 ForEach(visibleSuggestions) { completion in
@@ -67,7 +70,9 @@ struct SearchView: View {
                         .searchCompletion(completion.text)
                 }
             }
-            .searchScopes($scope, activation: .onTextEntry) {
+            // Shown whenever the active search has a term. Text put in the field by 最近搜索
+            // isn't typed, so `.onTextEntry` alone left its results without the scope bar.
+            .searchScopes($scope, activation: term.isEmpty ? .onTextEntry : .onSearchPresentation) {
                 ForEach(SearchResultScope.allCases) { scope in
                     Text(scope.title)
                         .tag(scope)
@@ -452,7 +457,16 @@ struct SearchView: View {
 
     private func searchAgain(_ recent: String) {
         searchText = recent
+        let wasPresented = isSearchPresented
+        isSearchPresented = true
         submit(recent)
+        if !wasPresented {
+            // Presenting the search focuses its field after this update, so the keyboard is sent
+            // away again once it has, as after Return.
+            DispatchQueue.main.async {
+                dismissKeyboard()
+            }
+        }
     }
 }
 
