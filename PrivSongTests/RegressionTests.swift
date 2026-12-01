@@ -942,6 +942,12 @@ final class StoreStateTests: XCTestCase {
         store.movePlaylists(fromOffsets: IndexSet(integer: 0), toOffset: 2)
         store.toggleFavorite(song)
         try await waitFor { server.favorites.contains(song.id) }
+        // A playlist whose creation didn't finish, kept as `createRealtimePlaylist` keeps one to
+        // resume, so sign-out is seen to forget it too.
+        environment.defaults.set(
+            ["selection": "p3"],
+            forKey: "\(AccountPreferences.Key.unfinishedPlaylistWrites.rawValue).\(first.account.id)"
+        )
         let firstKeys = AccountPreferences.Key.allCases.map { "\($0.rawValue).\(first.account.id)" }
         for key in firstKeys {
             XCTAssertNotNil(environment.defaults.object(forKey: key), key)
