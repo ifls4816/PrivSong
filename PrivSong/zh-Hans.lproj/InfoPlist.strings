@@ -1,0 +1,3 @@
+CFBundleDisplayName = "私音";
+NSLocalNetworkUsageDescription = "私音需要访问本地网络，才能连接你的 Emby 服务器、读取资料库并播放音乐。";
+NSPhotoLibraryAddUsageDescription = "私音需要把云音乐登录二维码保存到相册，方便你在云音乐中扫码。";

@@ -1,0 +1,3 @@
+CFBundleDisplayName = "PrivSong";
+NSLocalNetworkUsageDescription = "PrivSong connects to your Emby server on the local network to load and play your library.";
+NSPhotoLibraryAddUsageDescription = "PrivSong saves the NetEase Cloud Music login QR code to your photos so you can scan it from the NetEase app.";

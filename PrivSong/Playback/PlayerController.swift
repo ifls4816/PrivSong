@@ -1,0 +1,2727 @@
+import AVFoundation
+import Foundation
+import Network
+import Observation
+import UIKit
+
+struct LyricLine: Identifiable, Hashable, Sendable {
+    let id: Int
+    let time: TimeInterval?
+    let text: String
+}
+
+struct PlaybackQueueEntry: Identifiable {
+    let id: UUID
+    let song: EmbyAudioItem
+}
+
+private let seekBackwardTolerance: TimeInterval = 0.35
+
+private struct RemoteCommandAvailability: Equatable {
+    let canGoNext: Bool
+    let canGoPrevious: Bool
+    let canSeek: Bool
+    let isSpokenAudio: Bool
+    let hasPlayableItem: Bool
+}
+/// Serializes queue snapshot writes and deletes off the main thread while keeping them in order.
+private let queuePersistenceQueue = DispatchQueue(label: "PrivSong.queue-persistence", qos: .utility)
+
+@MainActor
+@Observable
+final class PlaybackTimeline {
+    private(set) var seekTarget: TimeInterval?
+    private(set) var elapsed: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+
+    func updateSeekTarget(_ value: TimeInterval?) {
+        guard seekTarget != value else { return }
+        seekTarget = value
+    }
+
+    func updateElapsed(_ value: TimeInterval) {
+        guard abs(elapsed - value) > 0.01 else { return }
+        elapsed = value
+    }
+
+    func updateDuration(_ value: TimeInterval) {
+        guard abs(duration - value) > 0.05 else { return }
+        duration = value
+    }
+}
+
+@MainActor
+@Observable
+final class PlayerController {
+    private(set) var currentSong: EmbyAudioItem?
+    private(set) var isPlaying = false
+    private(set) var isSeeking = false
+    // Position and duration change on every tick. Views read them from `timeline`, so they're
+    // kept out of observation here and don't re-render everything that reads the player.
+    @ObservationIgnored private(set) var seekTarget: TimeInterval? {
+        didSet { timeline.updateSeekTarget(seekTarget) }
+    }
+    @ObservationIgnored private(set) var elapsed: TimeInterval = 0 {
+        didSet { timeline.updateElapsed(elapsed) }
+    }
+    @ObservationIgnored private(set) var duration: TimeInterval = 0 {
+        didSet { timeline.updateDuration(duration) }
+    }
+    private(set) var upcomingQueueSnapshot: ArraySlice<PlaybackQueueEntry> = []
+    private(set) var lyrics: [LyricLine] = []
+    private(set) var lyricsSongId: String?
+    private(set) var isLoadingLyrics = false
+    /// The last lyrics load for `lyricsSongId` failed (as opposed to finding none), so the next
+    /// time the lyrics panel opens reads them again.
+    @ObservationIgnored private var lyricsNeedRetry = false
+    private(set) var isBuffering = false
+    private(set) var sleepTimerEndDate: Date?
+    /// The length the running sleep timer was set to, so the player page can check that option.
+    private(set) var sleepTimerDuration: TimeInterval?
+    var isShuffleEnabled = false
+    private(set) var repeatMode: RepeatMode = .none
+
+    /// (item, position, duration, isFinished, isCheckpoint). `isCheckpoint` is true for start,
+    /// pause, seek and stop reports, and false for the periodic progress ticks.
+    @ObservationIgnored var onPlaybackPositionChanged: ((EmbyAudioItem, TimeInterval, TimeInterval, Bool, Bool) -> Void)?
+    /// Called once per play when a song actually begins playing: the first time it reaches the
+    /// playing state after it was started (a tap, 下一首/上一首, the queue moving on, the restored
+    /// queue resuming). Seeks, resumes and reconnects of the same play don't call it again.
+    @ObservationIgnored var onSongStarted: ((EmbyAudioItem) -> Void)?
+    let timeline = PlaybackTimeline()
+
+    private let engine = AVPlayer()
+    private let audioSession = AudioSessionCoordinator.shared
+    private let nowPlaying = NowPlayingCoordinator.shared
+    private let remoteCommands = RemoteCommandCoordinator.shared
+    private let client = EmbyClient()
+    private let reportQueue = PlaybackReportQueue()
+    @ObservationIgnored private var queueSnapshotStore: PlaybackQueueSnapshotStore?
+    private let pathMonitor = NWPathMonitor()
+    /// The Wi-Fi or wired network last seen, to tell joining another network from a routine path
+    /// update on the same one.
+    @ObservationIgnored private var networkIdentity: NetworkIdentity?
+    /// Wi-Fi counts as 外网 Wi-Fi until the server answers at its local address (`localServerURL`).
+    private(set) var networkKind: PlaybackNetworkKind = .wifi
+    /// The server's own address on this network, while `networkKind` is `.localNetwork`.
+    private(set) var localServerURL: URL?
+    private(set) var isDetectingLocalServer = false
+    @ObservationIgnored private var localServerDetection: Task<Void, Never>?
+    @ObservationIgnored private var qualityPreferences = PlaybackQualityPreferences()
+    /// Bitrate the current track is being transcoded to, or nil when playing the original.
+    @ObservationIgnored private var currentTranscodeBitrate: Int?
+    @ObservationIgnored private var lastRemoteCommandAvailability: RemoteCommandAvailability?
+    /// Set by the store, which knows which tracks belong to audiobooks (they can be plain
+    /// `Audio` items inside an audiobook library). Turns on the skip buttons on the lock screen.
+    @ObservationIgnored var isAudiobookEpisode: ((EmbyAudioItem) -> Bool)?
+    /// Set by the store: looks up stream URLs and lyrics for NetEase tracks.
+    @ObservationIgnored weak var netease: NeteaseStore?
+    /// NetEase stream URLs expire. One fresh URL per song is fetched before a failure is shown;
+    /// keyed by song so the restart that fetches it doesn't reset the count.
+    @ObservationIgnored private var neteaseURLRefresh: (songId: String, attempts: Int)?
+    /// NetEase tracks skipped in a row because they can't be played; stops a queue of them looping.
+    @ObservationIgnored private var neteaseSkipCount = 0
+    /// The current NetEase stream is a preview clip, so the clip's length is the track length.
+    @ObservationIgnored private var isPlayingNeteaseTrial = false
+
+    @ObservationIgnored private var session: EmbySession?
+    @ObservationIgnored private var queue: [EmbyAudioItem] = [] {
+        didSet { queueRevision = UUID() }
+    }
+    @ObservationIgnored private var queueEntries: [PlaybackQueueEntry] = []
+    @ObservationIgnored private var queueBeforeShuffle: [EmbyAudioItem]? {
+        didSet { queueRevision = UUID() }
+    }
+    @ObservationIgnored private var currentQueueIndex: Int?
+    /// Observed because `restoredSong` depends on it: the mini player has to show the saved
+    /// song once the snapshot finishes loading. Changes only on restore and on the first play.
+    private var restoredQueueIndex: Int?
+    @ObservationIgnored private var restoredQueuePosition: TimeInterval = 0
+    @ObservationIgnored private var queueRevision = UUID()
+    @ObservationIgnored private var queueSessionGeneration = UUID()
+    /// Set when every playback source failed; cleared when a track starts. Drives retry on
+    /// network recovery and on the next play tap.
+    private(set) var hasPlaybackFailed = false
+    /// What the user last asked for: play or pause. Deferred steps (a seek landing, a source
+    /// lookup, a stream fallback, a NetEase URL refresh) start audio only while it's true, so a
+    /// pause tapped meanwhile sticks. `isPlaying` can't serve: it mirrors AVPlayer's status.
+    /// Kept through a failure, so a retry on network recovery resumes only what was playing.
+    @ObservationIgnored private var wantsPlayback = false
+    /// The network changed while the track was paused. Its connection is gone, but rebuilding
+    /// it is left to the next play tap rather than buffering a track nobody is listening to.
+    @ObservationIgnored private var reconnectsOnResume = false
+    @ObservationIgnored private var isNetworkAvailable = true
+    @ObservationIgnored private var stallWatchdogTask: Task<Void, Never>?
+    /// Reconnect attempts for a stalled song; keyed by song so a reconnect (which restarts the
+    /// track) doesn't reset the count. Cleared once the song has played smoothly for a while.
+    @ObservationIgnored private var stallRecovery: (songId: String, attempts: Int)?
+    /// When the song started playing smoothly again after a stall reconnect.
+    @ObservationIgnored private var stallRecoverySettledSince: Date?
+    @ObservationIgnored private var networkRecoveryTask: Task<Void, Never>?
+    /// A network change left the stream's connection dead. On Wi-Fi the reconnect waits for the
+    /// local-server check, so the track restarts once, at the address and quality it settles on.
+    @ObservationIgnored private var hasPendingNetworkRecovery = false
+    @ObservationIgnored private var streamCandidates: [AuthenticatedURL] = []
+    @ObservationIgnored private var streamCandidateIndex = 0
+    /// The local address `streamCandidates` were built with, to tell its URLs apart.
+    @ObservationIgnored private var streamLocalServerURL: URL?
+    /// Stream URLs that already failed for this song, so a reconnect carries on with the next
+    /// source instead of starting over at the one that failed.
+    @ObservationIgnored private var failedStreamCandidates: (songId: String, keys: Set<String>)?
+    /// The item whose failure was handled; its status and a notification can both report it.
+    @ObservationIgnored private weak var failedItem: AVPlayerItem?
+    @ObservationIgnored private var currentStreamURL: AuthenticatedURL?
+    @ObservationIgnored private var currentDurationOverride: TimeInterval?
+    @ObservationIgnored private var currentPlaySessionId: String?
+    @ObservationIgnored private var currentPlaybackReportMethod: EmbyPlaybackReportMethod = .directStream
+    @ObservationIgnored private var currentPlaybackMedia: EmbyAudioItem?
+    @ObservationIgnored private var sourceLookupTask: Task<Void, Never>?
+    /// File details (bitrate, media sources) of upcoming songs, looked up ahead of time so
+    /// starting one doesn't wait for `sourceLookupTask`.
+    @ObservationIgnored private var mediaDetailsCache: [String: EmbyAudioItem] = [:]
+    @ObservationIgnored private var mediaPrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPlaybackProgressReport = Date.distantPast
+    @ObservationIgnored private var lastPlaybackPositionNotification = Date.distantPast
+    /// The song started last, until its first moment of actual playback is announced through
+    /// `onSongStarted`.
+    @ObservationIgnored private var pendingSongStart: EmbyAudioItem?
+    @ObservationIgnored private var currentArtwork: UIImage?
+    /// Duration last sent to Now Playing; periodic ticks only resend when it changes.
+    @ObservationIgnored private var lastNowPlayingDuration: TimeInterval = -1
+    @ObservationIgnored private var shouldResumeAfterInterruption = false
+    @ObservationIgnored private var isSwitchingTracks = false
+    @ObservationIgnored private var pendingSeekTarget: TimeInterval?
+    @ObservationIgnored private var suppressTimeUpdatesUntil = Date.distantPast
+    @ObservationIgnored private var seekGeneration = 0
+
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var itemStatusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var itemPlaybackBufferEmptyObserver: NSKeyValueObservation?
+    @ObservationIgnored private var itemPlaybackLikelyToKeepUpObserver: NSKeyValueObservation?
+    @ObservationIgnored private var timeControlStatusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var playbackStalledObserver: NSObjectProtocol?
+    @ObservationIgnored private var failedToPlayToEndObserver: NSObjectProtocol?
+    @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
+    @ObservationIgnored private var routeChangeObserver: NSObjectProtocol?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private var lyricsTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTimerTask: Task<Void, Never>?
+    @ObservationIgnored private var queueRestoreTask: Task<Void, Never>?
+    @ObservationIgnored private var queuePersistTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingQueueWrite: (@Sendable () -> Bool)?
+    @ObservationIgnored private var pendingStateWrite: (@Sendable () -> Void)?
+    @ObservationIgnored private var scheduledQueueRevision: UUID?
+
+    init() {
+        engine.automaticallyWaitsToMinimizeStalling = true
+
+        audioSession.configureForPlayback()
+        configureRemoteCommands()
+        configurePlayerObservers()
+        configureAudioSessionObservers()
+        configureNetworkMonitor()
+    }
+
+    private func configureNetworkMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let isCellular = path.usesInterfaceType(.cellular)
+                && !path.usesInterfaceType(.wifi)
+                && !path.usesInterfaceType(.wiredEthernet)
+            let isAvailable = path.status == .satisfied
+            let identity = NetworkIdentity(path: path)
+            Task { @MainActor in
+                self?.handleNetworkPathUpdate(isAvailable: isAvailable, isCellular: isCellular, identity: identity)
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "PrivSong.network-path", qos: .utility))
+    }
+
+    private func handleNetworkPathUpdate(isAvailable: Bool, isCellular: Bool, identity: NetworkIdentity) {
+        let wasAvailable = isNetworkAvailable
+        let wasCellular = networkKind == .cellular
+        isNetworkAvailable = isAvailable
+        guard isAvailable else {
+            // Offline: nothing can be checked or reconnected until a network is back, and its
+            // return counts as a change below.
+            cancelLocalServerDetection()
+            networkRecoveryTask?.cancel()
+            networkRecoveryTask = nil
+            return
+        }
+
+        let previousIdentity = networkIdentity
+        networkIdentity = identity
+        if isCellular {
+            cancelLocalServerDetection()
+            if localServerURL != nil { localServerURL = nil }
+            if networkKind != .cellular { networkKind = .cellular }
+        } else if wasCellular {
+            // Off cellular: 外网 Wi-Fi until the local check below finds the server.
+            networkKind = .wifi
+        }
+
+        // Updates on the same network (addresses and routes settling) change nothing: checking
+        // again on each of them made 局域网 and 外网 Wi-Fi flap.
+        let changedWiFiNetwork = !isCellular
+            && (previousIdentity.map { !identity.isSameNetwork(as: $0) } ?? true)
+        guard !wasAvailable || wasCellular != isCellular || changedWiFiNetwork else { return }
+
+        // Back online, or on another network: the stream's connection belonged to the old one,
+        // so reconnect it (or retry a song that failed while offline). Joining Wi-Fi can also
+        // put the server on or off the local network; the reconnect waits for that check.
+        if !isCellular {
+            detectLocalServer()
+        }
+        scheduleNetworkRecovery()
+    }
+
+    /// Looks for the server at its own local address, after joining a Wi-Fi or wired network or
+    /// signing in. Answering there makes the network 局域网: songs then stream from that address
+    /// at the 局域网 quality. Otherwise it stays 外网 Wi-Fi.
+    func detectLocalServer() {
+        localServerDetection?.cancel()
+        localServerDetection = nil
+        guard networkKind != .cellular, isNetworkAvailable, let session else {
+            setDetectingLocalServer(false)
+            return
+        }
+
+        setDetectingLocalServer(true)
+        localServerDetection = Task { [weak self, client] in
+            // Path updates come in bursts while the interfaces settle.
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            let localURL = await client.reachableLocalAddress(for: session)
+            // Whatever cancelled this check (a newer check, going offline) has taken over.
+            guard !Task.isCancelled, let self else { return }
+            self.localServerDetection = nil
+            self.setDetectingLocalServer(false)
+            guard self.session == session, self.networkKind != .cellular else { return }
+            self.applyLocalServerDetection(localURL)
+        }
+    }
+
+    private func cancelLocalServerDetection() {
+        localServerDetection?.cancel()
+        localServerDetection = nil
+        setDetectingLocalServer(false)
+    }
+
+    private func setDetectingLocalServer(_ value: Bool) {
+        guard isDetectingLocalServer != value else { return }
+        isDetectingLocalServer = value
+    }
+
+    /// Settles the network kind on the local check's answer; only a failed check downgrades
+    /// 局域网 to 外网 Wi-Fi.
+    private func applyLocalServerDetection(_ localURL: URL?) {
+        if localServerURL != localURL {
+            localServerURL = localURL
+        }
+        let kind: PlaybackNetworkKind = localURL == nil ? .wifi : .localNetwork
+        let kindChanged = kind != networkKind
+        if kindChanged {
+            networkKind = kind
+        }
+        if hasPendingNetworkRecovery {
+            // The reconnect that waited for this check runs now, once, at the new address and quality.
+            performNetworkRecovery()
+        } else if kindChanged {
+            restartIfQualityChanged()
+        }
+    }
+
+    /// Restarts a streaming Emby track at its position when the quality for the current network
+    /// now serves it differently. NetEase songs are left alone.
+    private func restartIfQualityChanged() {
+        guard let currentSong,
+              currentSong.netease == nil,
+              currentStreamURL != nil,
+              transcodeBitrate(for: currentPlaybackMedia ?? currentSong) != currentTranscodeBitrate else { return }
+        // A failed track is restarted by the retry path (network recovery or the next play tap),
+        // which picks the quality for the network it runs on.
+        guard !hasPlaybackFailed else { return }
+        // Paused: rebuilding now would take the audio session (pausing other apps' audio) and
+        // report a new Emby play session nobody is listening to. The next play tap rebuilds it.
+        guard wantsPlayback else {
+            reconnectsOnResume = true
+            return
+        }
+        reconnectCurrentTrack()
+    }
+
+    /// Target transcode bitrate for `song` on the current network, or nil to play the original.
+    private func transcodeBitrate(for song: EmbyAudioItem) -> Int? {
+        guard song.netease == nil,
+              let maxBitrate = qualityPreferences.quality(for: networkKind).bitrate,
+              client.shouldTranscode(song, maxBitrate: maxBitrate) else {
+            return nil
+        }
+        return maxBitrate
+    }
+
+    func setSession(_ session: EmbySession?, migratesLegacy: Bool = false, forgetPreviousAccount: Bool = false) {
+        guard self.session != session else { return }
+        if self.session != nil {
+            if forgetPreviousAccount {
+                clearQueueSnapshot()
+            } else {
+                savePlaybackStateNow()
+            }
+            stopPlaybackForConfigurationChange(persistsQueue: false)
+            cancelSleepTimer()
+            audioSession.deactivate()
+        }
+        queueSessionGeneration = UUID()
+        queueRestoreTask?.cancel()
+        queueRestoreTask = nil
+        mediaDetailsCache = [:]
+        replaceQueue([])
+        queueBeforeShuffle = nil
+        currentQueueIndex = nil
+        restoredQueueIndex = nil
+        restoredQueuePosition = 0
+        scheduledQueueRevision = nil
+        isShuffleEnabled = false
+        repeatMode = .none
+        self.session = session
+        localServerURL = nil
+        if networkKind == .localNetwork {
+            networkKind = .wifi
+        }
+        detectLocalServer()
+        queueSnapshotStore = session.map { PlaybackQueueSnapshotStore(directory: $0.account.directory) }
+        syncQueueSnapshots(persists: false)
+        syncRemoteCommandAvailability()
+        if let session, let queueSnapshotStore {
+            restorePlaybackQueueSnapshot(store: queueSnapshotStore, account: migratesLegacy ? session.account : nil)
+        }
+    }
+
+    /// Forgets a song that was deleted from the server: moves on from it if it's the current one
+    /// (stopping when nothing follows) and drops it from the queue. A paused song is replaced by
+    /// the next one paused too; deleting shouldn't start playback.
+    func removeDeletedSong(_ song: EmbyAudioItem) {
+        if currentSong?.id == song.id {
+            playRelative(offset: 1, wrap: repeatMode == .all, autoplay: wantsPlayback)
+            if currentSong?.id == song.id {
+                stopPlaybackForConfigurationChange()
+            }
+        }
+
+        queueBeforeShuffle?.removeAll { $0.id == song.id }
+        applyActiveQueue(queue.filter { $0.id != song.id })
+    }
+
+    func play(
+        song: EmbyAudioItem,
+        in songs: [EmbyAudioItem],
+        session: EmbySession,
+        startPosition: TimeInterval = 0,
+        durationOverride: TimeInterval? = nil,
+        shuffle: Bool? = nil
+    ) {
+        setSession(session)
+
+        var playbackQueue = songs.isEmpty ? [song] : songs
+        let selectedIndex: Int
+        if let match = playbackQueue.firstIndex(where: { $0.id == song.id }) {
+            selectedIndex = match
+        } else {
+            playbackQueue.insert(song, at: 0)
+            selectedIndex = 0
+        }
+
+        // Another tap on the song that is still starting (and will play), from the same list and
+        // at the same point, would only restart it. Any other request replaces the pending start.
+        if isSwitchingTracks, wantsPlayback, shuffle == nil, currentSong?.id == song.id,
+           abs(elapsed - startPosition) < 1,
+           (queueBeforeShuffle ?? queue).map(\.id) == playbackQueue.map(\.id) {
+            return
+        }
+
+        let shouldShuffle = shuffle ?? isShuffleEnabled
+        if shuffle != nil {
+            repeatMode = .none
+        }
+        isShuffleEnabled = shouldShuffle
+        restoredQueueIndex = nil
+        if shouldShuffle {
+            queueBeforeShuffle = playbackQueue
+            replaceQueue(shuffledPlaybackQueue(from: playbackQueue, keeping: song))
+        } else {
+            queueBeforeShuffle = nil
+            replaceQueue(playbackQueue)
+        }
+
+        start(
+            song: song,
+            session: session,
+            autoplay: true,
+            startPosition: startPosition,
+            durationOverride: durationOverride,
+            queueIndex: shouldShuffle ? 0 : selectedIndex
+        )
+    }
+
+    func togglePlayPause() {
+        // Waiting for data still counts as "playing" here, so a tap while buffering pauses.
+        if isPlaying || engine.timeControlStatus != .paused {
+            pause()
+        } else {
+            resume()
+        }
+    }
+
+    func setPlaybackQualityPreferences(_ preferences: PlaybackQualityPreferences) {
+        guard preferences != qualityPreferences else { return }
+        let previousQuality = qualityPreferences.quality(for: networkKind)
+        qualityPreferences = preferences
+
+        // Only a change to the current network's quality can alter how the track is served.
+        guard preferences.quality(for: networkKind) != previousQuality else { return }
+        restartIfQualityChanged()
+    }
+
+    func seek(to progress: Double) {
+        let target = max(0, min(1, progress)) * max(duration, 1)
+        seek(toSeconds: target)
+    }
+
+    func seek(toElapsed seconds: TimeInterval) {
+        seek(toSeconds: seconds)
+    }
+
+    func next() {
+        playRelative(offset: 1, wrap: repeatMode == .all)
+    }
+
+    func previous() {
+        // The queue saved from the last run, before anything has played: a song left partway
+        // starts over, as a playing one would; otherwise go back a song.
+        if currentSong == nil, let restoredQueueIndex {
+            if restoredQueuePosition > 3 {
+                playQueued(at: restoredQueueIndex)
+            } else {
+                playRelative(offset: -1, wrap: repeatMode == .all)
+            }
+            return
+        }
+        if elapsed > 3 {
+            seek(toSeconds: 0)
+            return
+        }
+        playRelative(offset: -1, wrap: repeatMode == .all)
+    }
+
+    private func toggleShuffle() {
+        let reference = currentSong ?? restoredSong
+        if isShuffleEnabled {
+            if let originalQueue = queueBeforeShuffle {
+                replaceQueue(originalQueue)
+            }
+            queueBeforeShuffle = nil
+            isShuffleEnabled = false
+        } else {
+            guard !queue.isEmpty else { return }
+            queueBeforeShuffle = queue
+            replaceQueue(shuffledPlaybackQueue(from: queue, keeping: reference))
+            isShuffleEnabled = true
+        }
+        updateQueueReference(to: reference)
+        syncQueueSnapshots()
+        syncRemoteCommandAvailability()
+    }
+
+    func playQueued(entryID: UUID) {
+        guard let index = upcomingQueueSnapshot.firstIndex(where: { $0.id == entryID }) else { return }
+        playQueued(at: index)
+    }
+
+    private func playQueued(at index: Int, autoplay: Bool = true) {
+        guard queue.indices.contains(index), let session else { return }
+        start(song: queue[index], session: session, autoplay: autoplay, queueIndex: index)
+    }
+
+    func playNext(_ song: EmbyAudioItem) {
+        insertIntoUpcoming(song, offsetFromCurrent: 1)
+    }
+
+    func addToQueueEnd(_ song: EmbyAudioItem) {
+        insertIntoUpcoming(song, offsetFromCurrent: nil)
+    }
+
+    func removeUpcomingQueueItem(at index: Int) {
+        let removeIndex: Int
+        if let currentIndex = currentQueueIndex ?? restoredQueueIndex {
+            removeIndex = queue.index(after: currentIndex) + index
+        } else {
+            removeIndex = index
+        }
+        guard queue.indices.contains(removeIndex) else { return }
+
+        var updated = queueEntries
+        updated.remove(at: removeIndex)
+        applyActiveQueue(updated.map(\.song), entries: updated)
+    }
+
+    func clearUpcomingQueue() {
+        guard let currentIndex = currentQueueIndex ?? restoredQueueIndex else {
+            applyActiveQueue([])
+            return
+        }
+        applyActiveQueue(Array(queue[...currentIndex]))
+    }
+
+    func moveUpcomingQueueItem(from sourceIndex: Int, to destinationIndex: Int) {
+        guard sourceIndex != destinationIndex else { return }
+
+        let upcomingStart = upcomingQueueSnapshot.startIndex
+        let source = upcomingStart + sourceIndex
+        let destination = upcomingStart + destinationIndex
+        guard upcomingQueueSnapshot.indices.contains(source),
+              upcomingQueueSnapshot.indices.contains(destination) else { return }
+        // Move the entry with its ID so SwiftUI animates the row instead of replacing its contents.
+        var moved = queueEntries
+        let entry = moved.remove(at: source)
+        moved.insert(entry, at: destination)
+        applyActiveQueue(moved.map(\.song), entries: moved)
+    }
+
+    func cyclePlaybackMode() {
+        let nextRepeatMode: RepeatMode
+        switch (repeatMode, isShuffleEnabled) {
+        case (.none, false): nextRepeatMode = .all
+        case (.all, _): nextRepeatMode = .one
+        case (.one, _), (.none, true): nextRepeatMode = .none
+        }
+        let enablesShuffle = repeatMode == .one
+        if isShuffleEnabled != enablesShuffle {
+            toggleShuffle()
+        }
+        repeatMode = nextRepeatMode
+        persistQueueSnapshot()
+        syncRemoteCommandAvailability()
+    }
+
+    func setSleepTimer(after duration: TimeInterval) {
+        sleepTimerTask?.cancel()
+        sleepTimerEndDate = Date().addingTimeInterval(duration)
+        sleepTimerDuration = duration
+        sleepTimerTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(nanoseconds: UInt64(max(duration, 0) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self.sleepTimerTask = nil
+            self.sleepTimerEndDate = nil
+            self.sleepTimerDuration = nil
+            self.pause()
+        }
+    }
+
+    func cancelSleepTimer() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerEndDate = nil
+        sleepTimerDuration = nil
+    }
+
+    func seek(toLyric line: LyricLine) {
+        guard let time = line.time else { return }
+        seek(toSeconds: time)
+    }
+
+    /// The player's actual position, read straight from AVPlayer. `elapsed` only
+    /// updates every 0.5 s, which is too coarse for line-accurate lyrics.
+    var precisePlaybackTime: TimeInterval {
+        let seconds = engine.currentTime().seconds
+        guard seconds.isFinite, seconds >= 0 else { return elapsed }
+        return duration > 0 ? min(seconds, duration) : seconds
+    }
+
+    /// Reads the song's embedded lyrics on demand (when the lyrics panel shows it), instead of
+    /// opening another connection to the audio file for every track that plays. A load that
+    /// failed (rather than finding no lyrics) runs again the next time the panel opens.
+    func loadLyricsIfNeeded(for song: EmbyAudioItem) {
+        guard lyricsSongId != song.id || lyricsNeedRetry, let session else { return }
+        if song.netease != nil {
+            loadNeteaseLyrics(for: song)
+            return
+        }
+        loadEmbeddedLyrics(from: client.originalAudioStreamURL(for: song, session: session), songId: song.id)
+    }
+
+    /// How a stream is served, for Emby's session reports.
+    private static func playbackReportMethod(for resource: AuthenticatedURL?) -> EmbyPlaybackReportMethod {
+        guard let resource, EmbyClient.isTranscodeURL(resource.url) else { return .directStream }
+        return .transcode
+    }
+
+    /// `continuesPlay` marks a restart of the song already playing (a reconnect, a retry, a fresh
+    /// NetEase URL): the same listening, so `onSongStarted` isn't called for it again.
+    private func start(
+        song: EmbyAudioItem,
+        session: EmbySession,
+        autoplay: Bool,
+        startPosition: TimeInterval = 0,
+        durationOverride: TimeInterval? = nil,
+        queueIndex: Int? = nil,
+        continuesPlay: Bool = false
+    ) {
+        reportPlaybackStoppedIfNeeded(position: elapsed)
+        sourceLookupTask?.cancel()
+        sourceLookupTask = nil
+        // This opens the stream on the network as it is now, so a reconnect still waiting for a
+        // network change has nothing left to do.
+        networkRecoveryTask?.cancel()
+        networkRecoveryTask = nil
+        hasPendingNetworkRecovery = false
+
+        if currentSong?.id != song.id {
+            currentPlaybackMedia = nil
+            failedStreamCandidates = nil
+        }
+        if !continuesPlay || currentSong?.id != song.id {
+            pendingSongStart = song
+        }
+        let previousIndex = currentQueueIndex ?? restoredQueueIndex
+        if let queueIndex {
+            currentQueueIndex = queueIndex
+        } else if let previousIndex, queue.indices.contains(previousIndex), queue[previousIndex].id == song.id {
+            currentQueueIndex = previousIndex
+        } else {
+            currentQueueIndex = queue.firstIndex { $0.id == song.id }
+        }
+        let normalizedStartPosition = max(0, startPosition)
+        let knownDuration = max(song.duration, durationOverride ?? 0)
+        let initialPosition = knownDuration > normalizedStartPosition
+            ? min(normalizedStartPosition, max(knownDuration - 1, 0))
+            : normalizedStartPosition
+        isSwitchingTracks = true
+        wantsPlayback = autoplay
+        reconnectsOnResume = false
+        currentSong = song
+        restoredQueueIndex = nil
+        restoredQueuePosition = 0
+        hasPlaybackFailed = false
+        elapsed = initialPosition
+        duration = max(knownDuration, initialPosition)
+        isPlaying = autoplay
+        currentArtwork = nil
+        // Restarting the same song (reconnect, retry) keeps its lyrics: the lyrics panel only
+        // asks again when the song changes, so clearing them here left it stuck on "loading".
+        if lyricsSongId != song.id {
+            lyricsTask?.cancel()
+            lyrics = []
+            lyricsSongId = nil
+            lyricsNeedRetry = false
+            isLoadingLyrics = false
+        }
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+        isBuffering = true
+        lastNowPlayingDuration = -1
+        currentStreamURL = nil
+        currentDurationOverride = durationOverride
+        // A seek still in flight belonged to the previous item and can't land any more. Left
+        // set, it froze the clock, kept the spinner up and set off the stall watchdog.
+        if isSeeking { isSeeking = false }
+        seekTarget = nil
+        pendingSeekTarget = nil
+        suppressTimeUpdatesUntil = .distantPast
+        seekGeneration += 1
+        lastPlaybackProgressReport = .distantPast
+        isPlayingNeteaseTrial = false
+
+        if song.netease != nil {
+            syncQueueSnapshots()
+            openNeteasePlayback(song: song)
+            loadArtwork(for: song, session: session)
+            syncNowPlaying(force: true)
+            syncRemoteCommandAvailability()
+            prefetchUpcomingMediaDetails()
+            return
+        }
+
+        syncQueueSnapshots()
+        let media = currentPlaybackMedia ?? mediaDetailsCache[song.id] ?? song
+        if media.sourceBitrate == nil, media.mediaSources == nil, currentPlaybackMedia == nil,
+           qualityPreferences.quality(for: networkKind).bitrate != nil {
+            // Whether to transcode depends on the file's bitrate, which this item doesn't carry.
+            engine.pause()
+            engine.replaceCurrentItem(with: nil)
+            currentStreamURL = nil
+            sourceLookupTask = Task { [weak self, client] in
+                let details = try? await client.fetchItems(
+                    itemIds: [song.id], session: session, includesMediaSources: true
+                ).first
+                guard let self, !Task.isCancelled, self.session == session else { return }
+                self.sourceLookupTask = nil
+                if let details {
+                    self.cacheMediaDetails([details])
+                }
+                // A scrub during the lookup moved `elapsed`; a pause cleared `wantsPlayback`.
+                self.openPlayback(media: details ?? song, session: session, startPosition: self.elapsed)
+            }
+        } else {
+            openPlayback(media: media, session: session, startPosition: initialPosition)
+        }
+        loadArtwork(for: song, session: session)
+        syncNowPlaying(force: true)
+        syncRemoteCommandAvailability()
+        prefetchUpcomingMediaDetails()
+    }
+
+    private func openPlayback(media: EmbyAudioItem, session: EmbySession, startPosition: TimeInterval) {
+        currentPlaybackMedia = media
+        let playSessionId = UUID().uuidString
+        currentPlaySessionId = playSessionId
+        currentTranscodeBitrate = transcodeBitrate(for: media)
+        streamLocalServerURL = networkKind == .localNetwork ? localServerURL : nil
+        let candidates = client.playbackURLCandidates(
+            for: media,
+            session: session,
+            playSessionId: playSessionId,
+            transcodeBitrate: currentTranscodeBitrate,
+            localServerURL: streamLocalServerURL
+        )
+        // A reconnect carries on after the sources that already failed for this song.
+        let failedKeys: Set<String> = failedStreamCandidates?.songId == media.id
+            ? failedStreamCandidates?.keys ?? []
+            : []
+        let remaining = candidates.filter { !failedKeys.contains(Self.candidateKey($0)) }
+        streamCandidates = remaining.isEmpty ? candidates : remaining
+        streamCandidateIndex = 0
+
+        // Only a track that is about to play takes the audio session (pausing other apps' audio).
+        if wantsPlayback {
+            audioSession.activate()
+        }
+        let initialURL = streamCandidates.first
+        currentPlaybackReportMethod = Self.playbackReportMethod(for: initialURL)
+        replaceCurrentItem(with: initialURL, startAt: startPosition, candidateIndex: 0)
+        reportPlaybackStarted(position: startPosition)
+    }
+
+    private func cacheMediaDetails(_ items: [EmbyAudioItem]) {
+        // Only the next few songs are needed at a time; start over rather than grow without bound.
+        if mediaDetailsCache.count > 100 {
+            mediaDetailsCache.removeAll()
+        }
+        for item in items {
+            mediaDetailsCache[item.id] = item
+        }
+    }
+
+    /// Looks up the file details of the next few Emby songs in the background, so starting one
+    /// doesn't wait on the lookup in `start`. Only needed while the quality may transcode.
+    private func prefetchUpcomingMediaDetails() {
+        mediaPrefetchTask?.cancel()
+        mediaPrefetchTask = nil
+        guard let session,
+              qualityPreferences.quality(for: networkKind).bitrate != nil,
+              let currentQueueIndex else { return }
+
+        var upcoming = Array(queue.dropFirst(currentQueueIndex + 1).prefix(3))
+        if upcoming.count < 3, repeatMode == .all {
+            upcoming += queue.prefix(3 - upcoming.count)
+        }
+        let ids = Set(upcoming.filter { song in
+            song.netease == nil && song.sourceBitrate == nil && song.mediaSources == nil
+                && mediaDetailsCache[song.id] == nil
+        }.map(\.id))
+        guard !ids.isEmpty else { return }
+
+        mediaPrefetchTask = Task { [weak self, client] in
+            // Leave the connection to the track that is starting first.
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled,
+                  let details = try? await client.fetchItems(
+                      itemIds: Array(ids), session: session, includesMediaSources: true
+                  ),
+                  !Task.isCancelled, let self, self.session == session else { return }
+            self.mediaPrefetchTask = nil
+            self.cacheMediaDetails(details)
+        }
+    }
+
+    /// NetEase hands out a short-lived stream URL per request, so each start asks for one.
+    /// Like the Emby source lookup above, pausing or seeking meanwhile applies once it arrives.
+    private func openNeteasePlayback(song: EmbyAudioItem) {
+        engine.pause()
+        engine.replaceCurrentItem(with: nil)
+        currentStreamURL = nil
+        streamCandidates = []
+        streamCandidateIndex = 0
+        streamLocalServerURL = nil
+        currentTranscodeBitrate = nil
+        currentPlaybackMedia = song
+        currentPlaybackReportMethod = .directStream
+
+        guard let netease else {
+            failNeteasePlayback(message: "云音乐不可用")
+            return
+        }
+        sourceLookupTask = Task { [weak self] in
+            let outcome: Result<NeteasePlayback, Error>
+            do {
+                outcome = .success(try await netease.playback(for: song))
+            } catch {
+                outcome = .failure(error)
+            }
+            guard let self, !Task.isCancelled, self.currentSong == song else { return }
+            self.sourceLookupTask = nil
+            switch outcome {
+            case .success(let playback):
+                self.beginNeteasePlayback(playback, startPosition: self.elapsed)
+            case .failure(let error):
+                self.failNeteasePlayback(message: NeteaseStore.message(for: error))
+            }
+        }
+    }
+
+    private func beginNeteasePlayback(_ playback: NeteasePlayback, startPosition: TimeInterval) {
+        guard playback.kind != .unavailable, let url = playback.url else {
+            skipUnplayableNeteaseTrack()
+            return
+        }
+        neteaseSkipCount = 0
+        currentPlaySessionId = UUID().uuidString
+        var position = startPosition
+        if playback.kind == .trial {
+            // A preview is its own short file; positions in the full song don't apply to it.
+            isPlayingNeteaseTrial = true
+            position = 0
+            elapsed = 0
+            if let clipDuration = playback.duration {
+                duration = clipDuration
+            }
+        }
+        let resource = AuthenticatedURL(url: url)
+        streamCandidates = [resource]
+        // Only a track that is about to play takes the audio session (pausing other apps' audio).
+        if wantsPlayback {
+            audioSession.activate()
+        }
+        replaceCurrentItem(with: resource, startAt: position, candidateIndex: 0)
+        reportPlaybackStarted(position: position)
+    }
+
+    /// No stream for this track (no rights, or taken down). While playing through a queue, move
+    /// on like the official app does, but stop after trying every track once.
+    private func skipUnplayableNeteaseTrack() {
+        neteaseSkipCount += 1
+        if wantsPlayback,
+           neteaseSkipCount < queue.count,
+           let currentIndex = currentQueueIndex,
+           queue.indices.contains(currentIndex + 1) || repeatMode == .all {
+            print("[Player] NetEase track has no playable stream; skipping")
+            playRelative(offset: 1, wrap: repeatMode == .all)
+            return
+        }
+        neteaseSkipCount = 0
+        failNeteasePlayback(message: "这首歌暂时无法播放")
+    }
+
+    private func failNeteasePlayback(message: String) {
+        print("[Player] NetEase playback failed: \(message)")
+        engine.pause()
+        isPlaying = false
+        isBuffering = false
+        if isSeeking { isSeeking = false }
+        hasPlaybackFailed = true
+        isSwitchingTracks = false
+        syncNowPlaying(force: true)
+    }
+
+    /// Loads `resource` and starts it once it's at `startTime`, if playback is still wanted then.
+    private func replaceCurrentItem(
+        with resource: AuthenticatedURL?,
+        startAt startTime: TimeInterval? = nil,
+        candidateIndex: Int? = nil
+    ) {
+        guard let resource else {
+            print("[Player] No playable Emby URL for current item.")
+            handleAllSourcesFailed()
+            return
+        }
+
+        if let candidateIndex {
+            streamCandidateIndex = candidateIndex
+        }
+        currentStreamURL = resource
+
+        let asset = AVURLAsset(url: resource.url, options: resource.playbackAssetOptions)
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 45
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+        observeStatus(of: item)
+        observeBuffering(of: item)
+
+        engine.replaceCurrentItem(with: item)
+
+        if let startTime, startTime > 0 {
+            let clampedStartTime = max(0, startTime)
+            let generation = seekGeneration
+            isSeeking = true
+            updateStallWatchdog()
+            item.seek(
+                to: CMTime(seconds: clampedStartTime, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    // The user may have moved on to another track before this seek finished.
+                    guard let self, self.engine.currentItem === item else { return }
+                    self.isSwitchingTracks = false
+                    // A scrub made meanwhile owns the position and starts playback when it lands.
+                    guard self.seekGeneration == generation else { return }
+                    self.elapsed = clampedStartTime
+                    self.pendingSeekTarget = clampedStartTime
+                    self.suppressTimeUpdatesUntil = Date().addingTimeInterval(0.8)
+                    self.isSeeking = false
+                    self.beginPlaybackIfWanted()
+                    self.syncNowPlaying(force: true)
+                }
+            }
+        } else {
+            // Starting from the top: a seek pending on the previous item can't land any more.
+            if isSeeking { isSeeking = false }
+            seekTarget = nil
+            pendingSeekTarget = nil
+            beginPlaybackIfWanted()
+            isSwitchingTracks = false
+        }
+    }
+
+    /// Called when a deferred step (a seek landing, a source lookup, a fallback) is done. Reads
+    /// the intent now rather than when the step began: a pause tapped meanwhile wins, and so
+    /// does a failure shown meanwhile.
+    private func beginPlaybackIfWanted() {
+        guard wantsPlayback, !hasPlaybackFailed else { return }
+        engine.play()
+        isPlaying = true
+    }
+
+    private func resume() {
+        wantsPlayback = true
+        if sourceLookupTask != nil {
+            isPlaying = true
+            return
+        }
+        // Nothing has played since launch: continue the queue saved from the last run. This is
+        // also what the lock screen, headphones and CarPlay play commands land on.
+        guard let currentSong else {
+            // Take the audio session now rather than after the source lookup: a play from the
+            // lock screen may have woken the app in the background.
+            if restoredSong != nil {
+                audioSession.activate()
+            }
+            resumeRestoredQueue()
+            return
+        }
+        // The track failed (e.g. the network dropped): restart it where it stopped.
+        if hasPlaybackFailed {
+            retryFailedPlayback()
+            return
+        }
+        // The queue played to the end and the session was reported stopped: play the track
+        // again from the start under a new Emby play session instead of resuming at the end.
+        if currentPlaySessionId == nil, let session {
+            // Honour a scrub made after the end; otherwise start over.
+            let isAtEnd = elapsed >= max(duration - 1, 0)
+            start(song: currentSong, session: session, autoplay: true, startPosition: isAtEnd ? 0 : elapsed)
+            return
+        }
+        if reconnectsOnResume {
+            reconnectCurrentTrack()
+            return
+        }
+        audioSession.activate()
+        engine.play()
+        isPlaying = true
+        syncNowPlaying(force: true)
+        reportPlaybackProgress(force: true)
+    }
+
+    private func pause() {
+        wantsPlayback = false
+        engine.pause()
+        isPlaying = false
+        syncNowPlaying(force: true)
+        reportPlaybackProgress(force: true, isPaused: true)
+        // Remember where we paused so the next launch can resume from here.
+        persistQueueSnapshot()
+    }
+
+    /// Arms an 8 s timer whenever a network stream is waiting for data or a seek hasn't landed.
+    /// A connection that died with the network (e.g. Wi-Fi to cellular) otherwise leaves the
+    /// player waiting forever: no sound, frozen clock, until the next track.
+    private func updateStallWatchdog() {
+        let mayBeStuck = currentStreamURL != nil
+            && (engine.timeControlStatus == .waitingToPlayAtSpecifiedRate || isSeeking)
+        guard mayBeStuck else {
+            stallWatchdogTask?.cancel()
+            stallWatchdogTask = nil
+            return
+        }
+        guard stallWatchdogTask == nil else { return }
+
+        let watchedItem = engine.currentItem
+        stallWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, let self else { return }
+            self.stallWatchdogTask = nil
+            guard self.engine.currentItem === watchedItem else { return }
+            self.recoverFromStall()
+        }
+    }
+
+    private func recoverFromStall() {
+        guard let currentSong,
+              engine.timeControlStatus == .waitingToPlayAtSpecifiedRate || isSeeking else { return }
+        // A network change is about to rebuild the stream anyway (offline, it can't).
+        guard !hasPendingNetworkRecovery || !isNetworkAvailable else { return }
+
+        // Two reconnects in a row per song; after that, show the failure (tap play or a network
+        // change retries) instead of looping. The count clears once the song plays smoothly.
+        let attempts = (stallRecovery?.songId == currentSong.id ? stallRecovery?.attempts ?? 0 : 0) + 1
+        stallRecovery = (currentSong.id, attempts)
+        stallRecoverySettledSince = nil
+        guard attempts <= 2 else {
+            handleAllSourcesFailed()
+            return
+        }
+        print("[Player] Playback stalled; reconnecting (attempt \(attempts))")
+        // Stuck at the local address: the server stopped answering there, so continue through
+        // its public address and check the local network again.
+        if let currentStreamURL, isLocalCandidate(currentStreamURL) {
+            markCandidateFailed(currentStreamURL, for: currentSong)
+            forgetLocalServer()
+        }
+        reconnectCurrentTrack()
+    }
+
+    /// Clears the stall reconnect count once the song has played smoothly for 30 s, so a long
+    /// audiobook survives any number of separate network drops rather than only two.
+    private func clearStallRecoveryIfSettled() {
+        guard let stallRecovery else { return }
+        guard engine.timeControlStatus == .playing, currentSong?.id == stallRecovery.songId else {
+            stallRecoverySettledSince = nil
+            return
+        }
+        let now = Date()
+        guard let settledSince = stallRecoverySettledSince else {
+            stallRecoverySettledSince = now
+            return
+        }
+        if now.timeIntervalSince(settledSince) >= 30 {
+            self.stallRecovery = nil
+            stallRecoverySettledSince = nil
+        }
+    }
+
+    /// Rebuilds the current track's stream at the current position, picking the source and
+    /// quality for the network we're on now.
+    private func reconnectCurrentTrack() {
+        guard let currentSong, let session else { return }
+        let position = isSeeking ? (pendingSeekTarget ?? seekTarget ?? elapsed) : precisePlaybackTime
+        start(
+            song: currentSong,
+            session: session,
+            autoplay: wantsPlayback,
+            startPosition: position,
+            durationOverride: currentDurationOverride,
+            continuesPlay: true
+        )
+    }
+
+    /// Called when the network comes back or changes (e.g. Wi-Fi to cellular, another Wi-Fi).
+    /// The stream's connection belonged to the old network and is dead, and the quality setting
+    /// for the new network should apply now rather than from the next track.
+    private func scheduleNetworkRecovery() {
+        hasPendingNetworkRecovery = true
+        networkRecoveryTask?.cancel()
+        networkRecoveryTask = Task { [weak self] in
+            // Path updates arrive in bursts while the interfaces switch over.
+            try? await Task.sleep(for: .seconds(1))
+            // On Wi-Fi, give the local-server check a few more seconds: its answer runs the
+            // recovery itself (`applyLocalServerDetection`), so the track restarts only once.
+            for _ in 0..<8 {
+                guard !Task.isCancelled, self?.isDetectingLocalServer == true else { break }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard !Task.isCancelled, let self, self.hasPendingNetworkRecovery else { return }
+            self.performNetworkRecovery()
+        }
+    }
+
+    private func performNetworkRecovery() {
+        hasPendingNetworkRecovery = false
+        networkRecoveryTask?.cancel()
+        networkRecoveryTask = nil
+        // A failed track is the retry path's: restarted if it was playing, otherwise left to the
+        // next play tap.
+        if hasPlaybackFailed {
+            if wantsPlayback { retryFailedPlayback() }
+            return
+        }
+        // No play session means the queue ended; the next play tap starts the track over,
+        // so reconnecting would only open a stream near its end and a new Emby session.
+        guard currentSong != nil, currentPlaySessionId != nil, currentStreamURL != nil else { return }
+        // A paused track is rebuilt by the next play tap instead.
+        guard wantsPlayback else {
+            reconnectsOnResume = true
+            return
+        }
+        reconnectCurrentTrack()
+    }
+
+    /// Restarts the failed track where it stopped, playing: a play tap, or the network coming
+    /// back while playback is wanted.
+    private func retryFailedPlayback() {
+        guard hasPlaybackFailed, let currentSong, let session else { return }
+        start(
+            song: currentSong,
+            session: session,
+            autoplay: true,
+            startPosition: elapsed,
+            durationOverride: currentDurationOverride,
+            continuesPlay: true
+        )
+    }
+
+    /// Every stream candidate failed. A NetEase song first gets one fresh stream URL; otherwise
+    /// the failure shows, and the next play tap (or the network coming back) retries every
+    /// source from the same position.
+    private func handleAllSourcesFailed() {
+        if let currentSong, currentSong.netease != nil, let session {
+            let attempts = (neteaseURLRefresh?.songId == currentSong.id ? neteaseURLRefresh?.attempts ?? 0 : 0) + 1
+            neteaseURLRefresh = (currentSong.id, attempts)
+            if attempts <= 1 {
+                // Most likely the URL expired (e.g. after a long pause): ask NetEase for a new one.
+                print("[Player] NetEase stream failed; requesting a new URL")
+                start(
+                    song: currentSong,
+                    session: session,
+                    autoplay: wantsPlayback,
+                    startPosition: elapsed,
+                    durationOverride: currentDurationOverride,
+                    continuesPlay: true
+                )
+                return
+            }
+        }
+
+        failedStreamCandidates = nil
+        // Stop the engine too, so a stream that later recovers on its own can't start playing
+        // behind a "failed" UI. A seek that never landed (the stall watchdog's case) would
+        // otherwise leave the spinner up.
+        engine.pause()
+        isPlaying = false
+        isSeeking = false
+        isBuffering = false
+        hasPlaybackFailed = true
+        isSwitchingTracks = false
+        syncNowPlaying(force: true)
+    }
+
+    private func stopPlaybackForConfigurationChange(persistsQueue: Bool = true) {
+        // Reports already queued still go out, in order; only new ones stop.
+        reportPlaybackStoppedIfNeeded(position: elapsed)
+        sourceLookupTask?.cancel()
+        sourceLookupTask = nil
+        mediaPrefetchTask?.cancel()
+        mediaPrefetchTask = nil
+        currentPlaybackMedia = nil
+        artworkTask?.cancel()
+        lyricsTask?.cancel()
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+        networkRecoveryTask?.cancel()
+        networkRecoveryTask = nil
+        hasPendingNetworkRecovery = false
+        stallRecovery = nil
+        stallRecoverySettledSince = nil
+        failedStreamCandidates = nil
+        pendingSongStart = nil
+        neteaseURLRefresh = nil
+        neteaseSkipCount = 0
+        isPlayingNeteaseTrial = false
+        hasPlaybackFailed = false
+        shouldResumeAfterInterruption = false
+        wantsPlayback = false
+        reconnectsOnResume = false
+
+        engine.pause()
+        engine.replaceCurrentItem(with: nil)
+        isPlaying = false
+        isSeeking = false
+        isSwitchingTracks = false
+        isBuffering = false
+        currentSong = nil
+        currentQueueIndex = nil
+        currentArtwork = nil
+        currentStreamURL = nil
+        streamCandidates = []
+        streamCandidateIndex = 0
+        streamLocalServerURL = nil
+        currentDurationOverride = nil
+        seekTarget = nil
+        pendingSeekTarget = nil
+        suppressTimeUpdatesUntil = .distantPast
+        seekGeneration += 1
+        elapsed = 0
+        duration = 0
+        lyrics = []
+        lyricsSongId = nil
+        lyricsNeedRetry = false
+        isLoadingLyrics = false
+        lastNowPlayingDuration = -1
+        syncQueueSnapshots(persists: persistsQueue)
+        syncNowPlaying(force: true)
+        syncRemoteCommandAvailability()
+    }
+
+    private func seek(toSeconds seconds: TimeInterval) {
+        let clamped = max(0, min(seconds, max(duration, 0)))
+        if sourceLookupTask != nil {
+            elapsed = clamped
+            persistQueueSnapshot()
+            syncNowPlaying(force: true)
+            return
+        }
+        guard currentStreamURL != nil else { return }
+
+        seekGeneration += 1
+        let generation = seekGeneration
+
+        let currentItem = engine.currentItem
+        let targetTime = CMTime(seconds: clamped, preferredTimescale: 600)
+        isSeeking = true
+        updateStallWatchdog()
+        seekTarget = clamped
+        pendingSeekTarget = clamped
+        suppressTimeUpdatesUntil = Date().addingTimeInterval(1.0)
+        elapsed = clamped
+        syncNowPlaying(force: true)
+        reportPlaybackProgress(force: true, position: clamped)
+        engine.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self,
+                      self.seekGeneration == generation,
+                      self.engine.currentItem === currentItem else { return }
+                guard finished else {
+                    let actualElapsed = self.playbackElapsed(for: self.engine.currentTime().seconds)
+                    self.elapsed = actualElapsed
+                    self.seekTarget = nil
+                    self.pendingSeekTarget = nil
+                    self.isSeeking = false
+                    self.syncNowPlaying(force: true)
+                    self.reportPlaybackProgress(force: true, position: actualElapsed)
+                    return
+                }
+                self.beginPlaybackIfWanted()
+                self.elapsed = clamped
+                self.pendingSeekTarget = clamped
+                self.suppressTimeUpdatesUntil = Date().addingTimeInterval(0.8)
+                self.isSeeking = false
+                self.syncNowPlaying(force: true)
+                self.reportPlaybackProgress(force: true, position: clamped)
+            }
+        }
+    }
+
+    private func playRelative(offset: Int, wrap: Bool, autoplay: Bool = true) {
+        // Before anything has played since launch, the restored queue's place is the current one,
+        // so 上一首 and 下一首 work on the saved queue too.
+        guard let currentIndex = currentQueueIndex ?? restoredQueueIndex else { return }
+
+        let targetIndex = currentIndex + offset
+        if queue.indices.contains(targetIndex) {
+            playQueued(at: targetIndex, autoplay: autoplay)
+            return
+        }
+
+        guard wrap, !queue.isEmpty else { return }
+        playQueued(at: offset > 0 ? queue.startIndex : queue.index(before: queue.endIndex), autoplay: autoplay)
+    }
+
+    private func handleTrackEnded() {
+        guard !isSwitchingTracks else { return }
+
+        if repeatMode == .one {
+            // Each loop is a play of its own: report this one finished and open a new play
+            // session, or Emby's play count (and 最常播放) never counts the repeats. NetEase
+            // tracks report nothing to Emby, so they just replay the same stream.
+            guard let currentSong, let session, currentSong.netease == nil else {
+                seek(toSeconds: 0)
+                return
+            }
+            reportPlaybackStoppedIfNeeded(position: duration)
+            start(
+                song: currentSong,
+                session: session,
+                autoplay: true,
+                durationOverride: currentDurationOverride,
+                queueIndex: currentQueueIndex
+            )
+            return
+        }
+
+        let before = currentPlaySessionId
+        let indexBefore = currentQueueIndex
+        playRelative(offset: 1, wrap: repeatMode == .all)
+        if currentQueueIndex == indexBefore, currentPlaySessionId == before {
+            wantsPlayback = false
+            isPlaying = false
+            syncNowPlaying(force: true)
+            reportPlaybackStoppedIfNeeded(position: duration)
+        }
+    }
+
+    /// The item's status and its failed-to-play-to-end notification can both report one
+    /// failure; only the first moves on to the next source.
+    private func handleFailure(of item: AVPlayerItem, error: Error?) {
+        guard item === engine.currentItem, item !== failedItem else { return }
+        failedItem = item
+        handleItemFailure(error)
+    }
+
+    private func handleItemFailure(_ error: Error?) {
+        let message = error?.localizedDescription ?? "unknown error"
+        print("[Player] AVPlayerItem failed: \(message)")
+
+        guard let currentSong, streamCandidates.indices.contains(streamCandidateIndex) else {
+            handleAllSourcesFailed()
+            return
+        }
+        let failedCandidate = streamCandidates[streamCandidateIndex]
+        markCandidateFailed(failedCandidate, for: currentSong)
+
+        var nextIndex = streamCandidateIndex + 1
+        if isLocalCandidate(failedCandidate), Self.isConnectionFailure(error) {
+            // The server stopped answering at its local address. Its other URLs there would each
+            // time out in turn, so go straight to its public address and check the network again.
+            while nextIndex < streamCandidates.count, isLocalCandidate(streamCandidates[nextIndex]) {
+                nextIndex += 1
+            }
+            forgetLocalServer()
+        }
+        guard nextIndex < streamCandidates.count else {
+            handleAllSourcesFailed()
+            return
+        }
+
+        isBuffering = true
+        currentPlaybackReportMethod = Self.playbackReportMethod(for: streamCandidates[nextIndex])
+        print("[Player] Retrying with fallback stream URL \(nextIndex + 1)/\(streamCandidates.count)")
+        replaceCurrentItem(
+            with: streamCandidates[nextIndex],
+            startAt: elapsed,
+            candidateIndex: nextIndex
+        )
+    }
+
+    /// Remembers that `resource` failed for `song`, so reconnects skip it.
+    private func markCandidateFailed(_ resource: AuthenticatedURL, for song: EmbyAudioItem) {
+        var keys: Set<String> = failedStreamCandidates?.songId == song.id
+            ? failedStreamCandidates?.keys ?? []
+            : []
+        keys.insert(Self.candidateKey(resource))
+        failedStreamCandidates = (song.id, keys)
+    }
+
+    /// Whether `resource` points at the server's local address rather than the one signed in with.
+    private func isLocalCandidate(_ resource: AuthenticatedURL) -> Bool {
+        guard let streamLocalServerURL, let session else { return false }
+        let server = Self.serverKey(resource.url)
+        return server == Self.serverKey(streamLocalServerURL) && server != Self.serverKey(session.serverURL)
+    }
+
+    /// The server stopped answering at its local address: later tracks go through its public
+    /// address until a fresh check finds it there again.
+    private func forgetLocalServer() {
+        guard localServerURL != nil else { return }
+        localServerURL = nil
+        detectLocalServer()
+    }
+
+    /// Scheme, host and port: which server a URL talks to.
+    private static func serverKey(_ url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(url.host()?.lowercased() ?? ""):\(port)"
+    }
+
+    /// A stream URL without its query, which changes with every attempt's play session id.
+    private static func candidateKey(_ resource: AuthenticatedURL) -> String {
+        serverKey(resource.url) + resource.url.path()
+    }
+
+    /// Whether `error`, or an error it wraps, says the server couldn't be reached at all, as
+    /// opposed to refusing this one URL.
+    private static func isConnectionFailure(_ error: Error?) -> Bool {
+        let urlCodes: Set<URLError.Code> = [.cannotConnectToHost, .cannotFindHost, .timedOut, .networkConnectionLost]
+        let posixCodes: Set<Int> = [
+            Int(ECONNREFUSED), Int(ETIMEDOUT), Int(EHOSTUNREACH), Int(EHOSTDOWN), Int(ENETUNREACH)
+        ]
+        var current = error.map { $0 as NSError }
+        for _ in 0..<5 {
+            guard let nsError = current else { return false }
+            if nsError.domain == NSURLErrorDomain, urlCodes.contains(URLError.Code(rawValue: nsError.code)) {
+                return true
+            }
+            if nsError.domain == NSPOSIXErrorDomain, posixCodes.contains(nsError.code) {
+                return true
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    private func shuffledPlaybackQueue(from songs: [EmbyAudioItem], keeping current: EmbyAudioItem?) -> [EmbyAudioItem] {
+        var shuffled = songs.shuffled()
+        guard let current else { return shuffled }
+        if let index = shuffled.firstIndex(where: { $0.id == current.id }) {
+            shuffled.remove(at: index)
+        }
+        shuffled.insert(current, at: 0)
+        return shuffled
+    }
+
+    private func replaceQueue(_ songs: [EmbyAudioItem], entries: [PlaybackQueueEntry]? = nil) {
+        queue = songs
+        if let entries {
+            queueEntries = entries
+        } else if songs.isEmpty {
+            queueEntries = []
+        } else {
+            var previousIDs = Dictionary(grouping: queueEntries.reversed(), by: { $0.song.id })
+                .mapValues { $0.map(\.id) }
+            queueEntries = songs.map { song in
+                PlaybackQueueEntry(id: previousIDs[song.id]?.popLast() ?? UUID(), song: song)
+            }
+        }
+    }
+
+    private func applyActiveQueue(_ songs: [EmbyAudioItem], entries: [PlaybackQueueEntry]? = nil) {
+        let reference = currentSong ?? restoredSong
+        if isShuffleEnabled {
+            reconcileOriginalQueue(with: songs)
+        }
+        replaceQueue(songs, entries: entries)
+        updateQueueReference(to: reference)
+        syncQueueSnapshots()
+        syncRemoteCommandAvailability()
+    }
+
+    private func updateQueueReference(to reference: EmbyAudioItem?) {
+        let previousIndex = currentQueueIndex ?? restoredQueueIndex
+        let index = reference.flatMap { song in
+            if let previousIndex, queue.indices.contains(previousIndex), queue[previousIndex].id == song.id {
+                return previousIndex
+            }
+            return queue.firstIndex { $0.id == song.id }
+        }
+        if currentSong != nil {
+            currentQueueIndex = index
+        } else {
+            restoredQueueIndex = index
+        }
+    }
+
+    private func reconcileOriginalQueue(with activeSongs: [EmbyAudioItem]) {
+        guard var originalQueue = queueBeforeShuffle else { return }
+
+        let activeIds = Set(activeSongs.map(\.id))
+        originalQueue.removeAll { !activeIds.contains($0.id) }
+
+        var originalIds = Set(originalQueue.map(\.id))
+        for song in activeSongs where !originalIds.contains(song.id) {
+            originalQueue.append(song)
+            originalIds.insert(song.id)
+        }
+
+        queueBeforeShuffle = originalQueue
+    }
+
+    private func insertIntoUpcoming(_ song: EmbyAudioItem, offsetFromCurrent: Int?) {
+        guard song.id != currentSong?.id else { return }
+        guard song.id != restoredSong?.id else { return }
+        var songs = queue
+        guard let reference = currentSong ?? restoredSong else {
+            songs.append(song)
+            applyActiveQueue(songs)
+            return
+        }
+
+        songs.removeAll { $0.id == song.id }
+        guard let baseIndex = songs.firstIndex(where: { $0.id == reference.id }) else {
+            songs.append(song)
+            applyActiveQueue(songs)
+            return
+        }
+        let insertionIndex: Int
+        if let offsetFromCurrent {
+            insertionIndex = min(songs.index(baseIndex, offsetBy: offsetFromCurrent), songs.endIndex)
+        } else {
+            insertionIndex = songs.endIndex
+        }
+        songs.insert(song, at: insertionIndex)
+        applyActiveQueue(songs)
+    }
+
+    private func syncQueueSnapshots(persists: Bool = true) {
+        let start = (currentQueueIndex ?? restoredQueueIndex).map { $0 + 1 } ?? queue.startIndex
+        upcomingQueueSnapshot = queueEntries[start...]
+        if persists {
+            persistQueueSnapshot()
+        }
+        // Until something plays, the restored song stands in for the current one on the lock
+        // screen, so queue changes before then are reflected there.
+        if currentSong == nil {
+            syncNowPlaying(force: true)
+        }
+    }
+
+    private func restorePlaybackQueueSnapshot(store: PlaybackQueueSnapshotStore, account: EmbyAccountStorage?) {
+        let generation = queueSessionGeneration
+        queueRestoreTask?.cancel()
+        queueRestoreTask = Task { [weak self] in
+            guard self?.queueSessionGeneration == generation else { return }
+            let snapshot = await withCheckedContinuation { continuation in
+                queuePersistenceQueue.async {
+                    account?.migrateLegacyFiles(PlaybackQueueSnapshotStore.fileNames)
+                    continuation.resume(returning: store.load())
+                }
+            }
+            guard !Task.isCancelled, let self, self.queueSessionGeneration == generation else { return }
+            self.queueRestoreTask = nil
+            guard let snapshot else { return }
+            self.applyRestoredQueueSnapshot(snapshot)
+        }
+    }
+
+    private func applyRestoredQueueSnapshot(_ snapshot: PlaybackQueueSnapshot) {
+        // Playback started before the snapshot finished loading; that queue wins.
+        guard !snapshot.queue.isEmpty, queue.isEmpty, currentSong == nil else { return }
+
+        replaceQueue(snapshot.queue)
+        queueBeforeShuffle = snapshot.isShuffleEnabled ? snapshot.queueBeforeShuffle : nil
+        isShuffleEnabled = snapshot.isShuffleEnabled
+        repeatMode = snapshot.repeatMode
+        if let index = snapshot.currentQueueIndex, queue.indices.contains(index),
+           queue[index].id == snapshot.currentSongID {
+            restoredQueueIndex = index
+        } else if let id = snapshot.currentSongID {
+            restoredQueueIndex = queue.firstIndex { $0.id == id }
+        }
+        restoredQueuePosition = restoredQueueIndex == nil ? 0 : max(snapshot.currentPosition ?? 0, 0)
+        if let revision = snapshot.queueRevision {
+            queueRevision = revision
+            scheduledQueueRevision = revision
+        }
+
+        syncQueueSnapshots(persists: false)
+        syncRemoteCommandAvailability()
+        // The lock screen and Control Center show the restored song, paused, with its artwork.
+        if let song = restoredSong, let session {
+            loadArtwork(for: song, session: session)
+        }
+    }
+
+    /// The song the restored queue was on when the app last ran, before anything has played.
+    var restoredSong: EmbyAudioItem? {
+        guard currentSong == nil, let restoredQueueIndex else { return nil }
+        return queue[restoredQueueIndex]
+    }
+
+    /// Continues the queue saved from the last run, at the saved song and position. Returns
+    /// false when there's nothing to resume, so callers can fall back to starting something new.
+    @discardableResult
+    func resumeRestoredQueue() -> Bool {
+        guard let song = restoredSong, let session else { return false }
+        start(
+            song: song, session: session, autoplay: true,
+            startPosition: restoredQueuePosition, queueIndex: restoredQueueIndex
+        )
+        return true
+    }
+
+    /// Saves the queue and current position right away, e.g. on pause or when backgrounding.
+    func savePlaybackStateNow() {
+        guard !queue.isEmpty else { return }
+        persistQueueSnapshot()
+        flushQueueSnapshot()
+    }
+
+    private func persistQueueSnapshot() {
+        guard let store = queueSnapshotStore else { return }
+        guard !queue.isEmpty else {
+            clearQueueSnapshot()
+            return
+        }
+
+        let revision = queueRevision
+        let index = currentQueueIndex ?? restoredQueueIndex
+        let state = PlaybackQueueSnapshotStore.State(
+            queueRevision: revision,
+            currentSongID: index.map { queue[$0].id },
+            currentQueueIndex: index,
+            currentPosition: currentSong != nil ? elapsed : restoredQueuePosition,
+            isShuffleEnabled: isShuffleEnabled,
+            repeatMode: repeatMode
+        )
+        if revision != scheduledQueueRevision {
+            scheduledQueueRevision = revision
+            let savedQueue = queue
+            let savedQueueBeforeShuffle = queueBeforeShuffle
+            pendingQueueWrite = {
+                store.saveQueue(queue: savedQueue, queueBeforeShuffle: savedQueueBeforeShuffle, checkpoint: state)
+            }
+        }
+
+        pendingStateWrite = {
+            store.saveState(state)
+        }
+
+        // Coalesce bursts (play() and start() both sync the queue) into a single write.
+        queuePersistTask?.cancel()
+        queuePersistTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.flushQueueSnapshot()
+        }
+    }
+
+    /// Writes any pending queue snapshot now, e.g. when the app moves to the background.
+    func flushQueueSnapshot() {
+        queuePersistTask?.cancel()
+        queuePersistTask = nil
+        let writeQueue = pendingQueueWrite
+        let writeState = pendingStateWrite
+        let revision = scheduledQueueRevision
+        let generation = queueSessionGeneration
+        pendingQueueWrite = nil
+        pendingStateWrite = nil
+        guard writeQueue != nil || writeState != nil else { return }
+        queuePersistenceQueue.async { [weak self] in
+            if let writeQueue, !writeQueue() {
+                Task { @MainActor [weak self] in
+                    guard let self, self.queueSessionGeneration == generation,
+                          self.scheduledQueueRevision == revision else { return }
+                    self.scheduledQueueRevision = nil
+                }
+            } else {
+                writeState?()
+            }
+        }
+    }
+
+    private func clearQueueSnapshot() {
+        queuePersistTask?.cancel()
+        queuePersistTask = nil
+        pendingQueueWrite = nil
+        pendingStateWrite = nil
+        scheduledQueueRevision = nil
+        guard let store = queueSnapshotStore else { return }
+        queuePersistenceQueue.async {
+            store.clear()
+        }
+    }
+
+    private func configureRemoteCommands() {
+        remoteCommands.onPlay = { [weak self] in
+            Task { @MainActor in self?.resume() }
+        }
+        remoteCommands.onPause = { [weak self] in
+            Task { @MainActor in self?.pause() }
+        }
+        remoteCommands.onTogglePlayPause = { [weak self] in
+            Task { @MainActor in self?.togglePlayPause() }
+        }
+        remoteCommands.onNext = { [weak self] in
+            Task { @MainActor in self?.next() }
+        }
+        remoteCommands.onPrevious = { [weak self] in
+            Task { @MainActor in self?.previous() }
+        }
+        remoteCommands.onSeek = { [weak self] seconds in
+            Task { @MainActor in self?.seek(toSeconds: seconds) }
+        }
+        remoteCommands.onSkip = { [weak self] offset in
+            Task { @MainActor in
+                guard let self else { return }
+                self.seek(toSeconds: self.precisePlaybackTime + offset)
+            }
+        }
+    }
+
+    private func configurePlayerObservers() {
+        timeControlStatusObserver = engine.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.syncPlaybackStateFromEngine(forceNowPlaying: true) }
+        }
+
+        timeObserver = engine.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            // Delivered on the main queue: handle the tick now instead of a task per tick.
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.handlePeriodicTime(time)
+            }
+        }
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let finishedItemId = (notification.object as? AVPlayerItem).map(ObjectIdentifier.init) else {
+                return
+            }
+
+            MainActor.assumeIsolated {
+                guard let self,
+                      let currentItem = self.engine.currentItem,
+                      ObjectIdentifier(currentItem) == finishedItemId else { return }
+                self.handleTrackEnded()
+            }
+        }
+
+        playbackStalledObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let itemId = (notification.object as? AVPlayerItem).map(ObjectIdentifier.init) else {
+                return
+            }
+
+            Task { @MainActor in
+                self?.handlePlaybackStalled(for: itemId)
+            }
+        }
+
+        // A stream that breaks off partway (e.g. its connection drops) reports here, not
+        // always through the item's status.
+        failedToPlayToEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let itemId = (notification.object as? AVPlayerItem).map(ObjectIdentifier.init) else {
+                return
+            }
+            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+
+            MainActor.assumeIsolated {
+                guard let self,
+                      let currentItem = self.engine.currentItem,
+                      ObjectIdentifier(currentItem) == itemId else { return }
+                self.handleFailure(of: currentItem, error: error)
+            }
+        }
+    }
+
+    private func configureAudioSessionObservers() {
+        let notificationCenter = NotificationCenter.default
+
+        interruptionObserver = notificationCenter.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor in
+                self?.handleInterruption(rawType: rawType, rawOptions: rawOptions)
+            }
+        }
+
+        routeChangeObserver = notificationCenter.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            Task { @MainActor in
+                self?.handleRouteChange(rawReason: rawReason)
+            }
+        }
+    }
+
+    private func observeStatus(of item: AVPlayerItem) {
+        itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor in
+                guard let self,
+                      observedItem === self.engine.currentItem else { return }
+                switch observedItem.status {
+                case .readyToPlay:
+                    self.neteaseURLRefresh = nil
+                    self.duration = self.playbackDuration(for: observedItem.duration.seconds)
+                    if self.isSeeking, let pendingSeekTarget = self.pendingSeekTarget {
+                        self.elapsed = pendingSeekTarget
+                        self.isSeeking = false
+                    }
+                    self.setBuffering(false)
+                    self.syncNowPlaying(force: true)
+                case .failed:
+                    self.handleFailure(of: observedItem, error: observedItem.error)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    private func observeBuffering(of item: AVPlayerItem) {
+        itemPlaybackBufferEmptyObserver = item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor in
+                guard let self,
+                      observedItem === self.engine.currentItem,
+                      observedItem.isPlaybackBufferEmpty,
+                      self.engine.timeControlStatus != .playing else { return }
+                self.setBuffering(true)
+            }
+        }
+
+        itemPlaybackLikelyToKeepUpObserver = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor in
+                guard let self,
+                      observedItem === self.engine.currentItem,
+                      observedItem.isPlaybackLikelyToKeepUp else { return }
+                self.setBuffering(false)
+            }
+        }
+    }
+
+    private func handlePeriodicTime(_ time: CMTime) {
+        guard sourceLookupTask == nil, !isSeeking else { return }
+
+        let newElapsed = playbackElapsed(for: time.seconds)
+        if let pendingSeekTarget {
+            if Date() < suppressTimeUpdatesUntil {
+                let isOutsideSeekWindow = abs(newElapsed - pendingSeekTarget) > 0.45
+                let isBeforeSeekTarget = newElapsed + seekBackwardTolerance < pendingSeekTarget
+                if isOutsideSeekWindow || isBeforeSeekTarget {
+                    return
+                }
+            }
+            self.pendingSeekTarget = nil
+            seekTarget = nil
+        } else if seekTarget != nil {
+            seekTarget = nil
+        }
+
+        let previousElapsed = elapsed
+        elapsed = newElapsed
+        if engine.timeControlStatus == .playing || newElapsed > previousElapsed + 0.05 {
+            setBuffering(false)
+        }
+        reportPlaybackProgress()
+        if let itemDuration = engine.currentItem?.duration.seconds,
+           itemDuration.isFinite,
+           itemDuration > 0 {
+            duration = playbackDuration(for: itemDuration)
+        }
+
+        syncPlaybackStateFromEngine(forceNowPlaying: false)
+    }
+
+    private func syncPlaybackStateFromEngine(forceNowPlaying: Bool) {
+        guard sourceLookupTask == nil else { return }
+        // While AVPlayer waits for data its `rate` stays 1, so the old `rate`-based checks showed
+        // a stalled stream as playing (no sound, no spinner). Use the control status instead:
+        // waiting = buffering, and anything but paused shows as playing.
+        let playing = engine.timeControlStatus != .paused
+        let buffering = engine.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        updateStallWatchdog()
+        clearStallRecoveryIfSettled()
+        // Runs on every 0.5s tick: only touch observed state when it actually changes,
+        // otherwise every observing view (mini player, now playing) re-renders each tick.
+        setBuffering(buffering)
+        if isPlaying != playing {
+            isPlaying = playing
+        }
+        announceSongStartIfNeeded()
+        syncNowPlaying(force: forceNowPlaying)
+        syncRemoteCommandAvailability()
+    }
+
+    /// Calls `onSongStarted` the first time the song started last is actually heard.
+    private func announceSongStartIfNeeded() {
+        guard let pendingSongStart,
+              let currentSong, currentSong.id == pendingSongStart.id,
+              !isSeeking,
+              engine.timeControlStatus == .playing,
+              engine.currentItem?.status == .readyToPlay else { return }
+        self.pendingSongStart = nil
+        onSongStarted?(currentSong)
+    }
+
+    private func setBuffering(_ value: Bool) {
+        guard isBuffering != value else { return }
+        isBuffering = value
+    }
+
+    private func handlePlaybackStalled(for itemId: ObjectIdentifier) {
+        guard let currentItem = engine.currentItem,
+              ObjectIdentifier(currentItem) == itemId else { return }
+
+        setBuffering(true)
+    }
+
+    private func playbackElapsed(for itemTime: TimeInterval) -> TimeInterval {
+        let elapsed = itemTime.validDuration(fallback: 0)
+        guard duration > 0 else { return max(0, elapsed) }
+        return max(0, min(elapsed, duration))
+    }
+
+    private func playbackDuration(for itemDuration: TimeInterval) -> TimeInterval {
+        let playbackDuration = itemDuration.validDuration(fallback: 0)
+        if isPlayingNeteaseTrial {
+            return playbackDuration > 0 ? playbackDuration : duration
+        }
+        let knownDuration = max(currentSong?.duration ?? 0, currentDurationOverride ?? 0)
+        if knownDuration > 0 {
+            return max(knownDuration, playbackDuration)
+        }
+
+        return max(playbackDuration, duration)
+    }
+
+    private func syncNowPlaying(force: Bool) {
+        guard let currentSong else {
+            syncRestoredNowPlaying()
+            return
+        }
+
+        // State changes (track, play/pause, seek, artwork) always pass `force`. Periodic ticks
+        // only update when the duration became known or changed: the system extrapolates the
+        // elapsed time from the playback rate, so rebuilding the info every second was wasted.
+        guard force || abs(duration - lastNowPlayingDuration) > 0.5 else { return }
+        lastNowPlayingDuration = duration
+
+        let queueIndex = currentQueueIndex
+        nowPlaying.update(
+            song: currentSong,
+            elapsed: elapsed,
+            duration: duration,
+            // While buffering, report rate 0 so the lock screen doesn't run its clock ahead.
+            isPlaying: isPlaying && !isBuffering,
+            artwork: currentArtwork,
+            queueIndex: queueIndex,
+            queueCount: queueIndex == nil ? nil : queue.count
+        )
+    }
+
+    /// Before anything plays after launch, the lock screen and Control Center show the restored
+    /// song paused at its saved position, so their play button has something to resume.
+    private func syncRestoredNowPlaying() {
+        guard let song = restoredSong else {
+            nowPlaying.clear()
+            return
+        }
+        lastNowPlayingDuration = -1
+        nowPlaying.update(
+            song: song,
+            elapsed: restoredQueuePosition,
+            duration: max(song.duration, restoredQueuePosition),
+            isPlaying: false,
+            artwork: currentArtwork,
+            queueIndex: restoredQueueIndex,
+            queueCount: queue.count
+        )
+    }
+
+    /// Runs on every periodic tick, so it compares by id and only touches
+    /// MPRemoteCommandCenter when availability actually changes.
+    private func syncRemoteCommandAvailability() {
+        let availability: RemoteCommandAvailability
+        // The restored song counts as current until something plays: the commands work on it.
+        if let song = currentSong ?? restoredSong {
+            let index = currentQueueIndex ?? restoredQueueIndex
+            let position = currentSong != nil ? elapsed : restoredQueuePosition
+            availability = RemoteCommandAvailability(
+                canGoNext: repeatMode == .all || index.map { $0 + 1 < queue.endIndex } == true,
+                canGoPrevious: position > 3 || repeatMode == .all || index.map { $0 > queue.startIndex } == true,
+                canSeek: currentSong != nil && duration > 0,
+                isSpokenAudio: song.isAudiobookAudio || isAudiobookEpisode?(song) == true,
+                hasPlayableItem: true
+            )
+        } else {
+            availability = RemoteCommandAvailability(
+                canGoNext: false, canGoPrevious: false, canSeek: false, isSpokenAudio: false, hasPlayableItem: false
+            )
+        }
+
+        guard availability != lastRemoteCommandAvailability else { return }
+        lastRemoteCommandAvailability = availability
+        remoteCommands.update(
+            canGoNext: availability.canGoNext,
+            canGoPrevious: availability.canGoPrevious,
+            canSeek: availability.canSeek,
+            isSpokenAudio: availability.isSpokenAudio,
+            hasPlayableItem: availability.hasPlayableItem
+        )
+    }
+
+    private func reportPlaybackStarted(position: TimeInterval) {
+        guard let currentSong, let session, let currentPlaySessionId else { return }
+
+        let item = currentPlaybackMedia ?? currentSong
+        let clampedPosition = max(0, position)
+        lastPlaybackProgressReport = Date()
+        lastPlaybackPositionNotification = lastPlaybackProgressReport
+        notifyPlaybackPosition(position: clampedPosition, isFinished: false, isCheckpoint: true)
+        // NetEase tracks aren't in the Emby library, so there's nothing to report to it.
+        guard item.netease == nil else { return }
+
+        reportQueue.enqueue(PlaybackReport(
+            kind: .started,
+            item: item,
+            session: session,
+            playSessionId: currentPlaySessionId,
+            playMethod: currentPlaybackReportMethod,
+            position: clampedPosition,
+            // A track opened paused (its predecessor deleted while paused) isn't playing yet.
+            isPaused: !wantsPlayback
+        ))
+    }
+
+    /// `force` marks the checkpoints (resume, pause, seek), which always go out. Periodic ticks
+    /// go only while audio actually plays: to the store every 5 s, to Emby every 10 s.
+    private func reportPlaybackProgress(
+        force: Bool = false,
+        position: TimeInterval? = nil,
+        isPaused: Bool? = nil
+    ) {
+        guard let currentSong, let session, let currentPlaySessionId else { return }
+
+        let now = Date()
+        if !force {
+            guard engine.timeControlStatus == .playing,
+                  now.timeIntervalSince(lastPlaybackPositionNotification) >= 5 else { return }
+        }
+        lastPlaybackPositionNotification = now
+
+        let item = currentPlaybackMedia ?? currentSong
+        let clampedPosition = max(0, min(position ?? elapsed, max(duration, currentSong.duration)))
+        let paused = isPaused ?? !isPlaying
+        notifyPlaybackPosition(position: clampedPosition, isFinished: false, isCheckpoint: force)
+        guard item.netease == nil,
+              force || now.timeIntervalSince(lastPlaybackProgressReport) >= 10 else { return }
+        lastPlaybackProgressReport = now
+
+        reportQueue.enqueue(PlaybackReport(
+            kind: .progress,
+            item: item,
+            session: session,
+            playSessionId: currentPlaySessionId,
+            playMethod: currentPlaybackReportMethod,
+            position: clampedPosition,
+            isPaused: paused
+        ))
+    }
+
+    private func reportPlaybackStoppedIfNeeded(position: TimeInterval? = nil) {
+        guard let currentSong, let session, let currentPlaySessionId else { return }
+
+        let item = currentPlaybackMedia ?? currentSong
+        let clampedPosition = max(0, min(position ?? elapsed, max(duration, currentSong.duration)))
+        let isFinished = duration > 0 && clampedPosition >= max(duration - 10, duration * 0.98)
+        notifyPlaybackPosition(position: clampedPosition, isFinished: isFinished, isCheckpoint: true)
+        self.currentPlaySessionId = nil
+        lastPlaybackProgressReport = .distantPast
+        lastPlaybackPositionNotification = .distantPast
+        guard item.netease == nil else { return }
+
+        reportQueue.enqueue(PlaybackReport(
+            kind: .stopped,
+            item: item,
+            session: session,
+            playSessionId: currentPlaySessionId,
+            playMethod: currentPlaybackReportMethod,
+            position: clampedPosition,
+            isPaused: true
+        ))
+    }
+
+    private func notifyPlaybackPosition(position: TimeInterval, isFinished: Bool, isCheckpoint: Bool) {
+        guard let currentSong else { return }
+        onPlaybackPositionChanged?(currentSong, position, max(duration, currentSong.duration), isFinished, isCheckpoint)
+    }
+
+    private func handleInterruption(rawType: UInt?, rawOptions: UInt?) {
+        guard let rawType,
+              let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
+            return
+        }
+
+        switch type {
+        case .began:
+            shouldResumeAfterInterruption = isPlaying
+            pause()
+        case .ended:
+            let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions ?? 0)
+            if shouldResumeAfterInterruption, options.contains(.shouldResume) {
+                resume()
+            }
+            shouldResumeAfterInterruption = false
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleRouteChange(rawReason: UInt?) {
+        guard let rawReason,
+              AVAudioSession.RouteChangeReason(rawValue: rawReason) == .oldDeviceUnavailable else {
+            return
+        }
+        pause()
+    }
+
+    private func loadArtwork(for song: EmbyAudioItem, session: EmbySession) {
+        artworkTask?.cancel()
+        currentArtwork = nil
+
+        guard let resource = client.imageURL(for: song, session: session, size: 600) else {
+            syncNowPlaying(force: true)
+            return
+        }
+        if let cached = ArtworkLoader.shared.cachedImage(for: resource) {
+            currentArtwork = cached
+            syncNowPlaying(force: true)
+            return
+        }
+
+        artworkTask = Task { [weak self] in
+            guard let image = await ArtworkLoader.shared.image(for: resource),
+                  !Task.isCancelled, let self, self.session == session,
+                  (self.currentSong ?? self.restoredSong)?.id == song.id else { return }
+            self.currentArtwork = image
+            self.syncNowPlaying(force: true)
+        }
+    }
+
+    /// NetEase streams carry no lyrics tags; NetEase serves the LRC text separately. Its lookup
+    /// answers nil both on failure and for a song without lyrics, so nil is asked again on the
+    /// next open.
+    private func loadNeteaseLyrics(for song: EmbyAudioItem) {
+        lyricsTask?.cancel()
+        lyrics = []
+        lyricsSongId = song.id
+        lyricsNeedRetry = false
+        guard let netease else {
+            isLoadingLyrics = false
+            lyricsNeedRetry = true
+            return
+        }
+        isLoadingLyrics = true
+        let songId = song.id
+        lyricsTask = Task { [weak self] in
+            let rawLyrics = await netease.lyrics(for: song)
+            let lines = rawLyrics.map { Self.parseLyrics($0) } ?? []
+            guard let self, !Task.isCancelled, self.lyricsSongId == songId else { return }
+            self.lyrics = lines
+            self.lyricsNeedRetry = rawLyrics == nil
+            self.isLoadingLyrics = false
+        }
+    }
+
+    private func loadEmbeddedLyrics(from resource: AuthenticatedURL?, songId: String) {
+        lyricsTask?.cancel()
+        lyrics = []
+        lyricsSongId = songId
+        lyricsNeedRetry = false
+        isLoadingLyrics = false
+        guard let resource else { return }
+
+        isLoadingLyrics = true
+        lyricsTask = Task { [weak self] in
+            let lines = await Self.readEmbeddedLyrics(from: resource)
+            guard let self, !Task.isCancelled, self.lyricsSongId == songId else { return }
+            self.lyrics = lines ?? []
+            self.lyricsNeedRetry = lines == nil
+            self.isLoadingLyrics = false
+        }
+    }
+
+    /// The lyrics in the file's tags: empty when it has none, nil when it couldn't be read.
+    private nonisolated static func readEmbeddedLyrics(from resource: AuthenticatedURL) async -> [LyricLine]? {
+        let asset = AVURLAsset(url: resource.url, options: resource.avAssetOptions)
+        do {
+            var metadata: [AVMetadataItem] = []
+            metadata += try await asset.load(.commonMetadata)
+            for format in try await asset.load(.availableMetadataFormats) {
+                metadata += try await asset.loadMetadata(for: format)
+            }
+
+            for item in metadata {
+                let identifier = item.identifier?.rawValue.lowercased() ?? ""
+                let commonKey = item.commonKey?.rawValue.lowercased() ?? ""
+                let key = item.key.map { String(describing: $0).lowercased() } ?? ""
+                guard identifier.contains("lyric") ||
+                    identifier.contains("uslt") ||
+                    commonKey.contains("description") ||
+                    key.contains("lyric") ||
+                    key.contains("uslt") else {
+                    continue
+                }
+
+                if let value = try? await item.load(.stringValue),
+                   !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return parseLyrics(value)
+                }
+            }
+        } catch {
+            print("[Player] Failed to read embedded lyrics: \(error.localizedDescription)")
+            return nil
+        }
+
+        return []
+    }
+
+    /// The LRC `[offset:…]` value in seconds, or 0 when absent.
+    private nonisolated static func lyricOffset(in rawLyrics: String) -> TimeInterval {
+        guard let regex = try? NSRegularExpression(
+            pattern: #"\[offset:\s*([+-]?\d+)\s*\]"#,
+            options: [.caseInsensitive]
+        ) else {
+            return 0
+        }
+        let range = NSRange(rawLyrics.startIndex..., in: rawLyrics)
+        guard let match = regex.firstMatch(in: rawLyrics, range: range),
+              let valueRange = Range(match.range(at: 1), in: rawLyrics),
+              let milliseconds = Double(rawLyrics[valueRange]) else {
+            return 0
+        }
+        return milliseconds / 1000
+    }
+
+    private nonisolated static func parseLyrics(_ rawLyrics: String) -> [LyricLine] {
+        let pattern = #"\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return rawLyrics.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .enumerated()
+                .map { LyricLine(id: $0.offset, time: nil, text: $0.element) }
+        }
+
+        var timedLines: [(time: TimeInterval, text: String)] = []
+        var plainLines: [String] = []
+        // LRC `[offset:±ms]` shifts every timestamp; positive values make lyrics appear earlier.
+        let offset = lyricOffset(in: rawLyrics)
+
+        for line in rawLyrics.components(separatedBy: .newlines) {
+            let trimmedLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedLine.isEmpty else { continue }
+
+            let nsLine = trimmedLine as NSString
+            let fullRange = NSRange(location: 0, length: nsLine.length)
+            let matches = regex.matches(in: trimmedLine, range: fullRange)
+            let text = regex.stringByReplacingMatches(
+                in: trimmedLine,
+                range: fullRange,
+                withTemplate: ""
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+            guard !text.isEmpty else { continue }
+
+            if matches.isEmpty {
+                plainLines.append(text)
+                continue
+            }
+
+            for match in matches {
+                guard let time = lyricTime(from: nsLine, match: match) else { continue }
+                timedLines.append((max(time - offset, 0), text))
+            }
+        }
+
+        if !timedLines.isEmpty {
+            return timedLines
+                .sorted { $0.time < $1.time }
+                .enumerated()
+                .map { LyricLine(id: $0.offset, time: $0.element.time, text: $0.element.text) }
+        }
+
+        return plainLines
+            .enumerated()
+            .map { LyricLine(id: $0.offset, time: nil, text: $0.element) }
+    }
+
+    private nonisolated static func lyricTime(from line: NSString, match: NSTextCheckingResult) -> TimeInterval? {
+        guard match.numberOfRanges >= 3 else { return nil }
+
+        let minutesRange = match.range(at: 1)
+        let secondsRange = match.range(at: 2)
+        guard minutesRange.location != NSNotFound,
+              secondsRange.location != NSNotFound,
+              let minutes = Double(line.substring(with: minutesRange)),
+              let seconds = Double(line.substring(with: secondsRange)) else {
+            return nil
+        }
+
+        var fraction = 0.0
+        if match.numberOfRanges > 3 {
+            let fractionRange = match.range(at: 3)
+            if fractionRange.location != NSNotFound {
+                let rawFraction = line.substring(with: fractionRange)
+                let divisor = pow(10.0, Double(rawFraction.count))
+                fraction = (Double(rawFraction) ?? 0) / divisor
+            }
+        }
+
+        return minutes * 60 + seconds + fraction
+    }
+}
+
+/// One Emby playback report, captured when it was made.
+private struct PlaybackReport: Sendable {
+    enum Kind: Sendable {
+        case started
+        case progress
+        case stopped
+    }
+
+    let kind: Kind
+    let item: EmbyAudioItem
+    let session: EmbySession
+    let playSessionId: String
+    let playMethod: EmbyPlaybackReportMethod
+    let position: TimeInterval
+    let isPaused: Bool
+}
+
+/// Sends Emby playback reports one at a time, in the order they were made. As separate tasks
+/// they could arrive out of order (a progress report after the stop), and cancelling one in
+/// flight lost it. Queued reports are never dropped, except that a progress report still
+/// waiting is replaced by a newer one of the same play session.
+@MainActor
+private final class PlaybackReportQueue {
+    private let client = EmbyClient()
+    private var pending: [PlaybackReport] = []
+    private var isSending = false
+
+    func enqueue(_ report: PlaybackReport) {
+        if report.kind == .progress,
+           let last = pending.last,
+           last.kind == .progress,
+           last.playSessionId == report.playSessionId {
+            pending[pending.count - 1] = report
+        } else {
+            pending.append(report)
+        }
+        guard !isSending else { return }
+        isSending = true
+        Task {
+            while !self.pending.isEmpty {
+                let report = self.pending.removeFirst()
+                await self.send(report)
+            }
+            self.isSending = false
+        }
+    }
+
+    private func send(_ report: PlaybackReport) async {
+        do {
+            switch report.kind {
+            case .started:
+                try await client.reportPlaybackStarted(
+                    item: report.item,
+                    session: report.session,
+                    playSessionId: report.playSessionId,
+                    playMethod: report.playMethod,
+                    position: report.position,
+                    isPaused: report.isPaused
+                )
+            case .progress:
+                try await client.reportPlaybackProgress(
+                    item: report.item,
+                    session: report.session,
+                    playSessionId: report.playSessionId,
+                    playMethod: report.playMethod,
+                    position: report.position,
+                    isPaused: report.isPaused
+                )
+            case .stopped:
+                try await client.reportPlaybackStopped(
+                    item: report.item,
+                    session: report.session,
+                    playSessionId: report.playSessionId,
+                    playMethod: report.playMethod,
+                    position: report.position
+                )
+            }
+        } catch {
+            print("[Player] Failed to report Emby playback \(report.kind): \(error.localizedDescription)")
+        }
+    }
+}
+
+/// The Wi-Fi or wired network a path runs over: its interfaces and gateways.
+private struct NetworkIdentity: Sendable {
+    let interfaces: Set<String>
+    let gateways: Set<String>
+
+    init(path: NWPath) {
+        interfaces = Set(
+            path.availableInterfaces
+                .filter { $0.type == .wifi || $0.type == .wiredEthernet }
+                .map(\.name)
+        )
+        gateways = Set(path.gateways.map { "\($0)" })
+    }
+
+    /// Gateways come and go while a network settles (the IPv6 router can show up after IPv4),
+    /// so a shared gateway, or one side not knowing its gateways yet, counts as the same network.
+    func isSameNetwork(as other: NetworkIdentity) -> Bool {
+        interfaces == other.interfaces
+            && (gateways.isEmpty || other.gateways.isEmpty || !gateways.isDisjoint(with: other.gateways))
+    }
+}
+
+enum DiskCacheMaintenance {
+    private struct CachedFile {
+        let url: URL
+        let size: Int64
+        let lastUsed: Date
+    }
+
+    static var cachesBaseURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+    }
+
+    /// Removes the least recently used files until the directory fits within `maxBytes`.
+    static func trim(_ directory: URL, toBytes maxBytes: Int64) {
+        let files = files(in: directory)
+        var total = files.reduce(0) { $0 + $1.size }
+        guard total > maxBytes else { return }
+
+        for file in files.sorted(by: { $0.lastUsed < $1.lastUsed }) where total > maxBytes {
+            if (try? FileManager.default.removeItem(at: file.url)) != nil {
+                total -= file.size
+            }
+        }
+    }
+
+    static func markUsed(_ url: URL) {
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+    }
+
+    /// Deletes storage left behind by older builds (pre-rename folders, artwork kept in
+    /// Application Support, song files from the retired audio cache) and by audio downloads
+    /// interrupted when the app was killed. Runs at launch; once a folder is gone it costs nothing.
+    static func removeOrphanedFiles() {
+        let fileManager = FileManager.default
+        let applicationSupportURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        let legacyDirectories = [
+            cachesBaseURL.appendingPathComponent("MusicEmby", isDirectory: true),
+            cachesBaseURL.appendingPathComponent("PrivSong/CurrentPlaybackAudio", isDirectory: true),
+            applicationSupportURL?.appendingPathComponent("MusicEmby", isDirectory: true),
+            applicationSupportURL?.appendingPathComponent("PrivSong/ArtworkCache", isDirectory: true)
+        ]
+        for directory in legacyDirectories.compactMap({ $0 }) {
+            try? fileManager.removeItem(at: directory)
+        }
+
+        let temporaryFiles = (try? fileManager.contentsOfDirectory(
+            at: fileManager.temporaryDirectory,
+            includingPropertiesForKeys: nil
+        )) ?? []
+        for url in temporaryFiles where url.lastPathComponent.hasPrefix("CFNetworkDownload_") {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    private static func files(in directory: URL) -> [CachedFile] {
+        let keys: Set<URLResourceKey> = [
+            .isRegularFileKey,
+            .totalFileAllocatedSizeKey,
+            .fileSizeKey,
+            .contentModificationDateKey
+        ]
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: Array(keys)
+        ) else {
+            return []
+        }
+
+        var files: [CachedFile] = []
+        for case let url as URL in enumerator {
+            guard let values = try? url.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else {
+                continue
+            }
+            files.append(CachedFile(
+                url: url,
+                size: Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0),
+                lastUsed: values.contentModificationDate ?? .distantPast
+            ))
+        }
+        return files
+    }
+}
+
+private extension AuthenticatedURL {
+    var avAssetOptions: [String: Any]? {
+        guard !httpHeaders.isEmpty else { return nil }
+        return ["AVURLAssetHTTPHeaderFieldsKey": httpHeaders]
+    }
+
+    /// Options for the asset that is actually played. Precise timing makes seeks in
+    /// variable-bitrate files (FLAC, VBR MP3) land where the reported time says. Without it
+    /// AVFoundation estimates the byte offset from the average bitrate, so after a seek the
+    /// audio drifted away from the clock that drives the progress bar and lyrics.
+    var playbackAssetOptions: [String: Any] {
+        var options = avAssetOptions ?? [:]
+        options[AVURLAssetPreferPreciseDurationAndTimingKey] = true
+        return options
+    }
+}
+
+enum RepeatMode: String, Codable, Sendable {
+    case none
+    case all
+    case one
+
+    var iconName: String {
+        switch self {
+        case .none:
+            "list.number"
+        case .all:
+            "repeat"
+        case .one:
+            "repeat.1"
+        }
+    }
+}
+
+struct PlaybackQueueSnapshot: Codable, Sendable {
+    let version: Int
+    let savedAt: Date
+    let queue: [EmbyAudioItem]
+    let queueBeforeShuffle: [EmbyAudioItem]?
+    let currentSongID: String?
+    let currentQueueIndex: Int?
+    let queueRevision: UUID?
+    /// Where the current song was when last saved. Optional so older snapshots still decode.
+    let currentPosition: TimeInterval?
+    let isShuffleEnabled: Bool
+    let repeatMode: RepeatMode
+}
+
+/// Persists the play queue as two files so a track change doesn't rewrite the whole queue:
+/// - `playback-queue.json`: the songs (large; written only when the queue's contents change)
+/// - `playback-state.json`: current song, position, shuffle and repeat (tiny; written often)
+/// Reads the old single-file `playback-queue-snapshot.json` once for migration.
+struct PlaybackQueueSnapshotStore: Sendable {
+    let directory: URL
+    private static let queueFileName = "playback-queue.json"
+    private static let stateFileName = "playback-state.json"
+    private static let legacyFileName = "playback-queue-snapshot.json"
+    static let fileNames = [queueFileName, stateFileName, legacyFileName]
+
+    private struct QueueFile: Codable {
+        let version: Int
+        let queue: [EmbyAudioItem]
+        let queueBeforeShuffle: [EmbyAudioItem]?
+        let checkpoint: State?
+    }
+
+    struct State: Codable, Sendable {
+        let queueRevision: UUID?
+        var savedAt = Date()
+        let currentSongID: String?
+        let currentQueueIndex: Int?
+        let currentPosition: TimeInterval?
+        let isShuffleEnabled: Bool
+        let repeatMode: RepeatMode
+    }
+
+    func load() -> PlaybackQueueSnapshot? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        if let queueData = try? Data(contentsOf: url(Self.queueFileName)),
+           let queueFile = try? decoder.decode(QueueFile.self, from: queueData),
+           queueFile.version == 2 || (queueFile.version == 3 && queueFile.checkpoint?.queueRevision != nil) {
+            let latest = (try? Data(contentsOf: url(Self.stateFileName)))
+                .flatMap { try? decoder.decode(State.self, from: $0) }
+            let state = latest?.queueRevision == queueFile.checkpoint?.queueRevision
+                ? latest ?? queueFile.checkpoint
+                : queueFile.checkpoint
+            return PlaybackQueueSnapshot(
+                version: queueFile.version,
+                savedAt: state?.savedAt ?? Date(),
+                queue: queueFile.queue,
+                queueBeforeShuffle: queueFile.queueBeforeShuffle,
+                currentSongID: state?.currentSongID,
+                currentQueueIndex: state?.currentQueueIndex,
+                queueRevision: queueFile.checkpoint?.queueRevision,
+                currentPosition: state?.currentPosition,
+                isShuffleEnabled: state?.isShuffleEnabled ?? false,
+                repeatMode: state?.repeatMode ?? RepeatMode.none
+            )
+        }
+
+        guard let legacyData = try? Data(contentsOf: url(Self.legacyFileName)),
+              let legacy = try? decoder.decode(PlaybackQueueSnapshot.self, from: legacyData),
+              legacy.version == 1 else {
+            return nil
+        }
+        return legacy
+    }
+
+    func saveQueue(queue: [EmbyAudioItem], queueBeforeShuffle: [EmbyAudioItem]?, checkpoint: State) -> Bool {
+        // A matching checkpoint is part of the atomic queue write. It remains usable if
+        // the app stops before the small state file is written.
+        let value = QueueFile(version: 3, queue: queue, queueBeforeShuffle: queueBeforeShuffle, checkpoint: checkpoint)
+        guard write(value, to: Self.queueFileName) else { return false }
+        try? FileManager.default.removeItem(at: url(Self.legacyFileName))
+        return true
+    }
+
+    func saveState(_ state: State) {
+        _ = write(state, to: Self.stateFileName)
+    }
+
+    func clear() {
+        for name in Self.fileNames {
+            try? FileManager.default.removeItem(at: url(name))
+        }
+    }
+
+    private func write<Value: Encodable>(_ value: Value, to fileName: String) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = try encoder.encode(value)
+            try data.write(to: url(fileName), options: [.atomic])
+            return true
+        } catch {
+            print("[PlaybackQueueSnapshotStore] Failed to save \(fileName): \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func url(_ fileName: String) -> URL {
+        directory.appendingPathComponent(fileName)
+    }
+}
+
+private extension TimeInterval {
+    func validDuration(fallback: TimeInterval) -> TimeInterval {
+        guard isFinite, self > 0 else { return fallback }
+        return self
+    }
+}

@@ -1,0 +1,72 @@
+name: Regression tests
+
+# Kept apart from "Build IPA" so the IPA build reports done in about a minute and a half
+# instead of waiting several minutes for the simulators to boot.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the running tests obsolete.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Regression tests (iOS ${{ matrix.ios }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ios: 26
+            runner: macos-26
+          - ios: 27
+            runner: xcode-27
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Code signing stays on (the default): simulator builds are signed locally and need no
+      # certificate. Without it the app has no Keychain entitlement, every Keychain call fails
+      # with -34018, and on iOS 27 each failure stalls for about 20 seconds.
+      - name: Run simulator tests
+        env:
+          IOS_MAJOR: ${{ matrix.ios }}
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          simulator="$(xcrun simctl list devices available --json | jq -r --arg ios "$IOS_MAJOR" '
+            .devices | to_entries
+            | map(select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-" + $ios + "-")))
+            | sort_by(.key) | reverse
+            | [.[].value[] | select(.name | startswith("iPhone"))][0].udid // empty
+          ')"
+          if [ -z "$simulator" ]; then
+            xcrun simctl list devices available
+            echo "::error::No available iOS $IOS_MAJOR iPhone simulator on this runner."
+            exit 1
+          fi
+          xcodebuild test \
+            -project PrivSong.xcodeproj \
+            -scheme PrivSong \
+            -destination "platform=iOS Simulator,id=$simulator" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath PrivSongTests.xcresult \
+            2>&1 | tee test.log
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-ios-${{ matrix.ios }}
+          path: |
+            test.log
+            PrivSongTests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
