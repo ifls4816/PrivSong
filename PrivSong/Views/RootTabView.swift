@@ -4,22 +4,23 @@ import UIKit
 struct RootTabView: View {
     @Environment(AppStore.self) private var store
     @State private var isPlayerExpanded = false
+    @State private var playerSources = MiniPlayerSources()
     @State private var selectedTab: AppTab = .home
     /// Each tab's navigation stack, so the player can push onto the tab that's showing.
     @State private var paths: [AppTab: [HomeRoute]] = [:]
 
     var body: some View {
         tabs
-            .sheet(isPresented: $isPlayerExpanded) {
-                // The player page paints its own opaque background, so the default sheet is kept.
+            .fullScreenCover(isPresented: $isPlayerExpanded) {
                 NowPlayingView(
+                    sources: playerSources,
+                    close: { presentPlayer(false) },
                     onOpenAlbum: openAlbum,
                     onOpenArtist: openArtist
                 )
-                // White on the cover's colors in either appearance; this sheet only.
+                .presentationBackground(.clear)
                 .preferredColorScheme(.dark)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+                .interactiveDismissDisabled()
             }
             .fullScreenCover(isPresented: isSignInPresented) {
                 SignInView()
@@ -70,9 +71,14 @@ struct RootTabView: View {
     }
 
     private var miniPlayerAccessory: some View {
-        MiniPlayerView {
-            isPlayerExpanded = true
-        }
+        MiniPlayerView(sources: playerSources) { presentPlayer(true) }
+    }
+
+    private func presentPlayer(_ presented: Bool) {
+        // The player animates its own contents. A system slide would move both endpoints.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { isPlayerExpanded = presented }
     }
 
     private var baseTabs: some View {
@@ -109,20 +115,22 @@ struct RootTabView: View {
         }
     }
 
-    private func openAlbum(for song: EmbyAudioItem) {
+    private func openAlbum(for song: EmbyAudioItem) -> Bool {
         // Album and artist pages list the Emby library, which has no NetEase songs.
         guard song.netease == nil,
-              song.album?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
+              song.album?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return false }
         openFromPlayer(.album(song.albumGroupId))
+        return true
     }
 
-    private func openArtist(for song: EmbyAudioItem) {
-        guard song.netease == nil else { return }
+    private func openArtist(for song: EmbyAudioItem) -> Bool {
+        guard song.netease == nil else { return false }
         let artist = song.artists?.first?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? song.albumArtist?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? ""
-        guard !artist.isEmpty else { return }
+        guard !artist.isEmpty else { return false }
         openFromPlayer(.artist(artist))
+        return true
     }
 
     /// Pushes the page onto the tab that's showing, the way Music does, rather than switching to
@@ -136,11 +144,6 @@ struct RootTabView: View {
             withTransaction(transaction) {
                 paths[selectedTab, default: []].append(route)
             }
-        }
-        // Next turn of the run loop, so the dismissal keeps its own animation instead of
-        // sharing the push's unanimated transaction.
-        DispatchQueue.main.async {
-            isPlayerExpanded = false
         }
     }
 }

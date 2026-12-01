@@ -1,9 +1,34 @@
 import Foundation
 import os
+import SwiftUI
 import XCTest
 @testable import PrivSong
 
 final class RegressionTests: XCTestCase {
+    func testPlayerPullCanCancelOrFinishFromTheSamePosition() {
+        let height: CGFloat = 800
+        XCTAssertEqual(PlayerPull.expansion(distance: -20, height: height), 1)
+        XCTAssertEqual(PlayerPull.expansion(distance: 272, height: height), 0.5, accuracy: 0.001)
+        XCTAssertEqual(PlayerPull.expansion(distance: 800, height: height), 0)
+        XCTAssertFalse(PlayerPull.shouldDismiss(distance: 50, velocity: 100, height: height))
+        XCTAssertTrue(PlayerPull.shouldDismiss(distance: 50, velocity: 700, height: height))
+        XCTAssertTrue(PlayerPull.shouldDismiss(distance: 280, velocity: 0, height: height))
+    }
+
+    @MainActor
+    func testPlayerPanelGrowsFromEitherAccessoryPlacement() {
+        let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
+        for bar in [CGRect(x: 12, y: 710, width: 366, height: 48),
+                    CGRect(x: 92, y: 760, width: 236, height: 48)] {
+            let start = PlayerPanelMask(source: bar, progress: 0).path(in: screen).boundingRect
+            let middle = PlayerPanelMask(source: bar, progress: 0.5).path(in: screen).boundingRect
+            let end = PlayerPanelMask(source: bar, progress: 1).path(in: screen).boundingRect
+            XCTAssertEqual(start, bar)
+            XCTAssertEqual(middle.midY, (screen.midY + bar.midY) / 2, accuracy: 0.001)
+            XCTAssertEqual(end, screen)
+        }
+    }
+
     @MainActor
     func testPlaybackModeCyclesThroughRepeatAndShuffle() throws {
         let player = PlayerController()

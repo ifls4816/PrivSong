@@ -10,6 +10,10 @@ struct MiniPlayerView: View {
     /// Bumped by the play and next buttons, for their light tap.
     @State private var transportFeedbackTrigger = 0
 
+    @Namespace private var barSpace
+    @State private var artworkFrame = CGRect.zero
+    @State private var titleFrame = CGRect.zero
+    let sources: MiniPlayerSources
     let expand: () -> Void
 
     var body: some View {
@@ -20,6 +24,7 @@ struct MiniPlayerView: View {
         let artworkCornerRadius = CornerRadius.artwork(artworkSize)
         let cornerRadius: CGFloat = isInline ? 26 : 16
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let space = barSpace
 
         HStack(spacing: 10) {
             // A real button (not a tap gesture) so VoiceOver and keyboard users can open the player.
@@ -40,6 +45,7 @@ struct MiniPlayerView: View {
                         }
                     }
                     .frame(width: artworkSize, height: artworkSize)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { artworkFrame = $0 }
 
                     // Stacked too, so the old and new titles crossfade in place.
                     ZStack(alignment: .leading) {
@@ -57,6 +63,7 @@ struct MiniPlayerView: View {
                         .id(song?.id)
                         .transition(.opacity)
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { titleFrame = $0 }
                 }
                 // The bar turns animation off (see the end of `body`); a change of song still
                 // crossfades the cover and the titles.
@@ -117,6 +124,8 @@ struct MiniPlayerView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
         .frame(maxWidth: 430, alignment: .leading)
+        .coordinateSpace(name: barSpace)
+        .background { MiniPlayerSource(sources: sources, id: barSpace, artwork: artworkFrame, titles: titleFrame) }
         // The accessory bar has a fixed height; cap text growth so it never clips.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         // No custom fill: the bottom accessory already sits in the system Liquid Glass capsule,
@@ -144,6 +153,7 @@ struct MiniPlayerView: View {
 
     private func openPlayer() {
         guard player.currentSong != nil || player.restoredSong != nil || store.lastPlayedSong != nil else { return }
+        sources.select(barSpace)
         expand()
     }
 }
@@ -152,13 +162,21 @@ struct NowPlayingView: View {
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    let onOpenAlbum: (EmbyAudioItem) -> Void
-    let onOpenArtist: (EmbyAudioItem) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let sources: MiniPlayerSources
+    let close: () -> Void
+    let onOpenAlbum: (EmbyAudioItem) -> Bool
+    let onOpenArtist: (EmbyAudioItem) -> Bool
 
     @State private var mode: PlayerMode = .nowPlaying
     @State private var scrubElapsed: TimeInterval = 0
     @State private var isScrubbing = false
-    @State private var revealPlayerControls = false
+    @State private var source: MiniPlayerFrames?
+    @State private var expansion: CGFloat = 0
+    @State private var viewportSize: CGSize = .zero
+    @State private var acceptsInput = false
+    @State private var isClosing = false
+    @GestureState private var isDragging = false
     // Haptic triggers, bumped only by the user's own taps, so a like synced from elsewhere or
     // a sleep timer running out stays silent.
     @State private var favoriteFeedbackTrigger = 0
@@ -187,43 +205,40 @@ struct NowPlayingView: View {
         ("15分钟", 15 * 60)
     ]
 
-    private var controlsRevealProgress: Double {
-        revealPlayerControls ? 1 : 0
+    private var motionProgress: CGFloat {
+        reduceMotion || source == nil ? 1 : expansion
     }
 
     var body: some View {
         if let song = player.currentSong ?? player.restoredSong ?? store.lastPlayedSong {
-            GeometryReader { proxy in
-                let size = sanitizedPageSize(proxy.size)
-                ZStack {
-                    // The cover's own size, so the backdrop shares its download.
-                    PlayerPageBackground(imageURL: store.imageURL(for: song, size: ArtworkPixelSize.large))
-
-                    if usesWideLayout(size) {
-                        widePage(song: song, size: size)
-                    } else {
-                        VStack(spacing: 0) {
-                            nowPlayingPage(song: song, size: size)
-                                .frame(width: size.width)
-                        }
-                        .frame(width: size.width, height: size.height, alignment: .top)
-                    }
-                }
-                .frame(width: size.width, height: size.height)
+            GeometryReader { safeArea in
+                playerSurface(song: song, insets: safeArea.safeAreaInsets)
+                    .ignoresSafeArea(.container)
             }
             // The page fits a cover and fixed rows of controls into one screen; text larger than
             // this pushed the 歌词, 定时 and 队列 row off a small phone.
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .onAppear {
-                revealPlayerControls = false
                 UIApplication.shared.isIdleTimerDisabled = store.keepsScreenAwakeOnPlayerPage
-                withAnimation(.easeOut(duration: 0.22).delay(0.12)) {
-                    revealPlayerControls = true
+            }
+            .task {
+                // Start after the transparent presentation has laid out its collapsed frame.
+                await Task.yield()
+                guard !Task.isCancelled, !isClosing else { return }
+                withAnimation(settleAnimation, completionCriteria: .logicallyComplete) {
+                    expansion = 1
+                } completion: {
+                    acceptsInput = !isClosing
                 }
             }
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
-                revealPlayerControls = false
+            }
+            .accessibilityAction(.escape, dismissPlayer)
+            .onChange(of: isDragging) { _, dragging in
+                if !dragging && !isClosing && expansion != 1 {
+                    withAnimation(settleAnimation) { expansion = 1 }
+                }
             }
             .onChange(of: store.keepsScreenAwakeOnPlayerPage) { _, enabled in
                 UIApplication.shared.isIdleTimerDisabled = enabled
@@ -243,7 +258,92 @@ struct NowPlayingView: View {
             .onChange(of: song.id) {
                 titleEntryEdge = .trailing
             }
+        } else {
+            Color.clear.onAppear(perform: close)
         }
+    }
+
+    private var settleAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.42, extraBounce: 0)
+    }
+
+    private func playerSurface(song: EmbyAudioItem, insets: EdgeInsets) -> some View {
+        GeometryReader { viewport in
+            let bounds = viewport.frame(in: .global)
+            let origin = (source?.bar ?? bounds).offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+            ZStack(alignment: .top) {
+                PlayerPageBackground(imageURL: store.imageURL(for: song, size: ArtworkPixelSize.large))
+                GeometryReader { page in
+                    let size = sanitizedPageSize(page.size)
+                    if usesWideLayout(size) {
+                        widePage(song: song, size: size)
+                    } else {
+                        nowPlayingPage(song: song, size: size)
+                    }
+                }
+                .padding(insets)
+
+                Button(action: dismissPlayer) {
+                    Capsule()
+                        .fill(.white.opacity(0.55))
+                        .frame(width: 36, height: 5)
+                        .modifier(PlayerControlsReveal(progress: motionProgress))
+                        .frame(width: 88, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("收起播放页")
+                .highPriorityGesture(dismissDrag)
+                .padding(.top, max(insets.top - 8, 0))
+            }
+            .frame(width: viewport.size.width, height: viewport.size.height)
+            .clipShape(PlayerPanelMask(source: origin, progress: motionProgress))
+            .modifier(PlayerSurfaceFade(progress: expansion, crossfade: reduceMotion || source == nil))
+            .allowsHitTesting(acceptsInput && !isClosing)
+            .onChange(of: bounds.size, initial: true) { _, size in
+                viewportSize = size
+                refreshSource()
+            }
+        }
+    }
+
+    private func refreshSource() {
+        guard let frames = sources.frames(),
+              abs(frames.windowSize.width - viewportSize.width) < 1,
+              abs(frames.windowSize.height - viewportSize.height) < 1 else {
+            source = nil
+            return
+        }
+        source = frames
+    }
+
+    private func dismissPlayer() {
+        guard !isClosing else { return }
+        if expansion == 1 { refreshSource() }
+        isClosing = true
+        withAnimation(settleAnimation, completionCriteria: .removed) {
+            expansion = 0
+        } completion: {
+            close()
+        }
+    }
+
+    private var dismissDrag: some Gesture {
+        let height = viewportSize.height
+        return DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
+            .onChanged { value in
+                guard !isClosing else { return }
+                if expansion == 1 { refreshSource() }
+                expansion = PlayerPull.expansion(distance: value.translation.height, height: height)
+            }
+            .onEnded { value in
+                if PlayerPull.shouldDismiss(distance: value.translation.height, velocity: value.velocity.height, height: height) {
+                    dismissPlayer()
+                } else {
+                    withAnimation(settleAnimation) { expansion = 1 }
+                }
+            }
     }
 
     /// On a change of song the new cover starts at its paused size and grows once the song is
@@ -299,7 +399,6 @@ struct NowPlayingView: View {
         let topOffset: CGFloat = compactHeight ? 22 : 28
         let titleGap: CGFloat = compactHeight ? 22 : 32
         let progressGap: CGFloat = compactHeight ? 9 : 10
-        let controlsProgress = controlsRevealProgress
 
         return VStack(spacing: 0) {
             Color.clear.frame(height: topOffset)
@@ -321,8 +420,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: progressGap) {
                 songHeader(song)
                 progressControls(song: song)
-                    .opacity(controlsProgress)
-                    .offset(y: controlsProgress == 1 ? 0 : 8)
+                    .modifier(PlayerControlsReveal(progress: motionProgress))
             }
             .frame(width: contentWidth)
 
@@ -336,8 +434,7 @@ struct NowPlayingView: View {
                 )
             }
             .frame(minHeight: PlayerLowerControlsMetrics.minimumHeight(compactHeight: compactHeight), maxHeight: .infinity)
-            .opacity(controlsProgress)
-            .offset(y: controlsProgress == 1 ? 0 : 18)
+            .modifier(PlayerControlsReveal(progress: motionProgress))
         }
         .frame(width: pageWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -401,7 +498,6 @@ struct NowPlayingView: View {
     /// gaps that shrink to fit a short window.
     @ViewBuilder
     private func wideColumn(song: EmbyAudioItem, width: CGFloat) -> some View {
-        let controlsProgress = controlsRevealProgress
 
         switch mode {
         case .nowPlaying:
@@ -409,28 +505,24 @@ struct NowPlayingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     songHeader(song)
                     progressControls(song: song)
-                        .opacity(controlsProgress)
-                        .offset(y: controlsProgress == 1 ? 0 : 8)
+                        .modifier(PlayerControlsReveal(progress: motionProgress))
                 }
 
                 controlGap(minLength: 8, maxLength: 28)
 
                 transportControls(width: width, song: song)
-                    .opacity(controlsProgress)
-                    .offset(y: controlsProgress == 1 ? 0 : 18)
+                    .modifier(PlayerControlsReveal(progress: motionProgress))
 
                 controlGap(minLength: 8, maxLength: 28)
 
                 volumeRow
-                    .opacity(controlsProgress)
-                    .offset(y: controlsProgress == 1 ? 0 : 18)
+                    .modifier(PlayerControlsReveal(progress: motionProgress))
                     .layoutPriority(2)
 
                 controlGap(minLength: 8, maxLength: 28)
 
                 bottomBar(width: width)
-                    .opacity(controlsProgress)
-                    .offset(y: controlsProgress == 1 ? 0 : 18)
+                    .modifier(PlayerControlsReveal(progress: motionProgress))
             }
             .frame(width: width)
             .frame(maxHeight: .infinity)
@@ -438,12 +530,18 @@ struct NowPlayingView: View {
             VStack(spacing: 12) {
                 modePanel(song: song)
                     .frame(maxHeight: .infinity)
+                    .modifier(PlayerControlsReveal(progress: motionProgress))
 
                 compactControls(song: song, width: width)
-                    .opacity(controlsProgress)
-                    .offset(y: controlsProgress == 1 ? 0 : 18)
+                    .modifier(PlayerControlsReveal(progress: motionProgress))
             }
             .frame(width: width)
+            .overlay(alignment: .topLeading) {
+                songHeader(song)
+                    .opacity(1 - Double(motionProgress))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -475,21 +573,22 @@ struct NowPlayingView: View {
     ) -> some View {
         let minimumHeight = min(height, 120)
 
-        switch mode {
-        case .nowPlaying:
+        ZStack {
             GeometryReader { proxy in
-                // In proportion to the room the slot gets, so the cover keeps its margins.
                 let edge = artworkSize * min(proxy.size.height / max(height, 1), 1)
                 artwork(song, edge: edge, pausedScale: pausedArtworkScale)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
             }
-            .frame(width: width)
-            .frame(minHeight: minimumHeight, maxHeight: height)
-        case .lyrics, .queue:
-            modePanel(song: song)
-                .frame(width: width)
-                .frame(minHeight: minimumHeight, maxHeight: height)
+            .opacity(mode == .nowPlaying ? 1 : 1 - Double(motionProgress))
+            .allowsHitTesting(mode == .nowPlaying)
+
+            if mode != .nowPlaying {
+                modePanel(song: song)
+                    .modifier(PlayerControlsReveal(progress: motionProgress))
+            }
         }
+        .frame(width: width)
+        .frame(minHeight: minimumHeight, maxHeight: height)
     }
 
     @ViewBuilder
@@ -513,19 +612,37 @@ struct NowPlayingView: View {
 
     /// The cover, shrunk to `pausedScale` while paused and grown back when playback starts.
     private func artwork(_ song: EmbyAudioItem, edge: CGFloat, pausedScale: CGFloat) -> some View {
-        let isArtworkExpanded = player.isPlaying && waitingArtworkSongID != song.id
-        return ArtworkView(url: store.imageURL(for: song, size: ArtworkPixelSize.large), cornerRadius: CornerRadius.artwork(edge))
-            .aspectRatio(1, contentMode: .fill)
-            .frame(width: edge, height: edge)
-            .clipped()
-            .scaleEffect(isArtworkExpanded ? 1 : pausedScale)
-            .shadow(color: .black.opacity(0.26), radius: 20, y: 10)
-            .animation(.smooth(duration: 0.32, extraBounce: 0), value: isArtworkExpanded)
+        let isExpanded = player.isPlaying && waitingArtworkSongID != song.id
+        let visibleEdge = edge * (isExpanded ? 1 : pausedScale)
+        return GeometryReader { slot in
+            let frame = slot.frame(in: .global)
+            let start = source?.artwork ?? frame
+            let p = motionProgress
+            let side = start.width + (visibleEdge - start.width) * p
+            let startRadius = CornerRadius.artwork(start.width)
+            let endRadius = CornerRadius.artwork(edge) * (isExpanded ? 1 : pausedScale)
+            ArtworkView(
+                url: store.imageURL(for: song, size: ArtworkPixelSize.large),
+                cornerRadius: startRadius + (endRadius - startRadius) * p
+            )
+            .frame(width: side, height: side)
+            .shadow(color: .black.opacity(0.26 * Double(p)), radius: 20 * p, y: 10 * p)
+            .position(
+                x: edge / 2 + (start.midX - frame.midX) * (1 - p),
+                y: edge / 2 + (start.midY - frame.midY) * (1 - p)
+            )
+        }
+        .frame(width: edge, height: edge)
+        .contentShape(Rectangle())
+        .gesture(dismissDrag)
+        .animation(.smooth(duration: 0.32, extraBounce: 0), value: isExpanded)
     }
 
     /// The title and artist, with 喜欢 beside them.
     private func songHeader(_ song: EmbyAudioItem) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        let start = source?.titles
+        let remaining = 1 - motionProgress
+        return HStack(alignment: .center, spacing: 12) {
             // A new song's titles push the old ones out, coming in from `titleEntryEdge`.
             // Stacked so both have the same place while they pass, and clipped to the column so
             // they don't slide over 喜欢 or past the page margin. The clip reaches a little above
@@ -539,8 +656,18 @@ struct NowPlayingView: View {
             .clipped()
             .padding(.vertical, -6)
             .animation(.smooth(duration: 0.35), value: song.id)
+            .visualEffect { effect, proxy in
+                let frame = proxy.frame(in: .global)
+                let origin = start ?? frame
+                let scale = min(origin.height / max(frame.height, 1), 1)
+                return effect
+                    .scaleEffect(1 - (1 - scale) * remaining, anchor: .topLeading)
+                    .offset(x: (origin.minX - frame.minX) * remaining,
+                            y: (origin.minY - frame.minY) * remaining)
+            }
 
             favoriteButton(song)
+                .modifier(PlayerControlsReveal(progress: motionProgress))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -548,7 +675,7 @@ struct NowPlayingView: View {
     private func songTitles(_ song: EmbyAudioItem) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                onOpenAlbum(song)
+                if onOpenAlbum(song) { dismissPlayer() }
             } label: {
                 Text(song.name)
                     .font(.headline.weight(.bold))
@@ -561,7 +688,7 @@ struct NowPlayingView: View {
             .accessibilityHint("前往专辑")
 
             Button {
-                onOpenArtist(song)
+                if onOpenArtist(song) { dismissPlayer() }
             } label: {
                 Text(song.artistLine)
                     .font(.subheadline.weight(.semibold))
@@ -714,7 +841,7 @@ struct NowPlayingView: View {
         let hasAlbum = song.album?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         return Menu {
             Button {
-                onOpenAlbum(song)
+                if onOpenAlbum(song) { dismissPlayer() }
             } label: {
                 Label("前往专辑", systemImage: "square.stack")
             }
@@ -722,7 +849,7 @@ struct NowPlayingView: View {
             .disabled(song.netease != nil || !hasAlbum)
 
             Button {
-                onOpenArtist(song)
+                if onOpenArtist(song) { dismissPlayer() }
             } label: {
                 Label("前往艺术家", systemImage: "music.mic")
             }

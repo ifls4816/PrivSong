@@ -18,6 +18,7 @@
 		1A0000010000000000000009 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000109 /* SearchView.swift */; };
 		1A000001000000000000000A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000010A /* SettingsView.swift */; };
 		1A000001000000000000000B /* PlayerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000010B /* PlayerViews.swift */; };
+		1A0000010000000000000024 /* PlayerTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000124 /* PlayerTransition.swift */; };
 		1A000001000000000000000C /* ArtworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000010C /* ArtworkView.swift */; };
 		1A000001000000000000000D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000010D /* Assets.xcassets */; };
 		1A000001000000000000000F /* MainPageChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000010F /* MainPageChrome.swift */; };
@@ -61,6 +62,7 @@
 		1A0000010000000000000109 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		1A000001000000000000010A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		1A000001000000000000010B /* PlayerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerViews.swift; sourceTree = "<group>"; };
+		1A0000010000000000000124 /* PlayerTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerTransition.swift; sourceTree = "<group>"; };
 		1A000001000000000000010C /* ArtworkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkView.swift; sourceTree = "<group>"; };
 		1A000001000000000000010D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1A000001000000000000010E /* PrivSong.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PrivSong.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -175,6 +177,7 @@
 				1A0000010000000000000109 /* SearchView.swift */,
 				1A000001000000000000010A /* SettingsView.swift */,
 				1A000001000000000000010B /* PlayerViews.swift */,
+				1A0000010000000000000124 /* PlayerTransition.swift */,
 				1A000001000000000000010C /* ArtworkView.swift */,
 				1A000001000000000000010F /* MainPageChrome.swift */,
 				1A0000010000000000000114 /* LibraryIndexViews.swift */,
@@ -329,6 +332,7 @@
 				1A0000010000000000000009 /* SearchView.swift in Sources */,
 				1A000001000000000000000A /* SettingsView.swift in Sources */,
 				1A000001000000000000000B /* PlayerViews.swift in Sources */,
+				1A0000010000000000000024 /* PlayerTransition.swift in Sources */,
 				1A000001000000000000000C /* ArtworkView.swift in Sources */,
 				1A000001000000000000000F /* MainPageChrome.swift in Sources */,
 				1A0000010000000000000014 /* LibraryIndexViews.swift in Sources */,
