@@ -72,6 +72,61 @@ final class RegressionTests: XCTestCase {
         XCTAssertThrowsError(try EmbyClient.normalizedServerURL("ftp://music.example.test"))
     }
 
+    func testLocalDetectionGetsAddressesWithTheSessionTokenAndProbesWithoutIt() async throws {
+        let account = session()
+        let localURL = try XCTUnwrap(URL(string: "http://192.168.1.5:8096/emby"))
+        let localProbe = localURL.appending(path: "System/Info/Public")
+        let signedInInfo = account.serverURL.appending(path: "System/Info")
+        let publicInfo = account.serverURL.appending(path: "System/Info/Public")
+        MockEmbyProtocol.handler.withLock { $0 = { request in
+            let hasToken = request.value(forHTTPHeaderField: "X-Emby-Authorization")?
+                .contains("Token=\"\(account.accessToken)\"") == true
+            switch request.url {
+            case signedInInfo where hasToken:
+                return .json(200, ["Id": "server", "LocalAddresses": [localURL.absoluteString]])
+            case publicInfo where !hasToken, localProbe where !hasToken:
+                return .json(200, ["Id": "server", "LocalAddresses": []])
+            default:
+                return .json(403, [:])
+            }
+        } }
+        defer {
+            MockEmbyProtocol.handler.withLock { $0 = nil }
+            UserDefaults.standard.removeObject(forKey: "LocalServerAddress.\(account.account.id)")
+        }
+
+        let result = await mockClient().reachableLocalAddress(for: account)
+        XCTAssertEqual(result, localURL)
+    }
+
+    func testLocalDetectionFallsBackToPublicInfoAndChecksTheServerID() async throws {
+        let account = session()
+        let localURL = try XCTUnwrap(URL(string: "http://192.168.1.5:8096"))
+        let localProbe = localURL.appending(path: "System/Info/Public")
+        let publicInfo = account.serverURL.appending(path: "System/Info/Public")
+        let localServerId = OSAllocatedUnfairLock(initialState: "other-server")
+        MockEmbyProtocol.handler.withLock { $0 = { request in
+            switch request.url {
+            case publicInfo:
+                return .json(200, ["Id": "server", "LocalAddress": localURL.absoluteString])
+            case localProbe:
+                return .json(200, ["Id": localServerId.withLock { $0 }])
+            default:
+                return .json(404, [:])
+            }
+        } }
+        defer {
+            MockEmbyProtocol.handler.withLock { $0 = nil }
+            UserDefaults.standard.removeObject(forKey: "LocalServerAddress.\(account.account.id)")
+        }
+
+        let mismatched = await mockClient().reachableLocalAddress(for: account)
+        XCTAssertNil(mismatched)
+        localServerId.withLock { $0 = "server" }
+        let matched = await mockClient().reachableLocalAddress(for: account)
+        XCTAssertEqual(matched, localURL)
+    }
+
     func testPlaylistRestoredAfterSecondDeleteBatchFails() async throws {
         let original = (0..<95).map { "song-\($0)" }
         let playlist = PlaylistFixture(songs: original)

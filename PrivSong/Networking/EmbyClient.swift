@@ -9,8 +9,7 @@ struct InitialHomeContent: Codable, Sendable {
     let mostPlayedSongs: [EmbyAudioItem]?
 }
 
-/// What an Emby server says about itself without a sign-in: its id and its local addresses.
-private struct EmbyPublicServerInfo: Decodable {
+private struct EmbyServerInfo: Decodable {
     let id: String?
     let localAddress: String?
     let localAddresses: [String]?
@@ -19,6 +18,19 @@ private struct EmbyPublicServerInfo: Decodable {
         case id = "Id"
         case localAddress = "LocalAddress"
         case localAddresses = "LocalAddresses"
+    }
+
+    var localDiscovery: (serverId: String, addresses: [URL])? {
+        guard let id, !id.isEmpty else { return nil }
+        let reported = (localAddresses ?? []) + [localAddress].compactMap { $0 }
+        var seen = Set<URL>()
+        let addresses = reported.compactMap { address -> URL? in
+            let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: trimmed), url.host() != nil,
+                  seen.insert(url).inserted else { return nil }
+            return url
+        }
+        return addresses.isEmpty ? nil : (id, addresses)
     }
 }
 
@@ -1022,31 +1034,28 @@ struct EmbyClient {
 
     /// The server's own address on the current network, when it answers there; nil otherwise.
     /// The address that last answered for this account is asked first, so coming home takes one
-    /// quick request. Otherwise the server reports its local addresses itself
-    /// (/System/Info/Public needs no sign-in) and they're all asked at once. An answer counts
-    /// only from the same server, so another device that happens to use the address on a
-    /// different network isn't mistaken for it.
+    /// quick request. Otherwise get local addresses through the signed-in server, since Emby
+    /// may omit them from anonymous responses. The probes compare server IDs without sending
+    /// credentials to the reported addresses.
     func reachableLocalAddress(for embySession: EmbySession) async -> URL? {
         let memory = LocalServerAddressMemory(account: embySession.account)
         if let remembered = memory.load(),
-           let answer = try? await publicServerInfo(at: remembered.address, timeout: 2),
+           let answer = try? await serverInfo(at: remembered.address, timeout: 2),
            answer.id == remembered.serverId {
             return remembered.address
         }
-        guard !Task.isCancelled,
-              let info = try? await publicServerInfo(at: embySession.serverURL, timeout: 8),
-              let serverId = info.id, !serverId.isEmpty else { return nil }
+        guard !Task.isCancelled else { return nil }
 
-        let reported = (info.localAddresses ?? []) + [info.localAddress].compactMap { $0 }
-        var seen = Set<String>()
-        let addresses = reported.compactMap { address -> URL? in
-            let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let url = URL(string: trimmed), url.host() != nil,
-                  seen.insert(url.absoluteString).inserted else { return nil }
-            return url
+        var discovery = (try? await serverInfo(
+            at: embySession.serverURL, accessToken: embySession.accessToken, timeout: 5
+        ))?.localDiscovery
+        if discovery == nil, !Task.isCancelled {
+            discovery = (try? await serverInfo(at: embySession.serverURL, timeout: 3))?.localDiscovery
         }
-        guard let found = await firstAddress(answeringAs: serverId, among: addresses) else { return nil }
-        memory.save(serverId: serverId, address: found)
+        guard let discovery, !Task.isCancelled,
+              let found = await firstAddress(answeringAs: discovery.serverId, among: discovery.addresses),
+              !Task.isCancelled else { return nil }
+        memory.save(serverId: discovery.serverId, address: found)
         return found
     }
 
@@ -1056,7 +1065,7 @@ struct EmbyClient {
         await withTaskGroup(of: URL?.self, returning: URL?.self) { group in
             for address in addresses {
                 group.addTask {
-                    let answer = try? await publicServerInfo(at: address, timeout: 2)
+                    let answer = try? await serverInfo(at: address, timeout: 2)
                     return answer?.id == serverId ? address : nil
                 }
             }
@@ -1070,13 +1079,16 @@ struct EmbyClient {
         }
     }
 
-    private func publicServerInfo(at server: URL, timeout: TimeInterval) async throws -> EmbyPublicServerInfo {
+    private func serverInfo(
+        at server: URL, accessToken: String? = nil, timeout: TimeInterval
+    ) async throws -> EmbyServerInfo {
         var request = try makeRequest(
-            "System/Info/Public",
+            accessToken == nil ? "System/Info/Public" : "System/Info",
             server: server,
-            accessToken: nil,
+            accessToken: accessToken,
             cachePolicy: .reloadIgnoringLocalCacheData
         )
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = timeout
         return try await send(request)
     }
