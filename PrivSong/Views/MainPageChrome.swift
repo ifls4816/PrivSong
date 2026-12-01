@@ -138,6 +138,9 @@ extension View {
     func headerPageChrome(title: String, isActive: Bool = true) -> some View {
         navigationTitle(title)
             .toolbarTitleDisplayMode(.inlineLarge)
+            // The header supplies the color behind the status bar throughout a navigation pop.
+            .scrollEdgeEffectHidden(isActive, for: .top)
+            .toolbarBackgroundVisibility(isActive ? .hidden : .automatic, for: .navigationBar)
             .toolbarVisibility(isActive ? .hidden : .automatic, for: .navigationBar)
     }
 
