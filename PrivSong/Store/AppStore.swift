@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -116,6 +117,7 @@ final class AppStore {
     private(set) var recentlyAddedSongs: [EmbyAudioItem] = []
     private(set) var mostPlayedSongs: [EmbyAudioItem] = []
 
+    @ObservationIgnored private var activePlaylistCreates: Set<String> = []
     private let client: EmbyClient
     /// The NetEase Cloud Music account and lists; independent of the Emby session.
     let netease: NeteaseStore
@@ -164,7 +166,7 @@ final class AppStore {
     @ObservationIgnored private var dailyRecommendationTask: Task<[EmbyAudioItem], Never>?
     /// Changes whenever the songs' metadata does (not on play counts alone); see
     /// `NeteaseStore.updateLibrary`.
-    @ObservationIgnored private var libraryVersion = 0
+    private(set) var libraryVersion = 0
     /// Whether the whole song list has been loaded, from the server or a library snapshot. Library
     /// snapshots wait for it: one written before, without the songs, hid the home snapshot's
     /// 每日推荐 and 最近添加 at the next launch.
@@ -235,6 +237,7 @@ final class AppStore {
     func play(
         song: EmbyAudioItem,
         in songs: [EmbyAudioItem],
+        selectedQueueIndex: Int? = nil,
         startPosition: TimeInterval = 0,
         durationOverride: TimeInterval? = nil,
         shuffle: Bool? = nil
@@ -244,6 +247,7 @@ final class AppStore {
         player?.play(
             song: song,
             in: songs,
+            selectedQueueIndex: selectedQueueIndex,
             session: session,
             startPosition: startPosition,
             durationOverride: durationOverride,
@@ -791,19 +795,26 @@ final class AppStore {
         revision: Int
     ) async throws -> Bool {
         guard playlistRevision == revision else { return false }
-        let idsNeedingCovers = mergedPlaylists(summaries, covers: [:])
-            .filter { $0.songs.isEmpty && $0.displaySongCount > 0 }
+        let provisional = mergedPlaylists(summaries, covers: [:])
+        playlists = provisional.isEmpty ? generatedPlaylists : provisional
+        let idsNeedingCovers = orderedPlaylists
+            .filter { $0.isServerEditable && $0.songs.isEmpty && $0.displaySongCount > 0 }
             .map(\.id)
+        // The home shelf shows twelve playlists. Publish those covers before waiting for
+        // the rest, and keep any full track lists loaded while the requests were in flight.
+        let shelfIDs = Set(orderedPlaylists.prefix(12).map(\.id))
+        let groups = [
+            idsNeedingCovers.filter { shelfIDs.contains($0) },
+            idsNeedingCovers.filter { !shelfIDs.contains($0) }
+        ]
         var covers: [String: [EmbyAudioItem]] = [:]
-        if !idsNeedingCovers.isEmpty {
-            covers = await client.fetchPlaylistCoverSongs(playlistIds: idsNeedingCovers, session: session)
+        for ids in groups where !ids.isEmpty {
+            let loaded = await client.fetchPlaylistCoverSongs(playlistIds: ids, session: session)
+            try checkSession(generation)
+            guard playlistRevision == revision else { return false }
+            covers.merge(loaded) { _, latest in latest }
+            playlists = mergedPlaylists(summaries, covers: covers)
         }
-        try checkSession(generation)
-        guard playlistRevision == revision else { return false }
-        // Merged again against the playlists as they are now, so songs loaded while the covers
-        // were fetched (a playlist opened during the refresh) are kept.
-        let merged = mergedPlaylists(summaries, covers: covers)
-        playlists = merged.isEmpty ? generatedPlaylists : merged
         return true
     }
 
@@ -970,7 +981,6 @@ final class AppStore {
         audiobookTracker.mergeServerProgress(
             from: episodes,
             updatesExisting: false,
-            refreshedAt: nil,
             currentEpisodeId: player?.currentSong?.id
         )
         return true
@@ -1068,10 +1078,34 @@ final class AppStore {
     func createRealtimePlaylist(name: String, songs: [EmbyAudioItem]) async throws -> MusicPlaylist {
         guard let session else { throw EmbyError.invalidResponse }
         let generation = sessionGeneration
-        let playlist = try await client.createPlaylist(name: name, songs: songs, session: session)
+        let storageKey = accountPreferences(session.account).name(.unfinishedPlaylistWrites)
+        // Identify the same ordered selection even if the sheet or app was closed between attempts.
+        let selection = try JSONEncoder().encode([name] + songs.map(\.id))
+        let key = Data(SHA256.hash(data: selection)).base64EncodedString()
+        let operation = storageKey + key
+        guard activePlaylistCreates.insert(operation).inserted else { throw EmbyError.playlistBusy }
+        defer { activePlaylistCreates.remove(operation) }
+        func pendingWrites() -> [String: String] {
+            defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        }
+        let playlist: MusicPlaylist
+        do {
+            playlist = try await client.createPlaylist(
+                name: name, songs: songs, resumingId: pendingWrites()[key], session: session
+            )
+        } catch EmbyError.incompletePlaylist(let id, let reason) {
+            guard sessionGeneration == generation else { throw CancellationError() }
+            var pending = pendingWrites()
+            pending[key] = id
+            defaults.set(pending, forKey: storageKey)
+            throw EmbyError.incompletePlaylist(id: id, reason: reason)
+        }
         try checkSession(generation)
+        var pending = pendingWrites()
+        pending.removeValue(forKey: key)
+        defaults.set(pending, forKey: storageKey)
         playlistRevision += 1
-        playlists.removeAll { !$0.isServerEditable }
+        playlists.removeAll { !$0.isServerEditable || $0.id == playlist.id }
         playlists.append(playlist)
         saveLibrarySnapshot()
         return playlist
@@ -1449,7 +1483,6 @@ final class AppStore {
             audiobookTracker.mergeServerProgress(
                 from: refreshedEpisodes,
                 updatesExisting: true,
-                refreshedAt: Date(),
                 currentEpisodeId: player?.currentSong?.id
             )
         } catch is CancellationError {
@@ -1588,7 +1621,7 @@ final class AppStore {
 }
 
 /// Waits for `task`, cancelling it should the waiting task be cancelled.
-private func awaitCancellably<Value: Sendable>(_ task: Task<Value, Never>) async -> Value {
+func awaitCancellably<Value: Sendable>(_ task: Task<Value, Never>) async -> Value {
     await withTaskCancellationHandler {
         await task.value
     } onCancel: {

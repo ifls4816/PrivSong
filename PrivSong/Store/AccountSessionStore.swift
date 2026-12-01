@@ -202,6 +202,7 @@ struct AccountPreferences {
         case favoriteSongIds = "FavoriteSongIds"
         case recentSongIds = "RecentSongIds"
         case recentSearches = "RecentSearches"
+        case unfinishedPlaylistWrites = "UnfinishedPlaylistWrites"
         case playlistOrder = "PlaylistOrder"
     }
 
@@ -233,8 +234,8 @@ struct AccountPreferences {
         guard previous != account else { return }
         let old = AccountPreferences(defaults: defaults, account: previous)
         for key in Key.allCases where !hasValue(key) {
-            if let values = defaults.stringArray(forKey: old.name(key)) {
-                set(values, for: key)
+            if let value = defaults.object(forKey: old.name(key)) {
+                defaults.set(value, forKey: name(key))
             }
         }
         old.removeAll()

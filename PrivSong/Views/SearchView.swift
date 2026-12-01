@@ -32,11 +32,11 @@ struct SearchView: View {
     }
 
     private var songSearchRequest: SongSearchRequest {
-        SongSearchRequest(term: term, accountId: store.session?.account.id)
+        SongSearchRequest(term: term, accountId: store.session?.account.id, libraryVersion: store.libraryVersion)
     }
 
     var body: some View {
-        let liveSearch = LiveSearchKey(request: songSearchRequest, librarySize: store.songs.count)
+        let liveSearch = songSearchRequest
 
         NavigationStack(path: $path) {
             ZStack {
@@ -80,7 +80,7 @@ struct SearchView: View {
                 submit(term)
             }
             .task(id: liveSearch) {
-                await updateLiveResults(for: liveSearch.request)
+                await updateLiveResults(for: liveSearch)
             }
         }
         // Reaches every page pushed here, so their links push as views too.
@@ -388,7 +388,7 @@ struct SearchView: View {
 
     // MARK: Searching
 
-    /// Matches the library for the term at once, off the main thread, then starts the song search
+    /// Matches the library for the term off the main thread and starts the song search
     /// once typing pauses, so a request isn't sent for every keystroke.
     private func updateLiveResults(for request: SongSearchRequest) async {
         let term = request.term
@@ -405,16 +405,17 @@ struct SearchView: View {
         let artists = store.artists
         let albums = store.albums
         let songs = store.songs
-        let found = await Task.detached(priority: .userInitiated) {
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        let scan = Task.detached(priority: .userInitiated) {
             LocalSearchMatches(term: term, artists: artists, albums: albums, songs: songs)
-        }.value
+        }
+        let found = await awaitCancellably(scan)
         guard !Task.isCancelled else { return }
         matches = found
 
         // Coming back from a result reruns this task; the search already done isn't repeated.
         guard startedSongSearch != request else { return }
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled, startedSongSearch != request else { return }
         startSongSearch(request)
     }
 
@@ -441,7 +442,7 @@ struct SearchView: View {
         dismissKeyboard()
         submittedTerm = term
         store.addRecentSearch(term)
-        let request = SongSearchRequest(term: term, accountId: store.session?.account.id)
+        let request = SongSearchRequest(term: term, accountId: store.session?.account.id, libraryVersion: store.libraryVersion)
         // Return searches now instead of after the typing pause. A search already running or
         // finished for the term isn't repeated, unless it failed.
         if startedSongSearch != request || (!store.isSearching && store.searchErrorMessage != nil) {
@@ -488,13 +489,7 @@ private enum SearchResultScope: Hashable, CaseIterable, Identifiable {
 private struct SongSearchRequest: Equatable, Sendable {
     let term: String
     let accountId: String?
-}
-
-/// What the live search follows: the request, and the library's size, so the library is matched
-/// again once it finishes loading or changes.
-private struct LiveSearchKey: Equatable, Sendable {
-    let request: SongSearchRequest
-    let librarySize: Int
+    let libraryVersion: Int
 }
 
 /// How closely a name matches the term: 3 for the whole name, 2 for its beginning, 1 for anywhere
@@ -551,6 +546,7 @@ private struct LocalSearchMatches: Sendable {
     private static func ranked<Item>(_ items: [Item], rank: (Item) -> Int) -> [Item] {
         var matched: [(rank: Int, offset: Int, item: Item)] = []
         for (offset, item) in items.enumerated() {
+            if Task.isCancelled { return [] }
             let value = rank(item)
             if value > 0 {
                 matched.append((value, offset, item))
@@ -586,12 +582,15 @@ private struct LocalSearchMatches: Sendable {
         }
 
         for artist in artists where !isWholeName {
+            if Task.isCancelled { return [] }
             consider(artist.name)
         }
         for album in albums where !isWholeName {
+            if Task.isCancelled { return [] }
             consider(album.title)
         }
         for song in songs where !isWholeName && !song.isAudiobookAudio {
+            if Task.isCancelled { return [] }
             consider(song.name)
         }
         return isWholeName ? [] : found

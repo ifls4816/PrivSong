@@ -205,13 +205,12 @@ final class AudiobookProgressTracker {
     func mergeServerProgress(
         from episodes: [EmbyAudioItem],
         updatesExisting: Bool,
-        refreshedAt: Date?,
         currentEpisodeId: String?
     ) {
         var updated = progress
         var hasChanges = false
         for episode in episodes {
-            let updatedAt = refreshedAt ?? episode.userData?.lastPlayedDate ?? .distantPast
+            let updatedAt = episode.userData?.lastPlayedDate ?? .distantPast
             guard let server = Self.serverProgress(for: episode, updatedAt: updatedAt) else { continue }
             if let existing = updated[episode.id] {
                 guard updatesExisting,
@@ -234,10 +233,8 @@ final class AudiobookProgressTracker {
         _ existing: AudiobookPlaybackProgress,
         with server: AudiobookPlaybackProgress
     ) -> Bool {
+        if server.updatedAt < unknownDate { return false }
         if existing.updatedAt < unknownDate {
-            return true
-        }
-        if server.isFinished, !existing.isFinished {
             return true
         }
         return server.updatedAt >= existing.updatedAt

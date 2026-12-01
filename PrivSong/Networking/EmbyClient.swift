@@ -248,20 +248,22 @@ struct EmbyClient {
         limit: Int = 4
     ) async -> [String: [EmbyAudioItem]] {
         await withTaskGroup(of: (String, [EmbyAudioItem]?).self) { group in
-            for playlistId in playlistIds {
-                group.addTask {
-                    let songs = try? await fetchPlaylistSongPage(
-                        playlistId: playlistId,
-                        startIndex: 0,
-                        limit: limit,
-                        session: embySession
-                    ).items.filter(\.isAudio)
-                    return (playlistId, songs)
-                }
+            var pending = playlistIds.makeIterator()
+            @Sendable func fetchCover(_ id: String) async -> (String, [EmbyAudioItem]?) {
+                let songs = try? await fetchPlaylistSongPage(
+                    playlistId: id, startIndex: 0, limit: limit, session: embySession
+                ).items.filter(\.isAudio)
+                return (id, songs)
             }
-
+            for _ in 0..<4 {
+                guard let id = pending.next() else { break }
+                group.addTask { await fetchCover(id) }
+            }
             var covers: [String: [EmbyAudioItem]] = [:]
             for await (playlistId, songs) in group {
+                if !Task.isCancelled, let id = pending.next() {
+                    group.addTask { await fetchCover(id) }
+                }
                 if let songs {
                     covers[playlistId] = songs
                 }
@@ -308,14 +310,38 @@ struct EmbyClient {
         return uniqueSongs(children.filter { $0.isAudio && !$0.isAudiobookAudio })
     }
 
-    func createPlaylist(name: String, songs: [EmbyAudioItem], session embySession: EmbySession) async throws -> MusicPlaylist {
+    func createPlaylist(name: String, songs: [EmbyAudioItem], resumingId: String? = nil, session embySession: EmbySession) async throws -> MusicPlaylist {
         let playlistName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !playlistName.isEmpty else { throw EmbyError.invalidPlaylistName }
 
         let songIds = songs.map(\.id)
-        let initialItemIds = Array(songIds.prefix(80))
-        let remainingItemIds = Array(songIds.dropFirst(initialItemIds.count))
+        let playlistId: String
+        let savedCount: Int
+        if let resumingId {
+            playlistId = resumingId
+            let existing = try await fetchPlaylistEntries(playlistId: playlistId, session: embySession)
+            guard songIds.starts(with: existing.map(\.itemId)) else { throw EmbyError.playlistContentsMismatch }
+            savedCount = existing.count
+        } else {
+            let initialItems = Array(songIds.prefix(80))
+            playlistId = try await createPlaylistRecord(playlistName, initialItemIds: initialItems, session: embySession)
+            savedCount = initialItems.count
+        }
+        do {
+            try await addPlaylistItems(playlistId: playlistId, itemIds: Array(songIds.dropFirst(savedCount)), session: embySession)
+        } catch {
+            throw EmbyError.incompletePlaylist(id: playlistId, reason: error.localizedDescription)
+        }
+        return MusicPlaylist(
+            id: playlistId,
+            name: playlistName,
+            description: "\(songs.count) 首歌曲",
+            songs: songs,
+            songCount: songs.count
+        )
+    }
 
+    private func createPlaylistRecord(_ playlistName: String, initialItemIds: [String], session embySession: EmbySession) async throws -> String {
         var queryItems = [
             URLQueryItem(name: "UserId", value: embySession.userId),
             URLQueryItem(name: "Name", value: playlistName),
@@ -330,15 +356,7 @@ struct EmbyClient {
         guard let playlistId = response.id, !playlistId.isEmpty else {
             throw EmbyError.invalidResponse
         }
-
-        try await addPlaylistItems(playlistId: playlistId, itemIds: remainingItemIds, session: embySession)
-        return MusicPlaylist(
-            id: playlistId,
-            name: playlistName,
-            description: "\(songs.count) 首歌曲",
-            songs: songs,
-            songCount: songs.count
-        )
+        return playlistId
     }
 
     func replacePlaylistSongs(playlistId: String, songs: [EmbyAudioItem], session embySession: EmbySession) async throws {
@@ -1557,6 +1575,7 @@ enum EmbyError: LocalizedError {
     case playlistDeleteFailed
     case playlistBusy
     case playlistContentsMismatch
+    case incompletePlaylist(id: String, reason: String)
     case playlistReplacementFailed(reason: String, restored: Bool)
     case songDeleteFailed
 
@@ -1585,6 +1604,8 @@ enum EmbyError: LocalizedError {
             return "此歌单正在更新，请稍后再试。"
         case .playlistContentsMismatch:
             return "Emby 返回的歌单曲目或顺序与保存内容不一致。"
+        case let .incompletePlaylist(_, reason):
+            return "歌单已创建，部分歌曲尚未确认写入。请重试以继续。\(reason)"
         case let .playlistReplacementFailed(reason, restored):
             return restored
                 ? "覆盖失败，已核对原歌单曲目和顺序均已恢复。\n\(reason)"

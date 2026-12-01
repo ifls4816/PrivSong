@@ -17,6 +17,8 @@ final class CarPlayCoordinator: NSObject {
     /// Card art already sized for CarPlay, keyed by artwork URL or placeholder symbol plus size, so
     /// a refresh reuses it instead of re-rendering every card on the main thread.
     private let cardImageCache = NSCache<NSString, UIImage>()
+    private var observedAccountID: String?
+    private var playlistTask: Task<Void, Never>?
     private var observedStoreContentSignature = ""
     /// The store changed while another template (usually Now Playing) covered the root tabs.
     private var needsRootRefresh = false
@@ -39,6 +41,7 @@ final class CarPlayCoordinator: NSObject {
     func disconnect() {
         refreshTask?.cancel()
         refreshTask = nil
+        playlistTask?.cancel()
         cardArtworkTasks.forEach { $0.cancel() }
         cardArtworkTasks.removeAll()
         cardImageCache.removeAllObjects()
@@ -52,6 +55,7 @@ final class CarPlayCoordinator: NSObject {
     }
 
     private func observeStoreChanges() {
+        observedAccountID = store.session?.account.id
         isObservingStore = true
         observedStoreContentSignature = trackedStoreContentSignature()
     }
@@ -65,6 +69,17 @@ final class CarPlayCoordinator: NSObject {
             Task { @MainActor in
                 guard let self, self.isObservingStore else { return }
                 let signature = self.trackedStoreContentSignature()
+                let accountID = self.store.session?.account.id
+                if self.observedAccountID != accountID {
+                    self.observedAccountID = accountID
+                    self.observedStoreContentSignature = signature
+                    self.playlistTask?.cancel()
+                    self.refreshTask?.cancel()
+                    self.needsRootRefresh = false
+                    self.cardImageCache.removeAllObjects()
+                    self.setRootTemplate(animated: false)
+                    return
+                }
                 guard self.observedStoreContentSignature != signature else { return }
                 self.observedStoreContentSignature = signature
                 self.scheduleRootRefresh()
@@ -123,7 +138,7 @@ final class CarPlayCoordinator: NSObject {
         ].joined(separator: "|")
 
         return [
-            store.session?.userId ?? "signed-out",
+            store.session?.account.id ?? "signed-out",
             store.hasLoadedInitialContent ? "loaded" : "not-loaded",
             store.isLoadingContent ? "loading" : "idle",
             store.libraryStatus,
@@ -194,7 +209,7 @@ final class CarPlayCoordinator: NSObject {
 
         var sections: [CPListSection] = []
 
-        let playlistCards = previewCards(store.orderedPlaylists.map { playlist in
+        let playlistCards = previewItems(store.orderedPlaylists).map { playlist in
             CarPlayCardDescriptor(
                 title: playlist.name,
                 subtitle: nil,
@@ -202,7 +217,7 @@ final class CarPlayCoordinator: NSObject {
                 placeholderSystemImageName: "music.note.list",
                 tintColor: .secondarySystemBackground
             )
-        })
+        }
         if !playlistCards.isEmpty {
             sections.append(
                 CPListSection(
@@ -224,7 +239,7 @@ final class CarPlayCoordinator: NSObject {
             )
         }
 
-        let audiobookCards = previewCards(store.audiobooks.map { audiobook in
+        let audiobookCards = previewItems(store.audiobooks).map { audiobook in
             CarPlayCardDescriptor(
                 title: audiobook.title,
                 subtitle: nil,
@@ -232,7 +247,7 @@ final class CarPlayCoordinator: NSObject {
                 placeholderSystemImageName: "book.closed.fill",
                 tintColor: .secondarySystemBackground
             )
-        })
+        }
         if !audiobookCards.isEmpty {
             sections.append(
                 CPListSection(
@@ -336,18 +351,21 @@ final class CarPlayCoordinator: NSObject {
             allowsMultipleLines: false
         )
 
+        let accountID = store.session?.account.id
         if let rowSelection {
-            row.handler = { _, completion in
+            row.handler = { [weak self] _, completion in
                 Task { @MainActor in
                     completion()
+                    guard let self, self.store.session?.account.id == accountID else { return }
                     rowSelection()
                 }
             }
         }
 
-        row.listImageRowHandler = { _, index, completion in
+        row.listImageRowHandler = { [weak self] _, index, completion in
             Task { @MainActor in
                 completion()
+                guard let self, self.store.session?.account.id == accountID else { return }
                 selection(index)
             }
         }
@@ -362,10 +380,10 @@ final class CarPlayCoordinator: NSObject {
         return row
     }
 
-    private func previewCards(_ cards: [CarPlayCardDescriptor]) -> [CarPlayCardDescriptor] {
+    private func previewItems<Item>(_ cards: [Item]) -> ArraySlice<Item> {
         let limit = Int(CPMaximumNumberOfGridImages)
-        guard limit > 0, cards.count > limit else { return cards }
-        return Array(cards.prefix(limit))
+        guard limit > 0, cards.count > limit else { return cards[...] }
+        return cards.prefix(limit)
     }
 
     /// Loads and sizes the cards at `pendingIndices` off the main thread, caching each result for
@@ -470,12 +488,16 @@ final class CarPlayCoordinator: NSObject {
     }
 
     private func loadAndPushPlaylist(_ playlist: MusicPlaylist) {
-        Task { [weak self] in
-            guard let self else { return }
+        playlistTask?.cancel()
+        let accountID = store.session?.account.id
+        playlistTask = Task { [weak self] in
+            guard let self, store.session?.account.id == accountID else { return }
             do {
                 let songs = try await store.loadPlaylistSongsIfNeeded(playlistId: playlist.id)
+                guard !Task.isCancelled, store.session?.account.id == accountID else { return }
                 pushSongCollection(title: playlist.name, songs: songs)
             } catch {
+                guard !Task.isCancelled, store.session?.account.id == accountID else { return }
                 pushStatusTemplate(title: playlist.name, message: error.localizedDescription, imageName: "exclamationmark.triangle")
             }
         }
@@ -591,13 +613,13 @@ final class CarPlayCoordinator: NSObject {
 
         // Rows and header buttons still play the full `songs`, even when only some rows are built.
         let shownCount = cappedRowCount(songs.count)
-        var items = songs.prefix(shownCount).map { song in
+        var items = songs.prefix(shownCount).enumerated().map { index, song in
             playableItem(
                 title: song.name,
                 detail: song.artistLine.isEmpty ? "未知艺术家" : song.artistLine,
                 imageName: "music.note"
             ) { [weak self] in
-                self?.store.play(song: song, in: songs)
+                self?.store.play(song: song, in: songs, selectedQueueIndex: index)
                 self?.showNowPlayingAfterPlaybackStarts()
             }
         }
@@ -625,13 +647,14 @@ final class CarPlayCoordinator: NSObject {
     }
 
     private func songPlaybackButtons(songs: [EmbyAudioItem]) -> [CPGridButton] {
-        [
+        let accountID = store.session?.account.id
+        return [
             CPGridButton(
                 titleVariants: ["顺序播放"],
                 image: UIImage(systemName: "play.fill") ?? UIImage()
             ) { [weak self] _ in
                 Task { @MainActor in
-                    guard let first = songs.first else { return }
+                    guard self?.store.session?.account.id == accountID, let first = songs.first else { return }
                     self?.store.play(song: first, in: songs, shuffle: false)
                     self?.showNowPlayingAfterPlaybackStarts()
                 }
@@ -641,7 +664,7 @@ final class CarPlayCoordinator: NSObject {
                 image: UIImage(systemName: "shuffle") ?? UIImage()
             ) { [weak self] _ in
                 Task { @MainActor in
-                    guard let randomSong = songs.randomElement() else { return }
+                    guard self?.store.session?.account.id == accountID, let randomSong = songs.randomElement() else { return }
                     self?.store.play(song: randomSong, in: songs, shuffle: true)
                     self?.showNowPlayingAfterPlaybackStarts()
                 }
@@ -690,9 +713,11 @@ final class CarPlayCoordinator: NSObject {
             accessoryImage: nil,
             accessoryType: .disclosureIndicator
         )
-        item.handler = { _, completion in
+        let accountID = store.session?.account.id
+        item.handler = { [weak self] _, completion in
             Task { @MainActor in
                 completion()
+                guard let self, self.store.session?.account.id == accountID else { return }
                 action()
             }
         }
@@ -712,9 +737,11 @@ final class CarPlayCoordinator: NSObject {
             accessoryImage: nil,
             accessoryType: .none
         )
-        item.handler = { _, completion in
+        let accountID = store.session?.account.id
+        item.handler = { [weak self] _, completion in
             Task { @MainActor in
                 completion()
+                guard let self, self.store.session?.account.id == accountID else { return }
                 action()
             }
         }
@@ -722,8 +749,10 @@ final class CarPlayCoordinator: NSObject {
     }
 
     private func showNowPlayingAfterPlaybackStarts() {
+        let accountID = store.session?.account.id
         Task { @MainActor [weak self] in
             await Task.yield()
+            guard self?.store.session?.account.id == accountID else { return }
             self?.pushNowPlayingTemplate()
         }
     }

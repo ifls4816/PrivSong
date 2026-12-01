@@ -15,6 +15,7 @@ struct SongRow: View {
     let song: EmbyAudioItem
     let imageURL: AuthenticatedURL?
     var songs: [EmbyAudioItem]?
+    var selectedQueueIndex: Int?
     /// A NetEase VIP song the Emby library doesn't have (see `NeteaseSongList`): shown dimmed and
     /// can't be played.
     var isUnavailable = false
@@ -64,7 +65,7 @@ struct SongRow: View {
     }
 
     private func play(_ song: EmbyAudioItem) {
-        store.play(song: song, in: songs ?? store.songs)
+        store.play(song: song, in: songs ?? store.songs, selectedQueueIndex: selectedQueueIndex)
     }
 }
 
@@ -860,6 +861,7 @@ struct SongRowsCard: View {
                     song: entry.song,
                     imageURL: store.imageURL(for: entry.song, size: ArtworkPixelSize.thumbnail),
                     songs: queue,
+                    selectedQueueIndex: entry.index,
                     isUnavailable: unavailableSongIds.contains(entry.song.id),
                     showsEmbyTag: embySourceSongIds.contains(entry.song.id),
                     actions: rowActions

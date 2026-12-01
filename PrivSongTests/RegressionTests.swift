@@ -43,6 +43,29 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(player.upcomingQueueSnapshot.map(\.id), initial)
     }
 
+    @MainActor
+    func testPlayNextAfterSecondOccurrenceKeepsQueuePosition() throws {
+        let player = PlayerController()
+        let tracks = try ["A", "B", "A", "C"].map { try song($0) }
+        player.play(song: tracks[2], in: tracks, selectedQueueIndex: 2, session: session())
+        defer { player.setSession(nil, forgetPreviousAccount: true) }
+        XCTAssertEqual(player.upcomingQueueSnapshot.map(\.song.id), ["C"])
+        player.playNext(try song("D"))
+        XCTAssertEqual(player.upcomingQueueSnapshot.map(\.song.id), ["D", "C"])
+    }
+
+    func testRetryPlaylistCreationAppendsOnlyMissingTracks() async throws {
+        let ids = (0..<162).map { "song-\($0)" }
+        let fixture = PlaylistFixture(songs: Array(ids.prefix(160)))
+        MockEmbyProtocol.handler.withLock { $0 = { fixture.reply(to: $0) } }
+        defer { MockEmbyProtocol.handler.withLock { $0 = nil } }
+        let playlist = try await mockClient().createPlaylist(
+            name: "Mix", songs: try ids.map { try song($0) }, resumingId: "playlist", session: session()
+        )
+        XCTAssertEqual(playlist.id, "playlist")
+        XCTAssertEqual(fixture.songIDs, ids)
+    }
+
     func testServerAddressDefaultsToHTTPSAndPreservesExplicitHTTP() throws {
         XCTAssertEqual(try EmbyClient.normalizedServerURL(" music.example.test/emby ").scheme, "https")
         XCTAssertEqual(try EmbyClient.normalizedServerURL("http://192.168.1.5:8096/emby").scheme, "http")
@@ -1022,6 +1045,24 @@ final class StoreStateTests: XCTestCase {
         store.player = player
         player.onSongStarted?(songs[2])
         XCTAssertEqual(store.recentSongIds, ["s3", "s1", "s2"])
+    }
+
+    @MainActor
+    func testRefreshingBookKeepsMostRecentlyPlayedEpisode() throws {
+        let episodes = try [1, 3].map { index in
+            try decodedItem([
+                "Id": "e\(index)", "Name": "Episode", "Type": "AudioBook",
+                "UserData": ["PlaybackPositionTicks": 200_000_000, "LastPlayedDate": "2026-01-0\(index)T12:00:00Z"]
+            ])
+        }
+        let book = Audiobook(id: "book", title: "Book", author: "Author", episodes: episodes)
+        let tracker = AudiobookProgressTracker()
+        tracker.mergeServerProgress(from: episodes, updatesExisting: true, currentEpisodeId: nil)
+        XCTAssertEqual(tracker.resumeTarget(for: book)?.episode.id, "e3")
+        tracker.record(episode: episodes[0], position: 45, duration: 3000, isFinished: false,
+                       isCheckpoint: true, at: Date(timeIntervalSince1970: 2_000_000_000))
+        tracker.mergeServerProgress(from: episodes, updatesExisting: true, currentEpisodeId: nil)
+        XCTAssertEqual(tracker.resumeTarget(for: book)?.position, 45)
     }
 
     @MainActor

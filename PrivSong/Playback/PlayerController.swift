@@ -417,6 +417,7 @@ final class PlayerController {
     func play(
         song: EmbyAudioItem,
         in songs: [EmbyAudioItem],
+        selectedQueueIndex: Int? = nil,
         session: EmbySession,
         startPosition: TimeInterval = 0,
         durationOverride: TimeInterval? = nil,
@@ -426,7 +427,9 @@ final class PlayerController {
 
         var playbackQueue = songs.isEmpty ? [song] : songs
         let selectedIndex: Int
-        if let match = playbackQueue.firstIndex(where: { $0.id == song.id }) {
+        if let index = selectedQueueIndex, playbackQueue.indices.contains(index), playbackQueue[index].id == song.id {
+            selectedIndex = index
+        } else if let match = playbackQueue.firstIndex(where: { $0.id == song.id }) {
             selectedIndex = match
         } else {
             playbackQueue.insert(song, at: 0)
@@ -435,7 +438,7 @@ final class PlayerController {
 
         // Another tap on the song that is still starting (and will play), from the same list and
         // at the same point, would only restart it. Any other request replaces the pending start.
-        if isSwitchingTracks, wantsPlayback, shuffle == nil, currentSong?.id == song.id,
+        if isSwitchingTracks, wantsPlayback, shuffle == nil, selectedIndex == currentQueueIndex, currentSong?.id == song.id,
            abs(elapsed - startPosition) < 1,
            (queueBeforeShuffle ?? queue).map(\.id) == playbackQueue.map(\.id) {
             return
@@ -1511,8 +1514,14 @@ final class PlayerController {
         if isShuffleEnabled {
             reconcileOriginalQueue(with: songs)
         }
+        let oldIndex = currentQueueIndex ?? restoredQueueIndex
+        let activeID = oldIndex.flatMap { queueEntries.indices.contains($0) ? queueEntries[$0].id : nil }
         replaceQueue(songs, entries: entries)
-        updateQueueReference(to: reference)
+        if let activeID, let index = queueEntries.firstIndex(where: { $0.id == activeID }) {
+            if currentSong != nil { currentQueueIndex = index } else { restoredQueueIndex = index }
+        } else {
+            updateQueueReference(to: reference)
+        }
         syncQueueSnapshots()
         syncRemoteCommandAvailability()
     }
@@ -1550,27 +1559,25 @@ final class PlayerController {
     private func insertIntoUpcoming(_ song: EmbyAudioItem, offsetFromCurrent: Int?) {
         guard song.id != currentSong?.id else { return }
         guard song.id != restoredSong?.id else { return }
-        var songs = queue
-        guard let reference = currentSong ?? restoredSong else {
+        var entries = queueEntries
+        guard let index = currentQueueIndex ?? restoredQueueIndex, entries.indices.contains(index) else {
+            var songs = queue
             songs.append(song)
             applyActiveQueue(songs)
             return
         }
 
-        songs.removeAll { $0.id == song.id }
-        guard let baseIndex = songs.firstIndex(where: { $0.id == reference.id }) else {
-            songs.append(song)
-            applyActiveQueue(songs)
-            return
-        }
+        let currentID = entries[index].id
+        entries.removeAll { $0.song.id == song.id }
+        guard let baseIndex = entries.firstIndex(where: { $0.id == currentID }) else { return }
         let insertionIndex: Int
         if let offsetFromCurrent {
-            insertionIndex = min(songs.index(baseIndex, offsetBy: offsetFromCurrent), songs.endIndex)
+            insertionIndex = min(baseIndex + offsetFromCurrent, entries.endIndex)
         } else {
-            insertionIndex = songs.endIndex
+            insertionIndex = entries.endIndex
         }
-        songs.insert(song, at: insertionIndex)
-        applyActiveQueue(songs)
+        entries.insert(PlaybackQueueEntry(id: UUID(), song: song), at: insertionIndex)
+        applyActiveQueue(entries.map(\.song), entries: entries)
     }
 
     private func syncQueueSnapshots(persists: Bool = true) {
@@ -1960,6 +1967,7 @@ final class PlayerController {
               engine.timeControlStatus == .playing,
               engine.currentItem?.status == .readyToPlay else { return }
         self.pendingSongStart = nil
+        neteaseSkipCount = 0
         onSongStarted?(currentSong)
     }
 
