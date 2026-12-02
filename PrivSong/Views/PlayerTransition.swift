@@ -80,14 +80,16 @@ enum PlayerPull {
 
 /// Briefly blend with the real mini player at the handoff, including its system glass and
 /// transport buttons. Reduce Motion crossfades the whole presentation in place instead.
-struct PlayerSurfaceFade: AnimatableModifier {
+struct PlayerSurfaceFade: Animatable {
     var progress: CGFloat
     let crossfade: Bool
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
+}
 
+extension PlayerSurfaceFade: ViewModifier {
     func body(content: Content) -> some View {
         content.opacity(Double(min(max(progress / (crossfade ? 1 : 0.10), 0), 1)))
     }
@@ -95,13 +97,15 @@ struct PlayerSurfaceFade: AnimatableModifier {
 
 /// Controls appear in the second half of the expansion. Interpolating the progress also
 /// runs that timing backwards on dismissal and keeps it tied to an interactive drag.
-struct PlayerControlsReveal: AnimatableModifier {
+struct PlayerControlsReveal: Animatable {
     var progress: CGFloat
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
+}
 
+extension PlayerControlsReveal: ViewModifier {
     func body(content: Content) -> some View {
         let amount = min(max((progress - 0.43) / 0.57, 0), 1)
         content.opacity(Double(amount)).offset(y: 12 * (1 - amount))
