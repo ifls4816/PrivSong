@@ -91,28 +91,36 @@ private func smoothStep(_ progress: CGFloat) -> CGFloat {
 /// from its last frame without an opening spring still contributing to the next frame.
 @MainActor @Observable
 final class PlayerPresentationProgress {
+    // Match the quick pickup of the player spring, but arrive at full size with zero velocity.
+    static let openingCurve = UnitCurve.bezier(
+        startControlPoint: UnitPoint(x: 0.16, y: 0),
+        endControlPoint: UnitPoint(x: 0.21, y: 1)
+    )
+
     private(set) var visible: CGFloat = 0
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var tick: ((CFTimeInterval) -> Void)?
 
-    func animate(to target: CGFloat, duration: TimeInterval, spring: Bool, completion: @escaping () -> Void) {
+    func animate(to target: CGFloat, duration: TimeInterval, curve: UnitCurve, completion: @escaping () -> Void) {
         stop()
         let start = visible
         guard start != target else { completion(); return }
         let began = CACurrentMediaTime()
-        let curve = Spring(duration: duration)
         tick = { [weak self] time in
             guard let self else { return }
             let elapsed = max(0, time - began)
             if elapsed >= duration {
-                visible = target
+                // Give SwiftUI a frame to draw the full panel before the completion changes
+                // the window appearance. A drag in between still cancels that completion.
+                if visible != target {
+                    visible = target
+                    if target == 1 { return }
+                }
                 stop()
                 completion()
                 return
             }
-            let amount = spring
-                ? curve.value(fromValue: 0.0, toValue: 1.0, initialVelocity: 0.0, time: elapsed)
-                : UnitCurve.easeOut.value(at: elapsed / duration)
+            let amount = curve.value(at: elapsed / duration)
             visible = start + (target - start) * min(max(amount, 0), 1)
         }
         let link = CADisplayLink(target: self, selector: #selector(advance(_:)))

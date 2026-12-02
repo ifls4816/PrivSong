@@ -58,11 +58,25 @@ final class RegressionTests: XCTestCase {
         let presentation = PlayerPresentationProgress()
         presentation.track(0.45)
         var finishedOpening = false
-        presentation.animate(to: 1, duration: 0.04, spring: true) { finishedOpening = true }
+        presentation.animate(to: 1, duration: 0.04, curve: PlayerPresentationProgress.openingCurve) { finishedOpening = true }
         presentation.track(0.40)
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(presentation.visible, 0.40)
         XCTAssertFalse(finishedOpening)
+    }
+
+    @MainActor
+    func testPlayerOpeningSettlesContinuouslyAtTheScreenEdge() {
+        let curve = PlayerPresentationProgress.openingCurve
+        for refreshRate in [60.0, 120.0] {
+            let step = 1 / (0.38 * refreshRate)
+            let last = 1 - curve.value(at: 1 - step)
+            let previous = curve.value(at: 1 - step) - curve.value(at: 1 - 2 * step)
+            XCTAssertGreaterThan(last, 0)
+            XCTAssertLessThan(last, previous)
+            XCTAssertLessThan(last * 740, 1) // Remaining travel in points on a typical phone.
+        }
+        XCTAssertEqual(curve.value(at: 1), 1)
     }
 
     @MainActor

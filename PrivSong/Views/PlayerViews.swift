@@ -267,13 +267,16 @@ struct NowPlayingView: View {
     }
 
     private func expandPlayer() {
-        presentation.animate(to: 1, duration: reduceMotion ? 0.16 : 0.38, spring: !reduceMotion) {
+        let curve = reduceMotion ? UnitCurve.easeOut : PlayerPresentationProgress.openingCurve
+        presentation.animate(to: 1, duration: reduceMotion ? 0.16 : 0.38, curve: curve) {
             prefersDarkChrome = true
         }
     }
 
     private func playerSurface(song: EmbyAudioItem, insets: EdgeInsets) -> some View {
-        GeometryReader { viewport in
+        // This initializer looks up the cached cover. Keep it outside the per-frame layout.
+        let background = PlayerPageBackground(imageURL: store.imageURL(for: song, size: ArtworkPixelSize.large))
+        return GeometryReader { viewport in
             let bounds = viewport.frame(in: .global)
             let origin = (source?.bar ?? bounds).offsetBy(dx: -bounds.minX, dy: -bounds.minY)
             ZStack(alignment: .top) {
@@ -282,7 +285,7 @@ struct NowPlayingView: View {
                     .fill(.regularMaterial)
                     .background(.background.opacity(0.78))
                     .environment(\.colorScheme, sourceColorScheme)
-                PlayerPageBackground(imageURL: store.imageURL(for: song, size: ArtworkPixelSize.large))
+                background
                     .modifier(PlayerSurfaceFade(progress: motionProgress))
                 GeometryReader { page in
                     let size = sanitizedPageSize(page.size)
@@ -343,7 +346,7 @@ struct NowPlayingView: View {
         if visible >= 1 { refreshSource() }
         isClosing = true
         let duration = reduceMotion ? 0.16 : 0.13 + 0.19 * Double(visible)
-        presentation.animate(to: 0, duration: duration, spring: false, completion: close)
+        presentation.animate(to: 0, duration: duration, curve: .easeOut, completion: close)
     }
 
     private var dismissDrag: some Gesture {
@@ -649,6 +652,7 @@ struct NowPlayingView: View {
     private func artwork(_ song: EmbyAudioItem, edge: CGFloat, pausedScale: CGFloat) -> some View {
         let isExpanded = player.isPlaying && waitingArtworkSongID != song.id
         let visibleEdge = edge * (isExpanded ? 1 : pausedScale)
+        let imageURL = store.imageURL(for: song, size: ArtworkPixelSize.large)
         return GeometryReader { slot in
             let frame = slot.frame(in: .global)
             let start = source?.artwork ?? frame
@@ -657,7 +661,7 @@ struct NowPlayingView: View {
             let startRadius = CornerRadius.artwork(start.width)
             let endRadius = CornerRadius.artwork(edge) * (isExpanded ? 1 : pausedScale)
             ArtworkView(
-                url: store.imageURL(for: song, size: ArtworkPixelSize.large),
+                url: imageURL,
                 cornerRadius: startRadius + (endRadius - startRadius) * p
             )
             .frame(width: side, height: side)
