@@ -558,6 +558,16 @@ struct SignInView: View {
                         .controlSize(.large)
                         .disabled(!canConnect)
 
+                        // Signing in again for an expired session can wait: the cached library
+                        // stays browsable meanwhile.
+                        if store.isReauthenticating {
+                            Button("取消") {
+                                store.cancelReauthentication()
+                            }
+                            .controlSize(.large)
+                            .disabled(store.isLoading)
+                        }
+
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "lock.shield.fill")
                                 .font(.footnote.weight(.semibold))
@@ -584,6 +594,14 @@ struct SignInView: View {
             .navigationTitle("连接 Emby")
             .toolbarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
+        }
+        .onAppear {
+            // Signing in again (「重新登录」): the account's server and user are filled in, so
+            // only the password is asked for.
+            guard let session = store.session, form.server.isEmpty, form.username.isEmpty else { return }
+            form.server = session.serverURL.absoluteString
+            form.username = session.username
+            focusedField = .password
         }
     }
 

@@ -27,6 +27,10 @@ private struct RemoteCommandAvailability: Equatable {
 /// Serializes queue snapshot writes and deletes off the main thread while keeping them in order.
 private let queuePersistenceQueue = DispatchQueue(label: "PrivSong.queue-persistence", qos: .utility)
 
+/// Whether the account's library snapshot holds an item, by ID. A saved queue lists those by ID
+/// and looks them up in the library snapshot when it's read back (`PlaybackQueueSnapshotStore`).
+typealias QueueLibraryFilter = @Sendable (String) -> Bool
+
 @MainActor
 @Observable
 final class PlaybackTimeline {
@@ -93,7 +97,9 @@ final class PlayerController {
     /// A queue player, so a prepared next track can wait right behind the current item and follow
     /// it without a gap. Otherwise it holds one item and acts as a plain AVPlayer: `actionAtItemEnd`
     /// stays `.pause` unless a next track is queued (`queuePreparedNextTrackIfPossible`).
-    private let engine = AVQueuePlayer()
+    /// Replaced by a new one when the system's media services reset (`handleMediaServicesReset`),
+    /// so it's only ever read through `self`, never kept anywhere else.
+    @ObservationIgnored private var engine = AVQueuePlayer()
     private let audioSession = AudioSessionCoordinator.shared
     private let nowPlaying = NowPlayingCoordinator.shared
     private let remoteCommands = RemoteCommandCoordinator.shared
@@ -119,6 +125,14 @@ final class PlayerController {
     @ObservationIgnored var isAudiobookEpisode: ((EmbyAudioItem) -> Bool)?
     /// Set by the store: looks up stream URLs and lyrics for NetEase tracks.
     @ObservationIgnored weak var netease: NeteaseStore?
+    /// Set by the store: which items its library snapshot holds, or nil until the whole library
+    /// has loaded. The saved queue lists those by ID instead of saving each song whole.
+    @ObservationIgnored var libraryItemFilter: (() -> QueueLibraryFilter?)?
+    /// Called when the server turns this session's token down (expired, or signed out on the
+    /// server). `interruptedPlayback` is set when that's why a track failed to play.
+    @ObservationIgnored var onSessionUnauthorized: ((_ session: EmbySession, _ interruptedPlayback: Bool) -> Void)?
+    /// The check, after every source of a track failed, of whether the server still accepts the token.
+    @ObservationIgnored private var authorizationCheck: Task<Void, Never>?
     /// NetEase stream URLs expire. One fresh URL per song is fetched before a failure is shown;
     /// keyed by song so the restart that fetches it doesn't reset the count.
     @ObservationIgnored private var neteaseURLRefresh: (songId: String, attempts: Int)?
@@ -128,13 +142,29 @@ final class PlayerController {
     @ObservationIgnored private var isPlayingNeteaseTrial = false
 
     @ObservationIgnored private var session: EmbySession?
+    /// A new revision means a queue file to write. Only another order of songs is one: the same
+    /// list set again (another tap in a whole-library list) leaves the saved file alone.
     @ObservationIgnored private var queue: [EmbyAudioItem] = [] {
-        didSet { queueRevision = UUID() }
+        didSet {
+            if !Self.haveSameSongIDs(queue, oldValue) { queueRevision = UUID() }
+        }
     }
     @ObservationIgnored private var queueEntries: [PlaybackQueueEntry] = []
     @ObservationIgnored private var queueBeforeShuffle: [EmbyAudioItem]? {
-        didSet { queueRevision = UUID() }
+        didSet {
+            if !Self.haveSameSongIDs(queueBeforeShuffle, oldValue) { queueRevision = UUID() }
+        }
     }
+    /// The queue is only the current song, read ahead of the saved queue at launch so a play
+    /// command has something to start; the saved queue takes its place once read. Nothing is
+    /// saved meanwhile: it would write over the queue it stands in for.
+    @ObservationIgnored private var restoredQueueIsProvisional = false
+    /// The queue file was last written before the library had loaded, every song whole. It's
+    /// written again, library songs by ID, once the library is there.
+    @ObservationIgnored private var queueSavedWithoutLibrary = false
+    /// A play command (headphones, CarPlay, the lock screen) came in at launch before the saved
+    /// song was read; it plays as soon as it is.
+    @ObservationIgnored private var playsWhenRestored = false
     @ObservationIgnored private var currentQueueIndex: Int?
     /// Observed because `restoredSong` depends on it: the mini player has to show the saved
     /// song once the snapshot finishes loading. Changes only on restore and on the first play.
@@ -153,6 +183,10 @@ final class PlayerController {
     /// The network changed while the track was paused. Its connection is gone, but rebuilding
     /// it is left to the next play tap rather than buffering a track nobody is listening to.
     @ObservationIgnored private var reconnectsOnResume = false
+    /// A network or quality change asked for a reconnect while the track played from a buffer
+    /// well past the change. It runs once that buffer runs low (`runDeferredReconnectIfDue`),
+    /// on a stall or a failure of the stream; a track change or any other start drops it.
+    @ObservationIgnored private var hasDeferredReconnect = false
     @ObservationIgnored private var isNetworkAvailable = true
     @ObservationIgnored private var stallWatchdogTask: Task<Void, Never>?
     /// Reconnect attempts for a stalled song; keyed by song so a reconnect (which restarts the
@@ -227,6 +261,7 @@ final class PlayerController {
     @ObservationIgnored private var failedToPlayToEndObserver: NSObjectProtocol?
     @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
     @ObservationIgnored private var routeChangeObserver: NSObjectProtocol?
+    @ObservationIgnored private var mediaServicesResetObserver: NSObjectProtocol?
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
     @ObservationIgnored private var sleepTimerTask: Task<Void, Never>?
@@ -237,15 +272,25 @@ final class PlayerController {
     @ObservationIgnored private var scheduledQueueRevision: UUID?
 
     init() {
-        engine.automaticallyWaitsToMinimizeStalling = true
-        // A track that ends stays current, paused at its end, as with a plain AVPlayer.
-        engine.actionAtItemEnd = .pause
+        prepareEngine()
 
         audioSession.configureForPlayback()
         configureRemoteCommands()
-        configurePlayerObservers()
+        configureEngineObservers()
+        configureItemObservers()
         configureAudioSessionObservers()
         configureNetworkMonitor()
+        // A playback report turned down for the token tells the store as a failed stream does.
+        reportQueue.onUnauthorized = { [weak self] session in
+            guard let self, self.session == session else { return }
+            self.onSessionUnauthorized?(session, false)
+        }
+    }
+
+    private func prepareEngine() {
+        engine.automaticallyWaitsToMinimizeStalling = true
+        // A track that ends stays current, paused at its end, as with a plain AVPlayer.
+        engine.actionAtItemEnd = .pause
     }
 
     private func configureNetworkMonitor() {
@@ -381,7 +426,9 @@ final class PlayerController {
             reconnectsOnResume = true
             return
         }
-        reconnectCurrentTrack()
+        // Playing from a long buffer, the new quality applies once that runs low, or from the
+        // next track: restarting at once only makes a dropout.
+        reconnectWhenBufferRunsLow(reason: "quality change")
     }
 
     /// Target transcode bitrate for `song` on the current network, or nil to play the original.
@@ -416,6 +463,10 @@ final class PlayerController {
         restoredQueueIndex = nil
         restoredQueuePosition = 0
         scheduledQueueRevision = nil
+        queueSavedWithoutLibrary = false
+        playsWhenRestored = false
+        authorizationCheck?.cancel()
+        authorizationCheck = nil
         isShuffleEnabled = false
         repeatMode = .none
         self.session = session
@@ -474,7 +525,7 @@ final class PlayerController {
         // at the same point, would only restart it. Any other request replaces the pending start.
         if isSwitchingTracks, wantsPlayback, shuffle == nil, selectedIndex == currentQueueIndex, currentSong?.id == song.id,
            abs(elapsed - startPosition) < 1,
-           (queueBeforeShuffle ?? queue).map(\.id) == playbackQueue.map(\.id) {
+           Self.haveSameSongIDs(queueBeforeShuffle ?? queue, playbackQueue) {
             return
         }
 
@@ -704,8 +755,11 @@ final class PlayerController {
     }
 
     /// The player's actual position, read straight from AVPlayer. `elapsed` only
-    /// updates every 0.5 s, which is too coarse for line-accurate lyrics.
+    /// updates every 0.5 s, which is too coarse for line-accurate lyrics. Without the track's own
+    /// item in the engine (an item the engine let go of after it failed, a new engine after a
+    /// media services reset), the engine's clock reads zero; `elapsed` is right then.
     var precisePlaybackTime: TimeInterval {
+        guard let activeItem, engine.currentItem === activeItem else { return elapsed }
         let seconds = engine.currentTime().seconds
         guard seconds.isFinite, seconds >= 0 else { return elapsed }
         return duration > 0 ? min(seconds, duration) : seconds
@@ -755,11 +809,14 @@ final class PlayerController {
         reportPlaybackStoppedIfNeeded(position: elapsed)
         sourceLookupTask?.cancel()
         sourceLookupTask = nil
-        // This opens the stream on the network as it is now, so a reconnect still waiting for a
-        // network change has nothing left to do.
+        // This opens the stream on the network as it is now, at the current quality, so a
+        // reconnect still waiting for a network change or for the buffer to run low has nothing
+        // left to do.
         networkRecoveryTask?.cancel()
         networkRecoveryTask = nil
         hasPendingNetworkRecovery = false
+        hasDeferredReconnect = false
+        playsWhenRestored = false
 
         if currentSong?.id != song.id {
             currentPlaybackMedia = nil
@@ -968,6 +1025,16 @@ final class PlayerController {
     /// For tests: what the prepared next track was prepared for.
     var preparedNextTrackTarget: NextTrackPreload.Target? {
         preparedNextTrack?.target
+    }
+
+    /// For tests: changes whenever the queue file has to be written again.
+    var queueRevisionForTesting: UUID {
+        queueRevision
+    }
+
+    /// For tests: a write of the queue file is waiting to go out.
+    var hasPendingQueueWriteForTesting: Bool {
+        pendingQueueWrite != nil
     }
     #endif
     //
@@ -1622,6 +1689,10 @@ final class PlayerController {
             // lock screen may have woken the app in the background.
             if restoredSong != nil {
                 audioSession.activate()
+            } else if queueRestoreTask != nil {
+                // Right at launch the saved song may not be read yet; it plays once it is.
+                playsWhenRestored = true
+                return
             }
             resumeRestoredQueue()
             return
@@ -1654,6 +1725,7 @@ final class PlayerController {
         // A track the engine has just moved on to by itself is the one being paused.
         adoptQueuedNextTrackIfAdvanced()
         wantsPlayback = false
+        playsWhenRestored = false
         // Nothing follows on by itself while paused; the next track is queued again once playing.
         dequeuePreparedNextItem()
         engine.pause()
@@ -1692,6 +1764,12 @@ final class PlayerController {
               engine.timeControlStatus == .waitingToPlayAtSpecifiedRate || isSeeking else { return }
         // A network change is about to rebuild the stream anyway (offline, it can't).
         guard !hasPendingNetworkRecovery || !isNetworkAvailable else { return }
+        // The buffer a network change left the stream playing from ran dry before a tick caught
+        // it running low: that's the reconnect it was waiting for, not a stall of its own.
+        if hasDeferredReconnect {
+            runDeferredReconnect()
+            return
+        }
 
         // Two reconnects in a row per song; after that, show the failure (tap play or a network
         // change retries) instead of looping. The count clears once the song plays smoothly.
@@ -1731,11 +1809,12 @@ final class PlayerController {
         }
     }
 
-    /// Rebuilds the current track's stream at the current position, picking the source and
-    /// quality for the network we're on now.
-    private func reconnectCurrentTrack() {
+    /// Rebuilds the current track's stream at the current position (or `position`), picking the
+    /// source and quality for the network we're on now.
+    private func reconnectCurrentTrack(at position: TimeInterval? = nil) {
         guard let currentSong, let session else { return }
-        let position = isSeeking ? (pendingSeekTarget ?? seekTarget ?? elapsed) : precisePlaybackTime
+        let position = position
+            ?? (isSeeking ? (pendingSeekTarget ?? seekTarget ?? elapsed) : precisePlaybackTime)
         start(
             song: currentSong,
             session: session,
@@ -1784,7 +1863,65 @@ final class PlayerController {
             reconnectsOnResume = true
             return
         }
+        // A track playing from a long buffer carries on from it across the change; the
+        // reconnect waits until that runs low.
+        reconnectWhenBufferRunsLow(reason: "network change")
+    }
+
+    // MARK: Deferred reconnect
+
+    /// Reconnects the playing track for a network or quality change: at once, unless it plays
+    /// from a buffer that reaches well past the change (`DeferredReconnect`). Then it keeps
+    /// playing from that buffer and the reconnect waits until it runs low; a stall, a failure of
+    /// the stream or a seek past the buffer runs it sooner, and a track change or any other
+    /// start makes it unnecessary. Restarting at once made a dropout and a rebuffer on every
+    /// Wi-Fi↔cellular handoff.
+    private func reconnectWhenBufferRunsLow(reason: String) {
+        let isPlayingSteadily = wantsPlayback && !hasPlaybackFailed && !isSeeking && !isSwitchingTracks
+            && sourceLookupTask == nil && engine.timeControlStatus == .playing
+        if isPlayingSteadily, let item = activeItem, engine.currentItem === item, item.status == .readyToPlay,
+           DeferredReconnect.canDefer(bufferedAhead: bufferedAhead(in: item), isPlaying: true) {
+            if !hasDeferredReconnect {
+                print("[Player] \(reason): playing on from the buffer; reconnecting once it runs low")
+            }
+            hasDeferredReconnect = true
+            return
+        }
         reconnectCurrentTrack()
+    }
+
+    /// Runs on each periodic tick: the reconnect put off by a network or quality change runs once
+    /// less than `DeferredReconnect.reconnectBelow` is buffered ahead, unless the buffer already
+    /// reaches the end of the track (then the next track starts on the new network). Returns
+    /// whether it ran.
+    private func runDeferredReconnectIfDue() -> Bool {
+        guard hasDeferredReconnect, wantsPlayback, !isSwitchingTracks, !isSeeking, sourceLookupTask == nil,
+              let item = activeItem, engine.currentItem === item,
+              DeferredReconnect.isDue(bufferedAhead: bufferedAhead(in: item), remaining: remainingPlaybackTime)
+        else { return false }
+        runDeferredReconnect()
+        return true
+    }
+
+    private func runDeferredReconnect(at position: TimeInterval? = nil) {
+        guard hasDeferredReconnect else { return }
+        hasDeferredReconnect = false
+        print("[Player] Reconnecting for the earlier network or quality change")
+        // `start` drops the prepared next track too, as a reconnect at once would have.
+        reconnectCurrentTrack(at: position)
+    }
+
+    /// Seconds of `item` loaded ahead of `position` (its current time by default), or nil when
+    /// nothing loaded covers that position.
+    private func bufferedAhead(in item: AVPlayerItem, at position: TimeInterval? = nil) -> TimeInterval? {
+        let ranges = item.loadedTimeRanges.compactMap { value -> ClosedRange<TimeInterval>? in
+            let range = value.timeRangeValue
+            let start = range.start.seconds
+            let end = range.end.seconds
+            guard start.isFinite, end.isFinite, end >= start else { return nil }
+            return start...end
+        }
+        return DeferredReconnect.bufferedAhead(of: position ?? item.currentTime().seconds, in: ranges)
     }
 
     /// Restarts the failed track where it stopped, playing: a play tap, or the network coming
@@ -1824,6 +1961,8 @@ final class PlayerController {
         }
 
         failedStreamCandidates = nil
+        // The retry path restarts the track on the network as it is then.
+        hasDeferredReconnect = false
         // A failed track doesn't reach its end, so nothing should follow on from it.
         discardPreparedNextTrack(adoptingAdvance: false)
         // Stop the engine too, so a stream that later recovers on its own can't start playing
@@ -1836,6 +1975,23 @@ final class PlayerController {
         hasPlaybackFailed = true
         isSwitchingTracks = false
         syncNowPlaying(force: true)
+        checkSessionAfterPlaybackFailure()
+    }
+
+    /// Every source of an Emby track failed. That's what an expired or revoked token looks like
+    /// too, and retrying can't fix it: one light signed-in request tells it from a network
+    /// failure, and the store then asks to sign in again.
+    private func checkSessionAfterPlaybackFailure() {
+        guard let session, let currentSong, currentSong.netease == nil,
+              isNetworkAvailable, authorizationCheck == nil else { return }
+        authorizationCheck = Task { [weak self, client] in
+            let isAuthorized = await client.isSessionAuthorized(session)
+            guard let self, !Task.isCancelled else { return }
+            self.authorizationCheck = nil
+            guard isAuthorized == false, self.session == session else { return }
+            print("[Player] The server no longer accepts this session's token")
+            self.onSessionUnauthorized?(session, true)
+        }
     }
 
     private func stopPlaybackForConfigurationChange(persistsQueue: Bool = true) {
@@ -1856,6 +2012,7 @@ final class PlayerController {
         networkRecoveryTask?.cancel()
         networkRecoveryTask = nil
         hasPendingNetworkRecovery = false
+        hasDeferredReconnect = false
         stallRecovery = nil
         stallRecoverySettledSince = nil
         failedStreamCandidates = nil
@@ -1912,6 +2069,19 @@ final class PlayerController {
             return
         }
         guard currentStreamURL != nil else { return }
+        // A network change left the stream on a connection that's gone, kept only while the
+        // buffer lasts. A seek past what's buffered would wait on that connection until the
+        // watchdog gave up: reconnect at the new position instead.
+        if hasDeferredReconnect, let item = activeItem, engine.currentItem === item {
+            let itemDuration = item.duration.seconds
+            let remaining = (itemDuration.isFinite && itemDuration > 0 ? itemDuration : duration) - clamped
+            if DeferredReconnect.isDue(bufferedAhead: bufferedAhead(in: item, at: clamped), remaining: remaining) {
+                elapsed = clamped
+                syncNowPlaying(force: true)
+                runDeferredReconnect(at: clamped)
+                return
+            }
+        }
 
         seekGeneration += 1
         let generation = seekGeneration
@@ -1964,6 +2134,9 @@ final class PlayerController {
 
     private func handleTrackEnded() {
         guard !isSwitchingTracks else { return }
+        // The track played out from its buffer: a reconnect still waiting for that buffer to run
+        // low has nothing left to do. Whatever comes next starts on the network as it is now.
+        hasDeferredReconnect = false
         // The next track waits in the engine's queue: the engine moves on to it by itself, and
         // it becomes the current track once it has.
         if queuedNextItem != nil {
@@ -2027,6 +2200,14 @@ final class PlayerController {
     private func handleItemFailure(_ error: Error?) {
         let message = error?.localizedDescription ?? "unknown error"
         print("[Player] AVPlayerItem failed: \(message)")
+
+        // A network change left this stream playing from its buffer on a connection that's
+        // gone. Its failure is that connection's, not the source's: reconnect on the network as
+        // it is now rather than giving up on this source.
+        if hasDeferredReconnect {
+            runDeferredReconnect()
+            return
+        }
 
         guard let currentSong, streamCandidates.indices.contains(streamCandidateIndex) else {
             handleAllSourcesFailed()
@@ -2128,17 +2309,38 @@ final class PlayerController {
     }
 
     private func replaceQueue(_ songs: [EmbyAudioItem], entries: [PlaybackQueueEntry]? = nil) {
-        queue = songs
+        // Any queue set here replaces the one song read ahead at launch.
+        restoredQueueIsProvisional = false
         if let entries {
+            queue = songs
             queueEntries = entries
         } else if songs.isEmpty {
+            queue = songs
             queueEntries = []
+        } else if queueEntries.count == songs.count, Self.haveSameSongIDs(songs, queue) {
+            // The same list again (another tap in it): each entry keeps its ID where it is,
+            // without matching thousands of songs up one by one.
+            queue = songs
+            queueEntries = zip(queueEntries, songs).map { PlaybackQueueEntry(id: $0.id, song: $1) }
         } else {
+            queue = songs
             var previousIDs = Dictionary(grouping: queueEntries.reversed(), by: { $0.song.id })
                 .mapValues { $0.map(\.id) }
             queueEntries = songs.map { song in
                 PlaybackQueueEntry(id: previousIDs[song.id]?.popLast() ?? UUID(), song: song)
             }
+        }
+    }
+
+    /// Whether two queues list the same songs in the same order. Nil (no queue) only matches nil.
+    private static func haveSameSongIDs(_ lhs: [EmbyAudioItem]?, _ rhs: [EmbyAudioItem]?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (lhs?, rhs?):
+            return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.id == $1.id }
+        default:
+            return false
         }
     }
 
@@ -2228,43 +2430,97 @@ final class PlayerController {
         }
     }
 
+    /// Reads the queue saved for this account in two steps. The small state file comes first:
+    /// its current song is playable at once (from the lock screen, headphones or CarPlay right
+    /// after launch) while the queue, and the library snapshot its songs are looked up in, are
+    /// still being read.
     private func restorePlaybackQueueSnapshot(store: PlaybackQueueSnapshotStore, account: EmbyAccountStorage?) {
         let generation = queueSessionGeneration
         queueRestoreTask?.cancel()
         queueRestoreTask = Task { [weak self] in
             guard self?.queueSessionGeneration == generation else { return }
-            let snapshot = await withCheckedContinuation { continuation in
+            let state = await withCheckedContinuation { continuation in
                 queuePersistenceQueue.async {
                     account?.migrateLegacyFiles(PlaybackQueueSnapshotStore.fileNames)
+                    continuation.resume(returning: store.loadState())
+                }
+            }
+            guard !Task.isCancelled, self?.queueSessionGeneration == generation else { return }
+            if let state {
+                self?.applyRestoredCurrentSong(state)
+                self?.playIfRequestedDuringRestore()
+            }
+            let snapshot = await withCheckedContinuation { continuation in
+                queuePersistenceQueue.async {
                     continuation.resume(returning: store.load())
                 }
             }
             guard !Task.isCancelled, let self, self.queueSessionGeneration == generation else { return }
             self.queueRestoreTask = nil
-            guard let snapshot else { return }
             self.applyRestoredQueueSnapshot(snapshot)
+            self.playIfRequestedDuringRestore()
+            self.syncRemoteCommandAvailability()
+        }
+        // While it reads, a play command is taken (and kept for when the song is read) rather
+        // than turned down for having nothing to play.
+        syncRemoteCommandAvailability()
+    }
+
+    /// A play command came in before the saved song was read: it plays now that it is (when
+    /// there turned out to be one).
+    private func playIfRequestedDuringRestore() {
+        guard playsWhenRestored else { return }
+        playsWhenRestored = false
+        guard currentSong == nil, restoredSong != nil else { return }
+        resume()
+    }
+
+    /// The current song saved with the state, before the queue is read: it stands alone in the
+    /// queue, as the restored song, until the saved queue takes its place.
+    private func applyRestoredCurrentSong(_ state: PlaybackQueueSnapshotStore.State) {
+        guard let song = state.currentSong, song.id == state.currentSongID,
+              queue.isEmpty, currentSong == nil else { return }
+        replaceQueue([song])
+        restoredQueueIsProvisional = true
+        isShuffleEnabled = state.isShuffleEnabled
+        repeatMode = state.repeatMode
+        restoredQueueIndex = 0
+        restoredQueuePosition = max(state.currentPosition ?? 0, 0)
+        syncQueueSnapshots(persists: false)
+        syncRemoteCommandAvailability()
+        if let session {
+            loadArtwork(for: song, session: session)
         }
     }
 
-    private func applyRestoredQueueSnapshot(_ snapshot: PlaybackQueueSnapshot) {
-        // Playback started before the snapshot finished loading; that queue wins.
-        guard !snapshot.queue.isEmpty, queue.isEmpty, currentSong == nil else { return }
+    private func applyRestoredQueueSnapshot(_ snapshot: PlaybackQueueSnapshot?) {
+        let replacesProvisional = restoredQueueIsProvisional
+        // From here the queue is saved as it is: with nothing more read, the song read ahead is
+        // the whole queue.
+        restoredQueueIsProvisional = false
+        guard let snapshot, !snapshot.queue.isEmpty else { return }
+        if replacesProvisional, currentSong != nil {
+            adoptRestoredQueueAroundCurrentSong(snapshot)
+            return
+        }
+        // Playback started from another list before the snapshot finished loading; that queue wins.
+        guard currentSong == nil, queue.isEmpty || replacesProvisional else { return }
 
         replaceQueue(snapshot.queue)
-        queueBeforeShuffle = snapshot.isShuffleEnabled ? snapshot.queueBeforeShuffle : nil
-        isShuffleEnabled = snapshot.isShuffleEnabled
-        repeatMode = snapshot.repeatMode
+        // The modes read ahead with the current song are the latest, and may have been changed since.
+        if !replacesProvisional {
+            isShuffleEnabled = snapshot.isShuffleEnabled
+            repeatMode = snapshot.repeatMode
+        }
+        queueBeforeShuffle = isShuffleEnabled ? snapshot.queueBeforeShuffle : nil
         if let index = snapshot.currentQueueIndex, queue.indices.contains(index),
            queue[index].id == snapshot.currentSongID {
             restoredQueueIndex = index
-        } else if let id = snapshot.currentSongID {
-            restoredQueueIndex = queue.firstIndex { $0.id == id }
+        } else {
+            restoredQueueIndex = snapshot.currentSongID.flatMap { id in queue.firstIndex { $0.id == id } }
         }
         restoredQueuePosition = restoredQueueIndex == nil ? 0 : max(snapshot.currentPosition ?? 0, 0)
-        if let revision = snapshot.queueRevision {
-            queueRevision = revision
-            scheduledQueueRevision = revision
-        }
+        adoptRestoredRevision(of: snapshot)
 
         syncQueueSnapshots(persists: false)
         syncRemoteCommandAvailability()
@@ -2272,6 +2528,39 @@ final class PlayerController {
         if let song = restoredSong, let session {
             loadArtwork(for: song, session: session)
         }
+    }
+
+    /// The song read ahead at launch started playing before the saved queue was read: the saved
+    /// queue takes the place of the one-song queue, with the playing song where it had it.
+    private func adoptRestoredQueueAroundCurrentSong(_ snapshot: PlaybackQueueSnapshot) {
+        guard let currentSong, queue.count == 1, queue.first?.id == currentSong.id else { return }
+        let index: Int
+        if let saved = snapshot.currentQueueIndex, snapshot.queue.indices.contains(saved),
+           snapshot.queue[saved].id == currentSong.id {
+            index = saved
+        } else if let found = snapshot.queue.firstIndex(where: { $0.id == currentSong.id }) {
+            index = found
+        } else {
+            return
+        }
+        replaceQueue(snapshot.queue)
+        queueBeforeShuffle = isShuffleEnabled ? snapshot.queueBeforeShuffle : nil
+        currentQueueIndex = index
+        adoptRestoredRevision(of: snapshot)
+        syncQueueSnapshots()
+        syncNowPlaying(force: true)
+        syncRemoteCommandAvailability()
+        dropStalePreparedNextTrack()
+        prefetchUpcomingMediaDetails()
+    }
+
+    /// The restored queue is the one saved: nothing to write until it changes, unless it was read
+    /// from an older format, which the next save writes again in the current one.
+    private func adoptRestoredRevision(of snapshot: PlaybackQueueSnapshot) {
+        queueSavedWithoutLibrary = false
+        guard let revision = snapshot.queueRevision else { return }
+        queueRevision = revision
+        scheduledQueueRevision = snapshot.version >= PlaybackQueueSnapshotStore.currentVersion ? revision : nil
     }
 
     /// The song the restored queue was on when the app last ran, before anything has played.
@@ -2299,8 +2588,13 @@ final class PlayerController {
         flushQueueSnapshot()
     }
 
+    /// Schedules a save of the queue's state (current song, position, modes) and, when the order of
+    /// songs changed since the last one, of the queue itself. Both are encoded and written on
+    /// `queuePersistenceQueue`, in order; this only captures the values.
     private func persistQueueSnapshot() {
         guard let store = queueSnapshotStore else { return }
+        // The song read ahead at launch would be saved over the queue it stands in for.
+        guard !restoredQueueIsProvisional else { return }
         guard !queue.isEmpty else {
             clearQueueSnapshot()
             return
@@ -2314,14 +2608,24 @@ final class PlayerController {
             currentQueueIndex: index,
             currentPosition: currentSong != nil ? elapsed : restoredQueuePosition,
             isShuffleEnabled: isShuffleEnabled,
-            repeatMode: repeatMode
+            repeatMode: repeatMode,
+            currentSong: index.map { queue[$0] }
         )
-        if revision != scheduledQueueRevision {
+        // Library songs are saved by ID once the library is there to look them up in. A queue
+        // saved before, every song whole, is saved again once it is.
+        let libraryFilter = libraryItemFilter?()
+        if revision != scheduledQueueRevision || (queueSavedWithoutLibrary && libraryFilter != nil) {
             scheduledQueueRevision = revision
+            queueSavedWithoutLibrary = libraryFilter == nil
             let savedQueue = queue
             let savedQueueBeforeShuffle = queueBeforeShuffle
             pendingQueueWrite = {
-                store.saveQueue(queue: savedQueue, queueBeforeShuffle: savedQueueBeforeShuffle, checkpoint: state)
+                store.saveQueue(
+                    queue: savedQueue,
+                    queueBeforeShuffle: savedQueueBeforeShuffle,
+                    checkpoint: state,
+                    isLibraryItem: libraryFilter
+                )
             }
         }
 
@@ -2401,7 +2705,9 @@ final class PlayerController {
         }
     }
 
-    private func configurePlayerObservers() {
+    /// The observers that belong to the engine itself. A new engine (after a media services reset)
+    /// gets them again; `removeEngineObservers` takes them off the old one first.
+    private func configureEngineObservers() {
         timeControlStatusObserver = engine.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.syncPlaybackStateFromEngine(forceNowPlaying: true) }
         }
@@ -2421,7 +2727,29 @@ final class PlayerController {
                 self.handlePeriodicTime(time)
             }
         }
+    }
 
+    /// Takes the engine's own observers, and those of its current item, off it. The periodic one
+    /// can only be removed from the engine that added it.
+    private func removeEngineObservers() {
+        timeControlStatusObserver?.invalidate()
+        timeControlStatusObserver = nil
+        currentItemObserver?.invalidate()
+        currentItemObserver = nil
+        if let timeObserver {
+            engine.removeTimeObserver(timeObserver)
+            self.timeObserver = nil
+        }
+        itemStatusObserver?.invalidate()
+        itemStatusObserver = nil
+        itemPlaybackBufferEmptyObserver?.invalidate()
+        itemPlaybackBufferEmptyObserver = nil
+        itemPlaybackLikelyToKeepUpObserver?.invalidate()
+        itemPlaybackLikelyToKeepUpObserver = nil
+    }
+
+    /// Notifications about items, from any player: registered once, they outlive an engine.
+    private func configureItemObservers() {
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: nil,
@@ -2501,6 +2829,58 @@ final class PlayerController {
                 self?.handleRouteChange(rawReason: rawReason)
             }
         }
+
+        // The system's audio service restarted, which happens around Bluetooth and CarPlay.
+        mediaServicesResetObserver = notificationCenter.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleMediaServicesReset()
+            }
+        }
+    }
+
+    /// After a media services reset every player object from before is dead: play did nothing
+    /// until the app was relaunched. The audio session is set up again, the engine is replaced
+    /// with a new one carrying the same observers, and the current track opens again where it
+    /// was, playing or paused as it was.
+    private func handleMediaServicesReset() {
+        print("[Player] Media services were reset; rebuilding the player")
+        // Read before the old engine goes: its clock may already have dropped to zero.
+        let position = isSeeking ? (pendingSeekTarget ?? seekTarget ?? elapsed) : elapsed
+        // Nothing prepared or waiting in the old engine's queue can play any more.
+        discardPreparedNextTrack(adoptingAdvance: false)
+        queuedAdvanceCheck?.cancel()
+        queuedAdvanceCheck = nil
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+
+        removeEngineObservers()
+        engine.pause()
+        engine.removeAllItems()
+        activeItem = nil
+        engine = AVQueuePlayer()
+        prepareEngine()
+        configureEngineObservers()
+        audioSession.configureForPlayback()
+
+        // A failed track is the retry path's (a play tap, the network coming back). A source
+        // lookup in flight opens its stream in the new engine when it's done. A queue that
+        // played to its end starts the track over on the next play tap.
+        guard currentSong != nil, currentPlaySessionId != nil, !hasPlaybackFailed, sourceLookupTask == nil else {
+            if !hasPlaybackFailed, sourceLookupTask == nil {
+                isPlaying = false
+                isBuffering = false
+                isSeeking = false
+            }
+            syncNowPlaying(force: true)
+            syncRemoteCommandAvailability()
+            return
+        }
+        // `start` takes the audio session again when the track is to play.
+        reconnectCurrentTrack(at: position)
     }
 
     private func observeStatus(of item: AVPlayerItem) {
@@ -2584,6 +2964,8 @@ final class PlayerController {
         }
 
         syncPlaybackStateFromEngine(forceNowPlaying: false)
+        // A reconnect put off by a network or quality change runs once the buffer runs low.
+        if runDeferredReconnectIfDue() { return }
         updateNextTrackPreload()
     }
 
@@ -2709,8 +3091,10 @@ final class PlayerController {
                 hasPlayableItem: true
             )
         } else {
+            // While the saved queue is read at launch, a play is kept until its song is read.
             availability = RemoteCommandAvailability(
-                canGoNext: false, canGoPrevious: false, canSeek: false, isSpokenAudio: false, hasPlayableItem: false
+                canGoNext: false, canGoPrevious: false, canSeek: false, isSpokenAudio: false,
+                hasPlayableItem: queueRestoreTask != nil
             )
         }
 
@@ -3063,6 +3447,9 @@ private final class PlaybackReportQueue {
     private let client = EmbyClient()
     private var pending: [PlaybackReport] = []
     private var isSending = false
+    /// A report the server turned down for its session's token (expired or revoked). Those used
+    /// to be dropped without a word.
+    var onUnauthorized: ((EmbySession) -> Void)?
 
     func enqueue(_ report: PlaybackReport) {
         if report.kind == .progress,
@@ -3114,6 +3501,9 @@ private final class PlaybackReportQueue {
                     position: report.position
                 )
             }
+        } catch EmbyError.unauthorized {
+            print("[Player] Emby turned down the playback report \(report.kind): the session's token isn't accepted")
+            onUnauthorized?(report.session)
         } catch {
             print("[Player] Failed to report Emby playback \(report.kind): \(error.localizedDescription)")
         }
@@ -3391,6 +3781,45 @@ struct PreparedNextTrack {
     let neteasePlayback: NeteasePlayback?
 }
 
+/// When to reconnect a playing stream that a network change left on the old network's
+/// connection, or a quality change at the old quality. With a long buffer ahead it plays on from
+/// that buffer (up to 45 s, `preferredForwardBufferDuration`), and the reconnect waits until the
+/// buffer runs low: reconnecting at once made a dropout and a rebuffer on every Wi-Fi↔cellular
+/// handoff. A connection that really died drains the buffer, so the reconnect still comes in time.
+enum DeferredReconnect {
+    /// The reconnect waits only with more than this buffered ahead.
+    static let deferAbove: TimeInterval = 15
+    /// A waiting reconnect runs once less than this is buffered ahead.
+    static let reconnectBelow: TimeInterval = 10
+
+    /// Whether a reconnect can wait: the track is playing, with more than `deferAbove` buffered
+    /// ahead of where it plays. Paused, or with little buffered, it reconnects at once.
+    static func canDefer(bufferedAhead: TimeInterval?, isPlaying: Bool) -> Bool {
+        guard isPlaying, let bufferedAhead else { return false }
+        return bufferedAhead > deferAbove
+    }
+
+    /// Whether a waiting reconnect is due: less than `reconnectBelow` is buffered ahead, and the
+    /// buffer doesn't reach the end of the track (`remaining`). One that does plays out, and the
+    /// next track starts on the new network anyway.
+    static func isDue(bufferedAhead: TimeInterval?, remaining: TimeInterval) -> Bool {
+        let ahead = bufferedAhead ?? 0
+        if remaining.isFinite, ahead >= remaining - 0.5 { return false }
+        return ahead < reconnectBelow
+    }
+
+    /// Seconds loaded ahead of `position` in `ranges` (an item's loaded time ranges), or nil
+    /// when none covers it. A position a moment before a range counts as in it: a seek can land
+    /// just short of where loading resumed.
+    static func bufferedAhead(of position: TimeInterval, in ranges: [ClosedRange<TimeInterval>]) -> TimeInterval? {
+        guard position.isFinite else { return nil }
+        return ranges
+            .filter { $0.lowerBound - 0.5 <= position && position <= $0.upperBound }
+            .map { $0.upperBound - position }
+            .max()
+    }
+}
+
 enum RepeatMode: String, Codable, Sendable {
     case none
     case all
@@ -3409,6 +3838,8 @@ enum RepeatMode: String, Codable, Sendable {
 }
 
 struct PlaybackQueueSnapshot: Codable, Sendable {
+    /// The format the queue was read from. One older than `PlaybackQueueSnapshotStore.currentVersion`
+    /// is written again in the current format by the next save.
     let version: Int
     let savedAt: Date
     let queue: [EmbyAudioItem]
@@ -3423,11 +3854,18 @@ struct PlaybackQueueSnapshot: Codable, Sendable {
 }
 
 /// Persists the play queue as two files so a track change doesn't rewrite the whole queue:
-/// - `playback-queue.json`: the songs (large; written only when the queue's contents change)
-/// - `playback-state.json`: current song, position, shuffle and repeat (tiny; written often)
+/// - `playback-queue.json`: the songs, written only when their order changes. Songs the library
+///   snapshot holds are listed by ID and looked up there when read, so a whole-library queue is
+///   a list of IDs rather than every song over again; only the rest (NetEase songs, songs the
+///   library doesn't have yet) are kept whole. Versions 2 and 3, every song whole, are still
+///   read; the next save writes them as version 4.
+/// - `playback-state.json`: the current song (whole, so it can play at launch before the queue
+///   is read), position, shuffle and repeat. Tiny; written often.
 /// Reads the old single-file `playback-queue-snapshot.json` once for migration.
 struct PlaybackQueueSnapshotStore: Sendable {
     let directory: URL
+    /// Version 4 lists the library's songs by ID.
+    static let currentVersion = 4
     private static let queueFileName = "playback-queue.json"
     private static let stateFileName = "playback-state.json"
     private static let legacyFileName = "playback-queue-snapshot.json"
@@ -3435,9 +3873,25 @@ struct PlaybackQueueSnapshotStore: Sendable {
 
     private struct QueueFile: Codable {
         let version: Int
-        let queue: [EmbyAudioItem]
-        let queueBeforeShuffle: [EmbyAudioItem]?
+        /// Versions 2 and 3: every song whole.
+        var queue: [EmbyAudioItem]?
+        var queueBeforeShuffle: [EmbyAudioItem]?
+        /// Version 4: the songs by ID, in order.
+        var songIds: [String]?
+        var songIdsBeforeShuffle: [String]?
+        /// Version 4: the songs the library snapshot doesn't hold, whole, each once.
+        var items: [EmbyAudioItem]?
         let checkpoint: State?
+
+        /// Version 2, or a later one with the revision that tells whether the state file goes with it.
+        var isReadable: Bool {
+            switch version {
+            case 2: queue != nil
+            case 3: queue != nil && checkpoint?.queueRevision != nil
+            case 4: songIds != nil && checkpoint?.queueRevision != nil
+            default: false
+            }
+        }
     }
 
     struct State: Codable, Sendable {
@@ -3448,27 +3902,34 @@ struct PlaybackQueueSnapshotStore: Sendable {
         let currentPosition: TimeInterval?
         let isShuffleEnabled: Bool
         let repeatMode: RepeatMode
+        /// The current song whole: playable at launch before the queue is read, and kept should
+        /// the library snapshot no longer have it. Missing from states saved before.
+        var currentSong: EmbyAudioItem?
     }
 
     func load() -> PlaybackQueueSnapshot? {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        let decoder = Self.makeDecoder()
 
         if let queueData = try? Data(contentsOf: url(Self.queueFileName)),
            let queueFile = try? decoder.decode(QueueFile.self, from: queueData),
-           queueFile.version == 2 || (queueFile.version == 3 && queueFile.checkpoint?.queueRevision != nil) {
-            let latest = (try? Data(contentsOf: url(Self.stateFileName)))
-                .flatMap { try? decoder.decode(State.self, from: $0) }
+           queueFile.isReadable {
+            let latest = loadState()
             let state = latest?.queueRevision == queueFile.checkpoint?.queueRevision
                 ? latest ?? queueFile.checkpoint
                 : queueFile.checkpoint
+            let songs: ResolvedSongs
+            if queueFile.songIds != nil {
+                songs = resolvedSongs(of: queueFile, state: state)
+            } else {
+                songs = (queueFile.queue ?? [], queueFile.queueBeforeShuffle, state?.currentQueueIndex)
+            }
             return PlaybackQueueSnapshot(
                 version: queueFile.version,
                 savedAt: state?.savedAt ?? Date(),
-                queue: queueFile.queue,
-                queueBeforeShuffle: queueFile.queueBeforeShuffle,
+                queue: songs.queue,
+                queueBeforeShuffle: songs.beforeShuffle,
                 currentSongID: state?.currentSongID,
-                currentQueueIndex: state?.currentQueueIndex,
+                currentQueueIndex: songs.currentIndex,
                 queueRevision: queueFile.checkpoint?.queueRevision,
                 currentPosition: state?.currentPosition,
                 isShuffleEnabled: state?.isShuffleEnabled ?? false,
@@ -3484,10 +3945,87 @@ struct PlaybackQueueSnapshotStore: Sendable {
         return legacy
     }
 
-    func saveQueue(queue: [EmbyAudioItem], queueBeforeShuffle: [EmbyAudioItem]?, checkpoint: State) -> Bool {
+    /// The state file alone. At launch it's read before the queue: its current song can play
+    /// while the queue, and the library snapshot its songs are looked up in, are still being read.
+    func loadState() -> State? {
+        guard let data = try? Data(contentsOf: url(Self.stateFileName)) else { return nil }
+        return try? Self.makeDecoder().decode(State.self, from: data)
+    }
+
+    private typealias ResolvedSongs = (queue: [EmbyAudioItem], beforeShuffle: [EmbyAudioItem]?, currentIndex: Int?)
+
+    /// The songs of a version 4 file: those saved whole, the rest looked up in the library
+    /// snapshot. A song the library no longer has is left out, unless it's the current one, which
+    /// the state keeps whole. `currentIndex` is the state's index, moved for the songs left out.
+    private func resolvedSongs(of file: QueueFile, state: State?) -> ResolvedSongs {
+        let songIds = file.songIds ?? []
+        var saved: [String: EmbyAudioItem] = [:]
+        let savedWhole = (file.items ?? []) + [state?.currentSong, file.checkpoint?.currentSong].compactMap { $0 }
+        for item in savedWhole where saved[item.id] == nil {
+            saved[item.id] = item
+        }
+        // The library snapshot is large: it's read only when some song isn't saved whole. Its
+        // copy of a song is the fresher one.
+        let needsLibrary = songIds.contains { saved[$0] == nil }
+            || file.songIdsBeforeShuffle?.contains { saved[$0] == nil } == true
+        let library = needsLibrary ? libraryItems() : [:]
+        func lookUp(_ id: String) -> EmbyAudioItem? {
+            library[id] ?? saved[id]
+        }
+
+        var queue: [EmbyAudioItem] = []
+        queue.reserveCapacity(songIds.count)
+        var currentIndex: Int?
+        for (offset, id) in songIds.enumerated() {
+            guard let song = lookUp(id) else { continue }
+            if offset == state?.currentQueueIndex {
+                currentIndex = queue.count
+            }
+            queue.append(song)
+        }
+        return (queue, file.songIdsBeforeShuffle?.compactMap(lookUp), currentIndex)
+    }
+
+    /// Every item the account's library snapshot holds, by ID.
+    private func libraryItems() -> [String: EmbyAudioItem] {
+        guard let library = LibrarySnapshotStore(directory: directory).load() else { return [:] }
+        var items: [String: EmbyAudioItem] = [:]
+        let lists = [library.songs, library.audiobookEpisodes, library.mostPlayedSongs ?? []]
+            + library.playlists.map(\.songs)
+        for list in lists {
+            for item in list where items[item.id] == nil {
+                items[item.id] = item
+            }
+        }
+        return items
+    }
+
+    /// Writes the queue file. Songs `isLibraryItem` says the library snapshot holds are listed by
+    /// ID only; the rest are saved whole, each once. Returns whether the file was written.
+    func saveQueue(
+        queue: [EmbyAudioItem],
+        queueBeforeShuffle: [EmbyAudioItem]?,
+        checkpoint: State,
+        isLibraryItem: QueueLibraryFilter? = nil
+    ) -> Bool {
+        var wholeIds = Set<String>()
+        var items: [EmbyAudioItem] = []
+        for song in [queue, queueBeforeShuffle ?? []].joined() {
+            // NetEase songs are never in the Emby library.
+            if song.netease == nil, isLibraryItem?(song.id) == true { continue }
+            if wholeIds.insert(song.id).inserted {
+                items.append(song)
+            }
+        }
         // A matching checkpoint is part of the atomic queue write. It remains usable if
         // the app stops before the small state file is written.
-        let value = QueueFile(version: 3, queue: queue, queueBeforeShuffle: queueBeforeShuffle, checkpoint: checkpoint)
+        let value = QueueFile(
+            version: Self.currentVersion,
+            songIds: queue.map(\.id),
+            songIdsBeforeShuffle: queueBeforeShuffle?.map(\.id),
+            items: items,
+            checkpoint: checkpoint
+        )
         guard write(value, to: Self.queueFileName) else { return false }
         try? FileManager.default.removeItem(at: url(Self.legacyFileName))
         return true
@@ -3495,6 +4033,12 @@ struct PlaybackQueueSnapshotStore: Sendable {
 
     func saveState(_ state: State) {
         _ = write(state, to: Self.stateFileName)
+    }
+
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 
     func clear() {

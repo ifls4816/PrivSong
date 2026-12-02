@@ -44,6 +44,14 @@ struct RootTabView: View {
                     .transition(.identity)
                 }
             }
+            .alert("Emby 登录已过期", isPresented: sessionExpiredBinding) {
+                Button("重新登录") {
+                    store.beginReauthentication()
+                }
+                Button("稍后", role: .cancel) {}
+            } message: {
+                Text("服务器不再接受当前的登录，需要重新登录才能播放和同步。已缓存的资料库仍可浏览。")
+            }
             .fullScreenCover(isPresented: isSignInPresented) {
                 SignInView()
                     .interactiveDismissDisabled()
@@ -67,11 +75,22 @@ struct RootTabView: View {
             }
     }
 
-    /// Sign-in covers the app whenever there's no session; it dismisses itself once connected.
+    /// Sign-in covers the app whenever there's no session, and after 「重新登录」 for an expired
+    /// one; it dismisses itself once connected.
     private var isSignInPresented: Binding<Bool> {
         Binding {
-            store.session == nil
+            store.session == nil || store.isReauthenticating
         } set: { _ in }
+    }
+
+    private var sessionExpiredBinding: Binding<Bool> {
+        Binding {
+            store.isSessionExpiredPromptPresented
+        } set: { isPresented in
+            if !isPresented {
+                store.isSessionExpiredPromptPresented = false
+            }
+        }
     }
 
     private var favoriteErrorBinding: Binding<Bool> {

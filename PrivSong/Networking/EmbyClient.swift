@@ -54,7 +54,13 @@ struct EmbyClient {
             "Pw": password
         ])
 
-        let response: EmbyAuthResponse = try await send(request)
+        let response: EmbyAuthResponse
+        do {
+            response = try await send(request)
+        } catch EmbyError.unauthorized {
+            // Here a 401 turns down the name and password, not a session.
+            throw EmbyError.invalidCredentials
+        }
         return EmbySession(
             serverURL: baseURL,
             userId: response.user.id,
@@ -1079,6 +1085,32 @@ struct EmbyClient {
         }
     }
 
+    /// Whether the server still accepts the session's token, asked with one light signed-in
+    /// request: the user's own record, which any signed-in user may read. False when the server
+    /// turns the token down (expired, or signed out on the server), nil when it couldn't be
+    /// reached or answered something else, which says nothing about the token.
+    func isSessionAuthorized(_ embySession: EmbySession) async -> Bool? {
+        do {
+            var request = try makeRequest(
+                "Users/\(embySession.userId)",
+                session: embySession,
+                cachePolicy: .reloadIgnoringLocalCacheData
+            )
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = 10
+            _ = try await sendData(request)
+            return true
+        } catch EmbyError.unauthorized {
+            return false
+        } catch EmbyError.server(let statusCode) where statusCode == 403 {
+            // Some servers answer a revoked token, or a disabled user, with 403. For the user's
+            // own record nothing else would forbid it.
+            return false
+        } catch {
+            return nil
+        }
+    }
+
     private func serverInfo(
         at server: URL, accessToken: String? = nil, timeout: TimeInterval
     ) async throws -> EmbyServerInfo {
@@ -1388,11 +1420,7 @@ struct EmbyClient {
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else { throw EmbyError.invalidResponse }
-        guard (200..<300).contains(httpResponse.statusCode) else {
-            throw EmbyError.server(statusCode: httpResponse.statusCode)
-        }
+        let data = try await sendData(request)
         do {
             return try jsonDecoder.decode(T.self, from: data)
         } catch {
@@ -1404,17 +1432,13 @@ struct EmbyClient {
         let (data, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else { throw EmbyError.invalidResponse }
         guard (200..<300).contains(httpResponse.statusCode) else {
-            throw EmbyError.server(statusCode: httpResponse.statusCode)
+            throw EmbyError(statusCode: httpResponse.statusCode)
         }
         return data
     }
 
     private func sendEmpty(_ request: URLRequest) async throws {
-        let (_, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else { throw EmbyError.invalidResponse }
-        guard (200..<300).contains(httpResponse.statusCode) else {
-            throw EmbyError.server(statusCode: httpResponse.statusCode)
-        }
+        _ = try await sendData(request)
     }
 
     static func normalizedServerURL(_ rawServer: String) throws -> URL {
@@ -1596,6 +1620,11 @@ private actor PlaylistReplacementGate {
 enum EmbyError: LocalizedError {
     case invalidURL
     case invalidResponse
+    /// The server turned the session's token down (HTTP 401): it expired, or the session was
+    /// signed out on the server. Signing in again is the only way on.
+    case unauthorized
+    /// Sign-in was turned down: wrong name or password.
+    case invalidCredentials
     case server(statusCode: Int)
     case decoding(String)
     case noPlayableLibrary([String])
@@ -1608,12 +1637,22 @@ enum EmbyError: LocalizedError {
     case playlistReplacementFailed(reason: String, restored: Bool)
     case songDeleteFailed
 
+    /// The error for a response with a status outside 2xx. 403 stays a plain server error: Emby
+    /// also answers it for things this user may not do, such as deleting.
+    init(statusCode: Int) {
+        self = statusCode == 401 ? .unauthorized : .server(statusCode: statusCode)
+    }
+
     var errorDescription: String? {
         switch self {
         case .invalidURL:
             return "服务器地址无效。"
         case .invalidResponse:
             return "服务器响应无效。"
+        case .unauthorized:
+            return "Emby 登录已过期，请重新登录。"
+        case .invalidCredentials:
+            return "用户名或密码错误。"
         case .server(let statusCode):
             return "Emby 请求失败，状态码 \(statusCode)。"
         case .decoding(let message):

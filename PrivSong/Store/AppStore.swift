@@ -57,6 +57,15 @@ final class AppStore {
     private(set) var hasLoadedInitialContent = false
     var errorMessage: String?
     var favoriteErrorMessage: String?
+    /// The server no longer accepts this session's token: it expired, or the session was signed
+    /// out on the server. The cached library stays browsable; nothing that asks the server works
+    /// until the user signs in again. Cleared by any sign-in or sign-out.
+    private(set) var isSessionExpired = false
+    /// Shows 「Emby 登录已过期」 with 「重新登录」.
+    var isSessionExpiredPromptPresented = false
+    /// 「重新登录」 was chosen: sign-in shows over the app, with the account's server and user
+    /// filled in, until a sign-in succeeds or it's cancelled.
+    var isReauthenticating = false
     private var libraryStatusState: LibraryStatus = .notConnected
     /// The library's state in a short sentence, for 设置 and empty pages.
     var libraryStatus: String { libraryStatusState.text }
@@ -199,6 +208,20 @@ final class AppStore {
             // next or previous, the queue running on, or a queue restored at launch.
             player?.onSongStarted = { [weak self] song in
                 self?.registerPlayback(song: song)
+            }
+            // The saved play queue lists the library's songs by ID, to be looked up in the
+            // library snapshot at the next launch. Only once the whole library has loaded: that's
+            // what the snapshot holds.
+            player?.libraryItemFilter = { [weak self] in
+                guard let self, self.hasLoadedFullLibrary else { return nil }
+                let songs = self.songsById
+                let episodes = self.audiobookEpisodeBookIds
+                return { id in songs[id] != nil || episodes[id] != nil }
+            }
+            // A track that failed for a token the server turns down asks to sign in again, even
+            // when that was already said and put off.
+            player?.onSessionUnauthorized = { [weak self] session, interruptedPlayback in
+                self?.reportSessionExpired(session, prompts: interruptedPlayback)
             }
         }
     }
@@ -474,6 +497,10 @@ final class AppStore {
         if accountChanged { flushAudiobookProgress() }
         session = newSession
         sessionGeneration = UUID()
+        // A new token (signing in again keeps the account and its cached library) or none.
+        isSessionExpired = false
+        isSessionExpiredPromptPresented = false
+        isReauthenticating = false
         libraryRefreshTask?.cancel()
         libraryRefreshTask = nil
         lastLibraryRefreshStart = nil
@@ -523,6 +550,39 @@ final class AppStore {
     private func checkSession(_ generation: UUID) throws {
         try Task.checkCancellation()
         guard sessionGeneration == generation else { throw CancellationError() }
+    }
+
+    // MARK: Expired session
+
+    /// The server turned `session`'s token down. Marks the session expired, keeping the cached
+    /// library, and asks to sign in again: the first time, and again when `prompts` (a play that
+    /// failed for it). A report for a session since replaced is ignored.
+    func reportSessionExpired(_ session: EmbySession, prompts: Bool = false) {
+        guard self.session == session else { return }
+        let wasExpired = isSessionExpired
+        isSessionExpired = true
+        if (!wasExpired || prompts), !isReauthenticating {
+            isSessionExpiredPromptPresented = true
+        }
+    }
+
+    /// A request for `session` failed; when the token was what the server turned down, the
+    /// session is marked expired.
+    private func noteIfUnauthorized(_ error: Error, session: EmbySession) {
+        guard case EmbyError.unauthorized = error else { return }
+        reportSessionExpired(session)
+    }
+
+    /// 「重新登录」: sign-in shows over the app for the same account. A sign-in that succeeds
+    /// replaces the token and keeps the cached library.
+    func beginReauthentication() {
+        guard session != nil else { return }
+        isSessionExpiredPromptPresented = false
+        isReauthenticating = true
+    }
+
+    func cancelReauthentication() {
+        isReauthenticating = false
     }
 
     private func persist(_ session: EmbySession) {
@@ -649,6 +709,7 @@ final class AppStore {
             guard sessionGeneration == generation else { return }
             errorMessage = error.localizedDescription
             libraryStatusState = .failed(error.localizedDescription)
+            noteIfUnauthorized(error, session: session)
         }
     }
 
@@ -708,6 +769,7 @@ final class AppStore {
                 if sessionGeneration == generation {
                     errorMessage = error.localizedDescription
                     if !hasLoadedInitialContent { libraryStatusState = .failed(error.localizedDescription) }
+                    noteIfUnauthorized(error, session: session)
                 }
             }
             if sessionGeneration == generation {
@@ -858,6 +920,7 @@ final class AppStore {
         } catch is CancellationError {
         } catch {
             print("[AppStore] Failed to refresh most played songs: \(error.localizedDescription)")
+            if sessionGeneration == generation { noteIfUnauthorized(error, session: session) }
         }
     }
 
@@ -1034,6 +1097,7 @@ final class AppStore {
             loaded = try await client.fetchPlaylistSongs(playlistId: playlistId, session: session)
         } catch {
             try checkSession(generation)
+            noteIfUnauthorized(error, session: session)
             if playlist.hasCompleteSongList { return playlist.songs }
             throw error
         }
@@ -1322,6 +1386,7 @@ final class AppStore {
                 guard sessionGeneration == generation else { return }
                 favorites.rollback(change, library: songs)
                 favoriteErrorMessage = "收藏同步失败：\(error.localizedDescription)"
+                noteIfUnauthorized(error, session: session)
             }
         }
     }
@@ -1340,6 +1405,7 @@ final class AppStore {
         } catch is CancellationError {
         } catch {
             print("[AppStore] Failed to refresh favorite songs: \(error.localizedDescription)")
+            if sessionGeneration == generation { noteIfUnauthorized(error, session: session) }
         }
     }
 
@@ -1413,6 +1479,7 @@ final class AppStore {
             // A cancelled search was superseded or abandoned; that's not a failure to show.
             guard activeSearchToken == token, !Self.isCancellation(error) else { return }
             searchErrorMessage = error.localizedDescription
+            noteIfUnauthorized(error, session: session)
         }
     }
 

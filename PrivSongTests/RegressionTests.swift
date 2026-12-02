@@ -143,6 +143,59 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(player.upcomingQueueSnapshot.map(\.song.id), ["D", "C"])
     }
 
+    /// Views pass the whole library as the list; another tap in it used to encode and write the
+    /// whole queue again, and rebuild every entry.
+    @MainActor
+    func testPlayingFromTheSameListAgainDoesNotRewriteTheQueue() throws {
+        let tracks = try ["A", "B", "C"].map { try song($0) }
+        let account = session()
+        let player = PlayerController()
+        player.play(song: tracks[0], in: tracks, selectedQueueIndex: 0, session: account)
+        defer { player.setSession(nil, forgetPreviousAccount: true) }
+        XCTAssertTrue(player.hasPendingQueueWriteForTesting)
+        player.flushQueueSnapshot()
+        let revision = player.queueRevisionForTesting
+        let upcoming = player.upcomingQueueSnapshot.map(\.id)
+
+        // Another song of the same list: only the small state is saved, and the entries stay.
+        player.play(song: tracks[1], in: tracks, selectedQueueIndex: 1, session: account)
+        XCTAssertEqual(player.queueRevisionForTesting, revision)
+        XCTAssertFalse(player.hasPendingQueueWriteForTesting)
+        XCTAssertEqual(player.upcomingQueueSnapshot.map(\.id), Array(upcoming.dropFirst()))
+
+        // Another list is another queue to save.
+        player.play(song: tracks[0], in: Array(tracks.prefix(2)), selectedQueueIndex: 0, session: account)
+        XCTAssertNotEqual(player.queueRevisionForTesting, revision)
+        XCTAssertTrue(player.hasPendingQueueWriteForTesting)
+    }
+
+    /// A network change used to restart a stream playing fine from a long buffer: a dropout and
+    /// a rebuffer on every Wi-Fi↔cellular handoff.
+    func testNetworkReconnectWaitsWhileTheBufferLasts() throws {
+        // Playing with plenty buffered ahead: the reconnect waits. Paused or short: at once.
+        XCTAssertTrue(DeferredReconnect.canDefer(bufferedAhead: 40, isPlaying: true))
+        XCTAssertFalse(DeferredReconnect.canDefer(bufferedAhead: 12, isPlaying: true))
+        XCTAssertFalse(DeferredReconnect.canDefer(bufferedAhead: 40, isPlaying: false))
+        XCTAssertFalse(DeferredReconnect.canDefer(bufferedAhead: nil, isPlaying: true))
+
+        // It runs once less than 10 s is buffered ahead, or nothing covers the position.
+        XCTAssertFalse(DeferredReconnect.isDue(bufferedAhead: 30, remaining: 200))
+        XCTAssertFalse(DeferredReconnect.isDue(bufferedAhead: 10.5, remaining: 200))
+        XCTAssertTrue(DeferredReconnect.isDue(bufferedAhead: 9, remaining: 200))
+        XCTAssertTrue(DeferredReconnect.isDue(bufferedAhead: nil, remaining: 200))
+        // Not when the buffer reaches the end of the track: it plays out, and the next track
+        // starts on the new network.
+        XCTAssertFalse(DeferredReconnect.isDue(bufferedAhead: 8, remaining: 8.2))
+        XCTAssertFalse(DeferredReconnect.isDue(bufferedAhead: nil, remaining: 0.3))
+
+        XCTAssertEqual(DeferredReconnect.bufferedAhead(of: 40, in: [0...70]), 30)
+        XCTAssertEqual(DeferredReconnect.bufferedAhead(of: 40, in: [0...20, 35...90]), 50)
+        XCTAssertEqual(try XCTUnwrap(DeferredReconnect.bufferedAhead(of: 39.8, in: [40...60])), 20.2, accuracy: 0.001)
+        XCTAssertNil(DeferredReconnect.bufferedAhead(of: 80, in: [0...70]))
+        XCTAssertNil(DeferredReconnect.bufferedAhead(of: .nan, in: [0...70]))
+        XCTAssertNil(DeferredReconnect.bufferedAhead(of: 10, in: []))
+    }
+
     func testNextAndPreviousMoveThroughTheQueueAndWrapOnlyWhenAsked() {
         XCTAssertEqual(NextTrackPreload.entryIndex(from: 1, offset: 1, queueCount: 3, wraps: false), 2)
         XCTAssertEqual(NextTrackPreload.entryIndex(from: 1, offset: -1, queueCount: 3, wraps: false), 0)
@@ -458,6 +511,216 @@ final class RegressionTests: XCTestCase {
         store.saveState(stale)
         XCTAssertEqual(store.load()?.currentPosition, 30)
         XCTAssertEqual(store.load()?.repeatMode, .all)
+    }
+
+    /// A whole-library queue used to be saved as every song over again: several MB, rewritten
+    /// on every tap and read in full before a play command could work at launch.
+    func testQueueSnapshotListsLibrarySongsByIDAndLooksThemUpWhenRead() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = try song("first")
+        let second = try song("second")
+        let episode = try song("episode")
+        // Not in the library, e.g. a NetEase song.
+        let outside = try song("outside")
+        let library = LibrarySnapshotStore(directory: directory)
+        library.save(LibrarySnapshot(
+            savedAt: .now, songs: [first, second], playlists: [], audiobookEpisodes: [episode], mostPlayedSongs: []
+        ))
+        let store = PlaybackQueueSnapshotStore(directory: directory)
+        let checkpoint = PlaybackQueueSnapshotStore.State(
+            queueRevision: UUID(), currentSongID: "first", currentQueueIndex: 2,
+            currentPosition: 42, isShuffleEnabled: true, repeatMode: .all, currentSong: first
+        )
+        let inLibrary: QueueLibraryFilter = { ["first", "second", "episode"].contains($0) }
+        XCTAssertTrue(store.saveQueue(
+            queue: [second, outside, first, episode],
+            queueBeforeShuffle: [first, second, outside, episode],
+            checkpoint: checkpoint,
+            isLibraryItem: inLibrary
+        ))
+
+        // Only the song the library doesn't hold is saved whole.
+        let queueURL = directory.appendingPathComponent("playback-queue.json")
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: queueURL)) as? [String: Any])
+        XCTAssertEqual(file["version"] as? Int, PlaybackQueueSnapshotStore.currentVersion)
+        XCTAssertEqual(file["songIds"] as? [String], ["second", "outside", "first", "episode"])
+        XCTAssertEqual((file["items"] as? [[String: Any]])?.compactMap { $0["Id"] as? String }, ["outside"])
+        XCTAssertNil(file["queue"])
+
+        let loaded = try XCTUnwrap(store.load())
+        XCTAssertEqual(loaded.queue.map(\.id), ["second", "outside", "first", "episode"])
+        XCTAssertEqual(loaded.queueBeforeShuffle?.map(\.id), ["first", "second", "outside", "episode"])
+        XCTAssertEqual(loaded.currentSongID, "first")
+        XCTAssertEqual(loaded.currentQueueIndex, 2)
+        XCTAssertEqual(loaded.currentPosition, 42)
+        XCTAssertEqual(loaded.repeatMode, .all)
+        XCTAssertEqual(loaded.version, PlaybackQueueSnapshotStore.currentVersion)
+
+        // The state file, read first at launch, carries the current song whole.
+        store.saveState(checkpoint)
+        XCTAssertEqual(store.loadState()?.currentSong?.id, "first")
+
+        // Songs the library no longer has are left out, and the current song's place moves with
+        // them; the current song itself is kept from the state.
+        library.save(LibrarySnapshot(
+            savedAt: .now, songs: [], playlists: [], audiobookEpisodes: [episode], mostPlayedSongs: []
+        ))
+        let pruned = try XCTUnwrap(store.load())
+        XCTAssertEqual(pruned.queue.map(\.id), ["outside", "first", "episode"])
+        XCTAssertEqual(pruned.currentQueueIndex, 1)
+        XCTAssertEqual(pruned.queueBeforeShuffle?.map(\.id), ["first", "outside", "episode"])
+    }
+
+    /// Queue files of versions 2 and 3 kept every song whole. They still load, report their older
+    /// version (so the player saves the queue again), and the next save lists songs by ID.
+    func testQueueSavedWithEverySongWholeStillLoadsAndIsSavedAgainByID() throws {
+        struct Version3QueueFile: Encodable {
+            let version: Int
+            let queue: [EmbyAudioItem]
+            let queueBeforeShuffle: [EmbyAudioItem]?
+            let checkpoint: PlaybackQueueSnapshotStore.State
+        }
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = try song("first")
+        let second = try song("second")
+        LibrarySnapshotStore(directory: directory).save(LibrarySnapshot(
+            savedAt: .now, songs: [first, second], playlists: [], audiobookEpisodes: [], mostPlayedSongs: []
+        ))
+        let checkpoint = PlaybackQueueSnapshotStore.State(
+            queueRevision: UUID(), currentSongID: "second", currentQueueIndex: 1,
+            currentPosition: 12, isShuffleEnabled: false, repeatMode: .none
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let queueURL = directory.appendingPathComponent("playback-queue.json")
+        try encoder.encode(Version3QueueFile(
+            version: 3, queue: [first, second], queueBeforeShuffle: nil, checkpoint: checkpoint
+        )).write(to: queueURL)
+
+        let store = PlaybackQueueSnapshotStore(directory: directory)
+        let loaded = try XCTUnwrap(store.load())
+        XCTAssertEqual(loaded.version, 3)
+        XCTAssertLessThan(loaded.version, PlaybackQueueSnapshotStore.currentVersion)
+        XCTAssertEqual(loaded.queue.map(\.id), ["first", "second"])
+        XCTAssertEqual(loaded.currentQueueIndex, 1)
+        XCTAssertEqual(loaded.currentPosition, 12)
+
+        XCTAssertTrue(store.saveQueue(
+            queue: loaded.queue, queueBeforeShuffle: nil, checkpoint: checkpoint, isLibraryItem: { _ in true }
+        ))
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: queueURL)) as? [String: Any])
+        XCTAssertEqual(file["version"] as? Int, PlaybackQueueSnapshotStore.currentVersion)
+        XCTAssertNil(file["queue"])
+        XCTAssertEqual((file["items"] as? [Any])?.count, 0)
+        let migrated = try XCTUnwrap(store.load())
+        XCTAssertEqual(migrated.queue.map(\.id), ["first", "second"])
+        XCTAssertEqual(migrated.currentQueueIndex, 1)
+    }
+
+    /// A 401 was the generic 「状态码 401」: nothing noticed an expired or revoked token.
+    func testUnauthorizedResponsesAreToldApartFromOtherFailures() async throws {
+        let account = session()
+        let reply = OSAllocatedUnfairLock<MockReply>(initialState: .json(401, [:]))
+        MockEmbyProtocol.handler.withLock { $0 = { request in
+            if request.url?.path.hasSuffix("/AuthenticateByName") == true { return .json(401, [:]) }
+            return reply.withLock { $0 }
+        } }
+        defer { MockEmbyProtocol.handler.withLock { $0 = nil } }
+        let client = mockClient()
+
+        do {
+            _ = try await client.fetchItems(itemIds: ["a"], session: account)
+            XCTFail("A 401 should fail the request")
+        } catch EmbyError.unauthorized {
+        } catch {
+            XCTFail("Expected unauthorized, got \(error)")
+        }
+        let rejectedToken = await client.isSessionAuthorized(account)
+        XCTAssertEqual(rejectedToken, false)
+
+        // At sign-in, a 401 turns down the name and password.
+        do {
+            _ = try await client.authenticate(server: account.serverURL.absoluteString, username: "u", password: "p")
+            XCTFail("A 401 should fail sign-in")
+        } catch EmbyError.invalidCredentials {
+        } catch {
+            XCTFail("Expected invalid credentials, got \(error)")
+        }
+
+        // 403 stays a plain server error (no permission), but for the user's own record it
+        // means the token is turned down.
+        reply.withLock { $0 = .json(403, [:]) }
+        do {
+            _ = try await client.fetchItems(itemIds: ["a"], session: account)
+            XCTFail("A 403 should fail the request")
+        } catch EmbyError.server(let statusCode) {
+            XCTAssertEqual(statusCode, 403)
+        } catch {
+            XCTFail("Expected a server error, got \(error)")
+        }
+        let forbidden = await client.isSessionAuthorized(account)
+        XCTAssertEqual(forbidden, false)
+
+        reply.withLock { $0 = .json(200, ["Id": account.userId]) }
+        let accepted = await client.isSessionAuthorized(account)
+        XCTAssertEqual(accepted, true)
+        // Unreachable, or another failure, says nothing about the token.
+        reply.withLock { $0 = .json(500, [:]) }
+        let serverError = await client.isSessionAuthorized(account)
+        XCTAssertNil(serverError)
+        reply.withLock { $0 = .failure(URLError(.notConnectedToInternet)) }
+        let offline = await client.isSessionAuthorized(account)
+        XCTAssertNil(offline)
+    }
+
+    /// An expired token used to fail every request forever with nothing asking to sign in again.
+    @MainActor
+    func testExpiredTokenKeepsTheCachedLibraryAndAsksToSignInAgain() async throws {
+        let environment = try StoreTestEnvironment()
+        defer { environment.tearDown() }
+        let account = session()
+        let item = try song("saved")
+        LibrarySnapshotStore(directory: account.account.directory(in: environment.directory)).save(LibrarySnapshot(
+            savedAt: Date(timeIntervalSince1970: 100), songs: [item], playlists: [],
+            audiobookEpisodes: [], mostPlayedSongs: []
+        ))
+        MockEmbyProtocol.handler.withLock { $0 = { request in
+            if request.url?.path.hasSuffix("/AuthenticateByName") == true { return loginReply(account.userId) }
+            return .json(401, [:])
+        } }
+        let store = environment.makeStore()
+        await store.signIn(server: account.serverURL.absoluteString, username: account.username, password: "test")
+        await store.refreshLibrary()
+
+        XCTAssertTrue(store.isSessionExpired)
+        XCTAssertTrue(store.isSessionExpiredPromptPresented)
+        XCTAssertEqual(store.songs.map(\.id), ["saved"])
+        XCTAssertEqual(store.errorMessage, EmbyError.unauthorized.errorDescription)
+
+        // Put off, it isn't asked again for the next background failure, but is for a failed play.
+        let expired = try XCTUnwrap(store.session)
+        store.isSessionExpiredPromptPresented = false
+        store.reportSessionExpired(expired)
+        XCTAssertFalse(store.isSessionExpiredPromptPresented)
+        store.reportSessionExpired(expired, prompts: true)
+        XCTAssertTrue(store.isSessionExpiredPromptPresented)
+
+        // 重新登录 opens sign-in over the app; signing in again keeps the account's library.
+        store.beginReauthentication()
+        XCTAssertTrue(store.isReauthenticating)
+        XCTAssertFalse(store.isSessionExpiredPromptPresented)
+        MockEmbyProtocol.handler.withLock { $0 = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/AuthenticateByName") { return loginReply(account.userId) }
+            if path.hasSuffix("/Views") { return musicViewsReply() }
+            return .json(200, ["Items": [audioItem("saved")], "TotalRecordCount": 1])
+        } }
+        await store.signIn(server: account.serverURL.absoluteString, username: account.username, password: "test")
+        XCTAssertFalse(store.isSessionExpired)
+        XCTAssertFalse(store.isReauthenticating)
+        XCTAssertEqual(store.songs.map(\.id), ["saved"])
     }
 
     @MainActor
