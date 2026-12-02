@@ -32,7 +32,6 @@ struct RootTabView: View {
                     )
                     .id(presentation.id)
                     .environment(\.colorScheme, .dark)
-                    .preferredColorScheme(.dark)
                     .accessibilityAddTraits(.isModal)
                     .transition(.identity)
                 }

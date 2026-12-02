@@ -73,18 +73,67 @@ enum PlayerPull {
         translation.height > abs(translation.width)
     }
 
-    static func expansion(distance: CGFloat, height: CGFloat) -> CGFloat {
-        1 - min(max(distance / max(height * 0.68, 1), 0), 1)
+    static func expansion(from start: CGFloat = 1, distance: CGFloat, height: CGFloat) -> CGFloat {
+        min(1, max(0, start - max(distance, 0) / max(height * 0.68, 1)))
     }
 
-    static func shouldDismiss(distance: CGFloat, velocity: CGFloat, height: CGFloat) -> Bool {
-        expansion(distance: distance, height: height) < 0.59 || (distance > 6 && velocity > 550)
+    static func shouldDismiss(from start: CGFloat = 1, distance: CGFloat, velocity: CGFloat, height: CGFloat) -> Bool {
+        distance > 6 && (expansion(from: start, distance: distance, height: height) <= start * 0.59 || velocity > 550)
     }
 }
 
 private func smoothStep(_ progress: CGFloat) -> CGFloat {
     let p = min(max(progress, 0), 1)
     return p * p * (3 - 2 * p)
+}
+
+/// One progress value drives every layer. A drag can stop the display link and continue
+/// from its last frame without an opening spring still contributing to the next frame.
+@MainActor @Observable
+final class PlayerPresentationProgress {
+    private(set) var visible: CGFloat = 0
+    @ObservationIgnored private var displayLink: CADisplayLink?
+    @ObservationIgnored private var tick: ((CFTimeInterval) -> Void)?
+
+    func animate(to target: CGFloat, duration: TimeInterval, spring: Bool, completion: @escaping () -> Void) {
+        stop()
+        let start = visible
+        guard start != target else { completion(); return }
+        let began = CACurrentMediaTime()
+        let curve = Spring(duration: duration)
+        tick = { [weak self] time in
+            guard let self else { return }
+            let elapsed = max(0, time - began)
+            if elapsed >= duration {
+                visible = target
+                stop()
+                completion()
+                return
+            }
+            let amount = spring
+                ? curve.value(fromValue: 0.0, toValue: 1.0, initialVelocity: 0.0, time: elapsed)
+                : UnitCurve.easeOut.value(at: elapsed / duration)
+            visible = start + (target - start) * min(max(amount, 0), 1)
+        }
+        let link = CADisplayLink(target: self, selector: #selector(advance(_:)))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func advance(_ link: CADisplayLink) {
+        tick?(link.targetTimestamp)
+    }
+
+    func stop() {
+        displayLink?.invalidate()
+        displayLink = nil
+        tick = nil
+    }
+
+    func track(_ progress: CGFloat) {
+        stop()
+        visible = progress
+    }
 }
 
 /// Resolve the same semantic label at both ends, including its secondary opacity and contrast.

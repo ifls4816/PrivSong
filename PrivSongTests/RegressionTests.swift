@@ -41,6 +41,30 @@ final class RegressionTests: XCTestCase {
         XCTAssertTrue(PlayerPull.shouldDismiss(distance: 280, velocity: 0, height: height))
     }
 
+    func testPullInterruptsOpeningFromTheVisibleFrame() {
+        let height: CGFloat = 800
+        for start: CGFloat in [0.08, 0.35, 0.80] {
+            XCTAssertEqual(PlayerPull.expansion(from: start, distance: 0, height: height), start)
+            XCTAssertLessThan(PlayerPull.expansion(from: start, distance: 8, height: height), start)
+            XCTAssertFalse(PlayerPull.shouldDismiss(from: start, distance: 8, velocity: 0, height: height))
+            XCTAssertTrue(PlayerPull.shouldDismiss(from: start, distance: 8, velocity: 800, height: height))
+            XCTAssertTrue(PlayerPull.shouldDismiss(from: start, distance: height * start * 0.35, velocity: 0, height: height))
+            XCTAssertEqual(PlayerPull.expansion(from: start, distance: height, height: height), 0)
+        }
+    }
+
+    @MainActor
+    func testDragCancelsThePreviousAnimationAndItsCompletion() async throws {
+        let presentation = PlayerPresentationProgress()
+        presentation.track(0.45)
+        var finishedOpening = false
+        presentation.animate(to: 1, duration: 0.04, spring: true) { finishedOpening = true }
+        presentation.track(0.40)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(presentation.visible, 0.40)
+        XCTAssertFalse(finishedOpening)
+    }
+
     @MainActor
     func testPlayerPanelGrowsFromEitherAccessoryPlacement() {
         let screen = CGRect(x: 0, y: 0, width: 390, height: 844)

@@ -173,7 +173,9 @@ struct NowPlayingView: View {
     @State private var scrubElapsed: TimeInterval = 0
     @State private var isScrubbing = false
     @State private var source: MiniPlayerFrames?
-    @State private var expansion: CGFloat = 0
+    @State private var presentation = PlayerPresentationProgress()
+    @State private var pullStart: CGFloat?
+    @State private var prefersDarkChrome = false
     @State private var viewportSize: CGSize = .zero
     @State private var isVerticalPull: Bool?
     @State private var isClosing = false
@@ -207,7 +209,7 @@ struct NowPlayingView: View {
     ]
 
     private var motionProgress: CGFloat {
-        reduceMotion || source == nil ? 1 : expansion
+        reduceMotion || source == nil ? 1 : presentation.visible
     }
 
     var body: some View {
@@ -225,19 +227,21 @@ struct NowPlayingView: View {
             .task {
                 // Start after the transparent presentation has laid out its collapsed frame.
                 await Task.yield()
-                guard !Task.isCancelled, !isClosing else { return }
-                withAnimation(settleAnimation) { expansion = 1 }
+                guard !Task.isCancelled, !isClosing, pullStart == nil else { return }
+                expandPlayer()
             }
             .onDisappear {
+                presentation.stop()
                 UIApplication.shared.isIdleTimerDisabled = false
             }
             .allowsHitTesting(!isClosing)
+            .preferredColorScheme(prefersDarkChrome ? .dark : nil)
             .accessibilityAction(.escape, dismissPlayer)
             .onChange(of: isDragging) { _, dragging in
-                if !dragging { isVerticalPull = nil }
-                if !dragging && !isClosing && expansion != 1 {
-                    withAnimation(settleAnimation) { expansion = 1 }
-                }
+                guard !dragging else { return }
+                isVerticalPull = nil
+                if pullStart != nil && !isClosing { expandPlayer() }
+                pullStart = nil
             }
             .onChange(of: store.keepsScreenAwakeOnPlayerPage) { _, enabled in
                 UIApplication.shared.isIdleTimerDisabled = enabled
@@ -262,8 +266,10 @@ struct NowPlayingView: View {
         }
     }
 
-    private var settleAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.42, extraBounce: 0)
+    private func expandPlayer() {
+        presentation.animate(to: 1, duration: reduceMotion ? 0.16 : 0.38, spring: !reduceMotion) {
+            prefersDarkChrome = true
+        }
     }
 
     private func playerSurface(song: EmbyAudioItem, insets: EdgeInsets) -> some View {
@@ -274,8 +280,8 @@ struct NowPlayingView: View {
                 // Continue the mini player's material behind the artwork color as the panel grows.
                 Rectangle()
                     .fill(.regularMaterial)
+                    .background(.background.opacity(0.78))
                     .environment(\.colorScheme, sourceColorScheme)
-                    .modifier(PlayerSurfaceFade(progress: motionProgress * 5))
                 PlayerPageBackground(imageURL: store.imageURL(for: song, size: ArtworkPixelSize.large))
                     .modifier(PlayerSurfaceFade(progress: motionProgress))
                 GeometryReader { page in
@@ -306,9 +312,9 @@ struct NowPlayingView: View {
             }
             .frame(width: viewport.size.width, height: viewport.size.height)
             .mask { PlayerPanelMask(source: origin, progress: motionProgress) }
-            // Hand the last few frames back to the native bar, including truncated labels.
-            .modifier(PlayerSurfaceFade(progress: motionProgress * 12))
-            .opacity(reduceMotion || source == nil ? Double(expansion) : 1)
+            // Hand the surface back only once the panel nearly matches the bar.
+            .modifier(PlayerSurfaceFade(progress: motionProgress / 0.035))
+            .opacity(reduceMotion || source == nil ? Double(presentation.visible) : 1)
             // Keep the recognizer on a stationary surface throughout the animated mask.
             .contentShape(Rectangle())
             .simultaneousGesture(dismissDrag, isEnabled: mode == .nowPlaying)
@@ -323,7 +329,9 @@ struct NowPlayingView: View {
         guard let frames = sources.frames(),
               abs(frames.windowSize.width - viewportSize.width) < 1,
               abs(frames.windowSize.height - viewportSize.height) < 1 else {
-            source = nil
+            // The native accessory may detach briefly during a handoff. Keep its last
+            // measured position unless the window itself resized.
+            if source?.windowSize != viewportSize { source = nil }
             return
         }
         source = frames
@@ -331,15 +339,11 @@ struct NowPlayingView: View {
 
     private func dismissPlayer() {
         guard !isClosing else { return }
-        if expansion == 1 { refreshSource() }
+        let visible = presentation.visible
+        if visible >= 1 { refreshSource() }
         isClosing = true
-        if expansion == 0 { close(); return }
-        let duration = reduceMotion ? 0.16 : 0.13 + 0.19 * Double(expansion)
-        withAnimation(.easeOut(duration: duration), completionCriteria: .logicallyComplete) {
-            expansion = 0
-        } completion: {
-            close()
-        }
+        let duration = reduceMotion ? 0.16 : 0.13 + 0.19 * Double(visible)
+        presentation.animate(to: 0, duration: duration, spring: false, completion: close)
     }
 
     private var dismissDrag: some Gesture {
@@ -350,19 +354,33 @@ struct NowPlayingView: View {
                 guard !isClosing else { return }
                 if isVerticalPull == nil {
                     isVerticalPull = !isScrubbing && PlayerPull.startsDismissal(value.translation)
-                    if isVerticalPull == true { refreshSource() }
                 }
                 guard isVerticalPull == true else { return }
-                expansion = PlayerPull.expansion(distance: value.translation.height, height: height)
+                updatePull(distance: value.translation.height, height: height)
             }
             .onEnded { value in
                 guard isVerticalPull == true, !isClosing else { return }
-                if PlayerPull.shouldDismiss(distance: value.translation.height, velocity: value.velocity.height, height: height) {
-                    dismissPlayer()
-                } else {
-                    withAnimation(settleAnimation) { expansion = 1 }
-                }
+                endPull(distance: value.translation.height, velocity: value.velocity.height, height: height)
             }
+    }
+
+    private func updatePull(distance: CGFloat, height: CGFloat) {
+        let start = pullStart ?? presentation.visible
+        if pullStart == nil {
+            pullStart = start
+            if start >= 1 { refreshSource() }
+        }
+        presentation.track(PlayerPull.expansion(from: start, distance: distance, height: height))
+    }
+
+    private func endPull(distance: CGFloat, velocity: CGFloat, height: CGFloat) {
+        guard let start = pullStart else { return }
+        pullStart = nil
+        if PlayerPull.shouldDismiss(from: start, distance: distance, velocity: velocity, height: height) {
+            dismissPlayer()
+        } else {
+            expandPlayer()
+        }
     }
 
     /// On a change of song the new cover starts at its paused size and grows once the song is
