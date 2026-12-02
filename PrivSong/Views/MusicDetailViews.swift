@@ -338,6 +338,8 @@ private struct NowPlayingBars: View {
     let isPlaying: Bool
     /// Off under Reduce Motion: the bars hold still at uneven heights while playing.
     let isAnimated: Bool
+    /// The full player hides the bars completely, but the tabs under it stay live.
+    @Environment(\.isCoveredByPlayer) private var isCoveredByPlayer
 
     private static let height: CGFloat = 16
     /// Each bar's speed (radians per second) and phase.
@@ -346,7 +348,9 @@ private struct NowPlayingBars: View {
     private static let pausedLevel: CGFloat = 0.2
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 120, paused: !(isPlaying && isAnimated))) { context in
+        // 30 updates a second is plenty for bars 16 points tall; this sets only how often they
+        // redraw, not the screen's rate. Paused while the full player covers them.
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !(isPlaying && isAnimated) || isCoveredByPlayer)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             HStack(alignment: .bottom, spacing: 2.5) {
                 ForEach(Self.waves.indices, id: \.self) { index in

@@ -86,22 +86,22 @@ struct MiniPlayerView: View {
                     }
                 }
             } label: {
-                ZStack {
-                    if player.currentSong != nil && (player.isBuffering || player.isSeeking) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.primary)
-                    } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3)
-                            .foregroundStyle(.primary.opacity(song == nil ? 0.35 : 1))
-                            // Play and pause morph into each other. The bar turns animation off,
-                            // so the symbol brings its own.
-                            .contentTransition(.symbolEffect(.replace))
-                            .animation(.default, value: player.isPlaying)
-                    }
+                PlayButtonLabel(allowsSpinner: player.currentSong != nil) {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .foregroundStyle(.primary.opacity(song == nil ? 0.35 : 1))
+                        // Play and pause morph into each other. The bar turns animation off,
+                        // so the symbol brings its own.
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(.default, value: player.isPlaying)
+                } spinner: {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.primary)
                 }
                 .frame(width: 36, height: 36)
+                // Tappable over 44 pt, within the bar's 48 and without moving anything.
+                .minimumHitTarget()
             }
             .buttonStyle(.plain)
             .disabled(song == nil)
@@ -115,6 +115,7 @@ struct MiniPlayerView: View {
                     .font(.title3)
                     .frame(width: 36, height: 36)
                     .foregroundStyle(.primary.opacity(canSkip ? 1 : 0.35))
+                    .minimumHitTarget()
             }
             .buttonStyle(.plain)
             .disabled(!canSkip)
@@ -158,6 +159,60 @@ struct MiniPlayerView: View {
     }
 }
 
+/// The play button's glyph, which gives way to a spinner only once the player has been buffering
+/// for a moment. A seek, a tap on a lyric line and the start of a track each buffer for a fraction
+/// of a second; swapping the glyph out and back for that flickered on every tap. Shared by the
+/// mini player and the player page.
+private struct PlayButtonLabel<Glyph: View, Spinner: View>: View {
+    /// How long buffering has to last before the spinner shows.
+    private static var spinnerDelay: Duration { .milliseconds(400) }
+
+    @Environment(PlayerController.self) private var player
+    /// Whether the buffering under way has lasted `spinnerDelay`.
+    @State private var hasBufferedLong = false
+    /// Off while nothing is loaded, when the button starts playback rather than pausing it.
+    let allowsSpinner: Bool
+    let glyph: Glyph
+    let spinner: Spinner
+
+    init(allowsSpinner: Bool = true, @ViewBuilder glyph: () -> Glyph, @ViewBuilder spinner: () -> Spinner) {
+        self.allowsSpinner = allowsSpinner
+        self.glyph = glyph()
+        self.spinner = spinner()
+    }
+
+    var body: some View {
+        ZStack {
+            // Buffering is checked here as well as through the flag, so the glyph is back the
+            // moment buffering ends, before the task below has run.
+            if allowsSpinner && player.isBuffering && hasBufferedLong {
+                spinner
+            } else {
+                glyph
+            }
+        }
+        .task(id: player.isBuffering) {
+            hasBufferedLong = false
+            guard player.isBuffering else { return }
+            try? await Task.sleep(for: Self.spinnerDelay)
+            guard !Task.isCancelled else { return }
+            hasBufferedLong = true
+        }
+    }
+}
+
+private extension View {
+    /// Goes on a menu whose label is framed to at least 44 points square (around a `width` ×
+    /// `height` glyph slot): hands the extra room back to the row, so the glyph and everything
+    /// around it stay where they were while the menu itself keeps its 44 points. Buttons use
+    /// `minimumHitTarget()` on the label instead, which only spills a tappable background past
+    /// it; a menu may be hosted by UIKit, which takes taps only inside the menu's own frame.
+    func menuHitTargetOverhang(width: CGFloat, height: CGFloat) -> some View {
+        padding(.horizontal, -max(44 - width, 0) / 2)
+            .padding(.vertical, -max(44 - height, 0) / 2)
+    }
+}
+
 struct NowPlayingView: View {
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
@@ -169,6 +224,9 @@ struct NowPlayingView: View {
     let close: () -> Void
     let onOpenAlbum: (EmbyAudioItem) -> Bool
     let onOpenArtist: (EmbyAudioItem) -> Bool
+    /// Told when the page comes to cover the tabs completely, and again as soon as it stops
+    /// (a drag or a dismissal moving it), so the tabs can pause animations no one can see.
+    let onCoverChange: (Bool) -> Void
 
     @State private var mode: PlayerMode = .nowPlaying
     @State private var scrubElapsed: TimeInterval = 0
@@ -236,6 +294,10 @@ struct NowPlayingView: View {
                 presentation.stop()
                 if !didReleaseLanding { sources.cancelLanding() }
                 UIApplication.shared.isIdleTimerDisabled = false
+                onCoverChange(false)
+            }
+            .onChange(of: presentation.visible >= 1) { _, covers in
+                onCoverChange(covers)
             }
             .onChange(of: presentation.visible) { previous, current in
                 if current <= 0.12 && (isClosing || pullStart != nil) {
@@ -292,12 +354,19 @@ struct NowPlayingView: View {
         return GeometryReader { viewport in
             let bounds = viewport.frame(in: .global)
             let origin = (source?.bar ?? bounds).offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+            // Fully open, the backdrop is opaque from edge to edge and the panel is the whole
+            // window, so the material under the backdrop and the panel's silhouette only cost
+            // GPU time. Both are switched in place (never added or removed), so nothing on the
+            // page is rebuilt on the way in or out of rest.
+            let isAtRest = presentation.visible >= 1
             ZStack(alignment: .top) {
                 // Continue the mini player's material behind the artwork color as the panel grows.
+                // At rest the opaque backdrop hides it completely, so it isn't drawn.
                 Rectangle()
                     .fill(.regularMaterial)
                     .background(.background.opacity(0.78))
                     .environment(\.colorScheme, sourceColorScheme)
+                    .opacity(isAtRest ? 0 : 1)
                 background
                     .modifier(PlayerSurfaceFade(progress: motionProgress))
                 GeometryReader { page in
@@ -327,7 +396,17 @@ struct NowPlayingView: View {
                 .padding(.top, max(insets.top - 8, 0))
             }
             .frame(width: viewport.size.width, height: viewport.size.height)
-            .mask { PlayerPanelMask(source: origin, progress: motionProgress) }
+            .mask {
+                // At rest the panel is a full-window ConcentricRectangle: the window's own
+                // corners, which the window clips to anyway. A plain rectangle matches it there
+                // and is the cheapest mask to draw. The modifier itself stays, since taking it off
+                // would give the whole page a new identity and reset the lyrics and queue.
+                if isAtRest {
+                    Rectangle()
+                } else {
+                    PlayerPanelMask(source: origin, progress: motionProgress)
+                }
+            }
             // Hand the surface back only once the panel nearly matches the bar.
             .modifier(PlayerSurfaceFade(progress: motionProgress / 0.035))
             .opacity(reduceMotion || source == nil ? Double(presentation.visible) : 1)
@@ -883,21 +962,19 @@ struct NowPlayingView: View {
                 player.togglePlayPause()
             }
         } label: {
-            ZStack {
-                if player.isBuffering || player.isSeeking {
-                    ProgressView()
-                        .controlSize(compact ? .regular : .large)
-                        .tint(.primary)
-                        .scaleEffect(compact ? 1 : 1.28)
-                        .frame(width: 48, height: 48)
-                } else {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: compact ? 34 : 45, weight: .semibold))
-                        // Play and pause morph into each other; a symbol change only morphs
-                        // inside an animation.
-                        .contentTransition(.symbolEffect(.replace))
-                        .animation(.default, value: player.isPlaying)
-                }
+            PlayButtonLabel {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: compact ? 34 : 45, weight: .semibold))
+                    // Play and pause morph into each other; a symbol change only morphs
+                    // inside an animation.
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(.default, value: player.isPlaying)
+            } spinner: {
+                ProgressView()
+                    .controlSize(compact ? .regular : .large)
+                    .tint(.primary)
+                    .scaleEffect(compact ? 1 : 1.28)
+                    .frame(width: 48, height: 48)
             }
             .frame(width: compact ? 56 : 68, height: compact ? 52 : 62)
         }
@@ -918,6 +995,8 @@ struct NowPlayingView: View {
                 .animation(.default, value: isFavorite)
                 .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
+                // 36 pt wide in the row, tappable over 44.
+                .minimumHitTarget()
                 .foregroundStyle(isFavorite ? .primary : .secondary)
         }
         .buttonStyle(.plain)
@@ -946,10 +1025,13 @@ struct NowPlayingView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: 36, height: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
                 .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
+        // The transport row keeps laying it out 36 pt wide.
+        .menuHitTargetOverhang(width: 36, height: 44)
         .accessibilityLabel("更多")
     }
 
@@ -1046,9 +1128,13 @@ struct NowPlayingView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .symbolEffect(.breathe, isActive: player.sleepTimerEndDate != nil)
                 .frame(width: 34, height: 28)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .foregroundStyle(player.sleepTimerEndDate == nil ? .secondary : .primary)
         }
         .buttonStyle(.plain)
+        // The bottom bar keeps laying it out as 34 × 28, 48 from its neighbours.
+        .menuHitTargetOverhang(width: 34, height: 28)
         .accessibilityLabel("睡眠定时")
         .accessibilityValue(sleepTimerRemainingText.map { "剩余 \($0)" } ?? "关")
     }
@@ -1104,6 +1190,9 @@ struct NowPlayingView: View {
             Image(systemName: icon)
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: 34, height: 28)
+                // Laid out at 34 × 28 in the bottom bar and the wide layout's compact row,
+                // tappable over 44.
+                .minimumHitTarget()
                 .foregroundStyle(mode == target ? .primary : .secondary)
         }
         .buttonStyle(.plain)
@@ -1644,6 +1733,8 @@ private struct LyricLinesView: View, Equatable {
 
     var body: some View {
         let space = Self.rowSpace
+        // Numbered once per update, not again on every frame of a move.
+        let rows = Array(lines.enumerated())
         ScrollViewReader { proxy in
             ScrollView {
                 // Runs frame by frame only while a move is under way; paused, every lag is zero.
@@ -1653,7 +1744,7 @@ private struct LyricLinesView: View, Equatable {
                     // estimates heights for rows it hasn't built, which left the active line
                     // off-centre.
                     VStack(alignment: .leading, spacing: 20) {
-                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                        ForEach(rows, id: \.element.id) { index, line in
                             LyricLineRow(
                                 line: line,
                                 distance: min(abs(index - activeIndex), LyricLineRow.maxDistance),
@@ -1704,8 +1795,8 @@ private struct LyricLinesView: View, Equatable {
                 scrollToActiveLine(id, using: proxy, animated: true)
             }
             .task(id: glidesEnd) {
-                // Stop the frame clock once the lines have settled, or have faded into line
-                // under the user's finger.
+                // Clear each move once its lines have settled, or have faded into line under the
+                // user's finger; the frame clock stops with the last one.
                 guard let end = glidesEnd else { return }
                 try? await Task.sleep(for: .seconds(max(end.timeIntervalSinceNow, 0)))
                 guard !Task.isCancelled else { return }
@@ -1742,7 +1833,7 @@ private struct LyricLinesView: View, Equatable {
         }
         if wasFollowing, let previousID, let distance = glideDistance(from: previousID, to: id) {
             // Added outside the animation: a lag starts at zero and is never animated itself.
-            glides.append(LyricGlide(start: .now, distance: distance, target: activeIndex))
+            glides.append(LyricGlide(start: .now, distance: distance, target: activeIndex, rowCount: lines.count))
             withAnimation(LyricGlide.animation) {
                 proxy.scrollTo(id, anchor: Self.anchor)
             }
@@ -1785,19 +1876,22 @@ private struct LyricLinesView: View, Equatable {
         return lag
     }
 
-    /// When the frame clock can stop: the last move has settled, or the lag let go has faded out.
+    /// The next time a move is over: its lines have settled, or the lag let go has faded out.
+    /// Moves end in their own time (a short one settles sooner), so this is the earliest of them.
     private var glidesEnd: Date? {
-        guard let last = glides.last else { return nil }
-        let settled = last.start.addingTimeInterval(LyricGlide.duration)
+        guard let settled = glides.map(\.end).min() else { return nil }
         guard let glideRelease else { return settled }
         return min(settled, glideRelease.addingTimeInterval(LyricGlide.releaseDuration))
     }
 
+    /// Drops the moves that are over by `date`. Compares the same dates `glidesEnd` hands out, so
+    /// a wake-up at exactly that time always clears something and the task moves on.
     private func finishGlides(at date: Date) {
         let release = glideRelease
+        let hasFadedOut = release.map { date >= $0.addingTimeInterval(LyricGlide.releaseDuration) } ?? false
         glides.removeAll { glide in
-            date.timeIntervalSince(glide.start) >= LyricGlide.duration
-                || release.map { glide.start <= $0 && date.timeIntervalSince($0) >= LyricGlide.releaseDuration } == true
+            date >= glide.end
+                || (hasFadedOut && release.map { glide.start <= $0 } == true)
         }
         if let release, !glides.contains(where: { $0.start <= release }) {
             glideRelease = nil
@@ -1829,16 +1923,47 @@ private struct LyricGlide {
     static let stagger: TimeInterval = 0.055
     /// Lines further along all wait as long as this many steps, and move as one.
     static let maxSteps = 9
-    /// By then every line's spring has settled to well under a point.
-    static let duration: TimeInterval = 1.2 + stagger * Double(maxSteps)
     /// How quickly the lag left over fades once the user takes hold.
     static let releaseDuration: TimeInterval = 0.25
+    /// A lag this small, in points, no longer shows; a move is over once every line is within it.
+    static let settleThreshold = 0.5
+    /// Added to each move's worked-out end, to be safe.
+    static let settleMargin: TimeInterval = 0.05
+
+    // The spring's terms: how fast it swings, how quickly the swing dies away, and how fast it
+    // rings while it does.
+    private static let omega = 2 * Double.pi / response
+    private static let decay = dampingFraction * omega
+    private static let ringing = omega * (1 - dampingFraction * dampingFraction).squareRoot()
 
     let start: Date
     /// How far the column scrolls: positive when it moves up to a later line.
     let distance: CGFloat
     /// Index of the new active line.
     let target: Int
+    /// When every line of this move has settled to within `settleThreshold`.
+    let end: Date
+
+    /// `rowCount` is how many lyric lines there are, so a move near either end of the lyrics,
+    /// with fewer lines left to set off, ends sooner.
+    init(start: Date, distance: CGFloat, target: Int, rowCount: Int) {
+        self.start = start
+        self.distance = distance
+        self.target = target
+        // The line that sets off last: as many steps past the one just left as there are lines
+        // that way, up to `maxSteps`.
+        let steps = distance > 0 ? rowCount - target : target + 1
+        let lastDelay = Self.stagger * Double(min(max(steps, 0), Self.maxSteps))
+        end = start.addingTimeInterval(lastDelay + Self.settleTime(for: distance))
+    }
+
+    /// How long a line's lag takes, once the line has set off, to come within `settleThreshold`:
+    /// its spring stays within (1 + decay / ringing) · e^(-decay · t) of rest, times the distance.
+    private static func settleTime(for distance: CGFloat) -> TimeInterval {
+        let swing = abs(Double(distance)) * (1 + decay / ringing)
+        guard swing > settleThreshold else { return settleMargin }
+        return log(swing / settleThreshold) / decay + settleMargin
+    }
 
     func lag(ofRow index: Int, at date: Date) -> CGFloat {
         // The line just left, and everything ahead of it, moves with the column.
@@ -1854,9 +1979,6 @@ private struct LyricGlide {
     /// 4π · dampingFraction / response.
     static func progress(_ time: TimeInterval) -> Double {
         guard time > 0 else { return 0 }
-        let omega = 2 * Double.pi / response
-        let decay = dampingFraction * omega
-        let ringing = omega * (1 - dampingFraction * dampingFraction).squareRoot()
         return 1 - exp(-decay * time) * (cos(ringing * time) + decay / ringing * sin(ringing * time))
     }
 }
@@ -1936,10 +2058,17 @@ private struct LyricLineRow: View, Equatable {
 struct QueuePlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editMode: EditMode = .inactive
     // Haptic triggers, bumped only by the user's own reorder and 清空待播放.
     @State private var moveFeedbackTrigger = 0
     @State private var clearFeedbackTrigger = 0
+
+    /// For rows that leave through a button, so they go the way a swipe-delete or a reorder
+    /// moves them instead of the list jumping.
+    private var queueAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.18) : .snappy
+    }
 
     var body: some View {
         let upcoming = player.upcomingQueueSnapshot
@@ -1954,12 +2083,16 @@ struct QueuePlayerView: View {
                 PlaybackModeButton(width: 32, height: 30)
 
                 Button {
-                    player.clearUpcomingQueue()
+                    withAnimation(queueAnimation) {
+                        player.clearUpcomingQueue()
+                    }
                     clearFeedbackTrigger += 1
                 } label: {
                     Image(systemName: "trash")
                         .frame(width: 32, height: 30)
                         .foregroundStyle(upcoming.isEmpty ? Color.secondary.opacity(0.35) : Color.secondary)
+                        // 32 × 30 in the header, tappable over 44.
+                        .minimumHitTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(upcoming.isEmpty)
@@ -1973,22 +2106,31 @@ struct QueuePlayerView: View {
                     Image(systemName: editMode.isEditing ? "checkmark" : "arrow.up.arrow.down")
                         .frame(width: 32, height: 30)
                         .foregroundStyle(.primary)
+                        .minimumHitTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(upcoming.isEmpty)
                 .accessibilityLabel(editMode.isEditing ? "完成" : "调整顺序")
             }
 
-            if upcoming.isEmpty {
-                ContentUnavailableView("没有待播放歌曲", systemImage: "music.note.list")
-                    .foregroundStyle(.secondary)
-            } else {
-                queueList(upcoming)
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.hidden)
-                    .environment(\.editMode, $editMode)
+            // Stacked, so the list and the empty state cross-fade in one place rather than
+            // sharing the column for the length of the fade.
+            ZStack {
+                if upcoming.isEmpty {
+                    ContentUnavailableView("没有待播放歌曲", systemImage: "music.note.list")
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                } else {
+                    queueList(upcoming)
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .scrollIndicators(.hidden)
+                        .environment(\.editMode, $editMode)
+                        .transition(.opacity)
+                }
             }
+            // However the last row goes (清空, a swipe, playing it), the swap fades.
+            .animation(queueAnimation, value: upcoming.isEmpty)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: upcoming.isEmpty) { _, isEmpty in
@@ -2027,7 +2169,10 @@ struct QueuePlayerView: View {
         let song = entry.song
         let artworkSize = QueueRowLayout.artworkSize
         return Button {
-            player.playQueued(entryID: entry.id)
+            // The rows up to this one leave the list as it starts; let them go as a swipe-delete does.
+            withAnimation(queueAnimation) {
+                player.playQueued(entryID: entry.id)
+            }
         } label: {
             HStack(spacing: 10) {
                 ArtworkView(url: store.imageURL(for: song, size: ArtworkPixelSize.thumbnail), cornerRadius: CornerRadius.artwork(artworkSize))
@@ -2090,11 +2235,15 @@ private struct PlaybackModeButton: View {
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .semibold))
-                .contentTransition(.symbolEffect(.replace))
-                .animation(.default, value: icon)
+                // Every mode has its own icon, so the brightening or dimming rides the same quick
+                // animation as the icon swap. The default replace felt slow for a tap that cycles.
+                .foregroundStyle(isShuffleEnabled || repeatMode != .none ? .primary : .secondary)
+                .contentTransition(.symbolEffect(.replace, options: .speed(2)))
+                .animation(.snappy(duration: 0.18), value: icon)
                 .frame(width: width, height: height)
                 .contentShape(Rectangle())
-                .foregroundStyle(isShuffleEnabled || repeatMode != .none ? .primary : .secondary)
+                // Laid out at `width` × `height`, tappable over at least 44.
+                .minimumHitTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel("播放模式")

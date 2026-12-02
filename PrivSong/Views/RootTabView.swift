@@ -11,6 +11,7 @@ struct RootTabView: View {
     }
     @State private var playerPresentation: PlayerPresentation?
     @State private var playerSources = MiniPlayerSources()
+    @State private var playerCover = PlayerCover()
     @State private var selectedTab: AppTab = .home
     /// Each tab's navigation stack, so the player can push onto the tab that's showing.
     @State private var paths: [AppTab: [HomeRoute]] = [:]
@@ -18,6 +19,7 @@ struct RootTabView: View {
     var body: some View {
         tabs
             .environment(\.colorScheme, playerPresentation?.tabColorScheme ?? colorScheme)
+            .modifier(PlayerCoverEnvironment(cover: playerCover))
             .accessibilityHidden(playerPresentation != nil)
             .overlay {
                 if let presentation = playerPresentation {
@@ -31,7 +33,10 @@ struct RootTabView: View {
                             playerPresentation = nil
                         },
                         onOpenAlbum: openAlbum,
-                        onOpenArtist: openArtist
+                        onOpenArtist: openArtist,
+                        onCoverChange: { covers in
+                            playerCover.isComplete = covers
+                        }
                     )
                     .id(presentation.id)
                     .environment(\.colorScheme, .dark)
@@ -172,4 +177,27 @@ private enum AppTab: Hashable {
     case browse
     case netease
     case search
+}
+
+extension EnvironmentValues {
+    /// True while the full player covers the tabs completely. The tabs stay live under it (it's an
+    /// overlay, and hiding them would break the mini player's measurements), so animations in them
+    /// pause on this and pick up again as soon as the player starts to move off.
+    @Entry var isCoveredByPlayer = false
+}
+
+/// Whether the full player covers the tabs completely, as `NowPlayingView` reports it. An object of
+/// its own, read only by `PlayerCoverEnvironment`, so a change reaches just the views that read
+/// `isCoveredByPlayer` instead of rebuilding `RootTabView` and every tab as a drag begins.
+@MainActor @Observable
+private final class PlayerCover {
+    var isComplete = false
+}
+
+private struct PlayerCoverEnvironment: ViewModifier {
+    let cover: PlayerCover
+
+    func body(content: Content) -> some View {
+        content.environment(\.isCoveredByPlayer, cover.isComplete)
+    }
 }
