@@ -15,9 +15,7 @@ struct ArtistLibraryView: View {
         ) { artist in
             NavigationLink(value: HomeRoute.artist(artist.id)) {
                 ArtworkTitleRow(title: artist.name, subtitle: "\(artist.songs.count) 首歌曲", showsChevron: false) {
-                    // Artists are round, as in the Music app; covers stay rounded squares.
-                    ArtworkView(url: artist.representativeSong.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) }, cornerRadius: 0)
-                        .clipShape(Circle())
+                    ArtistArtworkView(url: artist.representativeSong.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) })
                 }
             }
         }
@@ -70,7 +68,7 @@ private struct IndexedLibraryView<Item: Identifiable, Row: View>: View {
                                     // The row pads its own leading side; the trailing inset
                                     // keeps the system chevron the same distance from the edge.
                                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 14))
-                                    .alignmentGuide(.listRowSeparatorLeading) { _ in 84 }
+                                    .alignmentGuide(.listRowSeparatorLeading) { _ in ArtworkTitleRowLayout.separatorInset }
                             }
                         } header: {
                             Text(section.title)
@@ -88,7 +86,9 @@ private struct IndexedLibraryView<Item: Identifiable, Row: View>: View {
 }
 
 /// A list row with 58 pt artwork, a title, a line or two under it and a chevron: the rows of the
-/// artist, audiobook, folder and 我的歌单 lists.
+/// artist, audiobook, folder and 我的歌单 lists, and the artist and album results in 搜索. One row
+/// for all of them, so an artist looks the same in 搜索 as in 艺术家. Its text is styled like the
+/// song rows': a semibold title over a caption.
 struct ArtworkTitleRow<Artwork: View>: View {
     let title: String
     let subtitle: String
@@ -113,7 +113,7 @@ struct ArtworkTitleRow<Artwork: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ArtworkTitleRowLayout.artworkSpacing) {
             artwork
                 .frame(width: ArtworkTitleRowLayout.artworkSize, height: ArtworkTitleRowLayout.artworkSize)
 
@@ -145,7 +145,7 @@ struct ArtworkTitleRow<Artwork: View>: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, ArtworkTitleRowLayout.horizontalInset)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -168,9 +168,38 @@ extension ArtworkTitleRow where Artwork == ArtworkView {
     }
 }
 
-private enum ArtworkTitleRowLayout {
+enum ArtworkTitleRowLayout {
+    /// The row's side inset. The row carries it, not the list or card around it.
+    static let horizontalInset: CGFloat = 14
     static let artworkSize: CGFloat = 58
+    static let artworkSpacing: CGFloat = 12
     static let artworkCornerRadius = CornerRadius.artwork(artworkSize)
+    /// Where the separator between two rows starts, from the row's leading edge: under the
+    /// title, past the inset, the artwork and the gap after it.
+    static let separatorInset = horizontalInset + artworkSize + artworkSpacing
+}
+
+/// The separator between two `ArtworkTitleRow`s on a card: from under the title to the far
+/// side's inset, as between song rows.
+struct ArtworkTitleRowDivider: View {
+    var body: some View {
+        Divider()
+            .padding(.leading, ArtworkTitleRowLayout.separatorInset)
+            .padding(.trailing, ArtworkTitleRowLayout.horizontalInset)
+    }
+}
+
+/// An artist's picture in a row or card, round as artist pictures are across iOS. Artists here
+/// have no picture of their own, so it's the cover of one of their songs, as on the artist's
+/// page; without one it shows the note of any missing cover. Shared, so an artist looks the same
+/// in 艺术家 and in 搜索.
+struct ArtistArtworkView: View {
+    let url: AuthenticatedURL?
+
+    var body: some View {
+        ArtworkView(url: url, cornerRadius: 0)
+            .clipShape(Circle())
+    }
 }
 
 struct MusicFolderLibraryView: View {
@@ -234,8 +263,7 @@ struct MusicFolderLibraryView: View {
                     .buttonStyle(.plain)
 
                     if index < folders.count - 1 {
-                        Divider()
-                            .padding(.leading, 90)
+                        ArtworkTitleRowDivider()
                     }
                 }
             }

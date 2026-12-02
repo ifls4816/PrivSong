@@ -144,6 +144,19 @@ extension View {
             .toolbarVisibility(isActive ? .hidden : .automatic, for: .navigationBar)
     }
 
+    /// Makes a small control tappable over at least `minimum` points each way, the touch target
+    /// Apple asks for, without moving it or anything around it. A clear frame that size sits
+    /// centred behind the control and spills past its edges, so the control keeps its own layout
+    /// size and only the tappable area grows. Put it on a button's label: taps on the frame then
+    /// count as taps on the button.
+    func minimumHitTarget(_ minimum: CGFloat = 44) -> some View {
+        background {
+            Color.clear
+                .frame(minWidth: minimum, minHeight: minimum)
+                .contentShape(Rectangle())
+        }
+    }
+
     /// Holds the place of a button that `overlayingButton(_:)` lays over the link around it.
     func overlaidButtonPlaceholder() -> some View {
         hidden()
@@ -151,7 +164,9 @@ extension View {
     }
 
     /// Lays `button` over the placeholder inside this view, a link, so a tap on it runs the
-    /// button instead of following the link.
+    /// button instead of following the link. The button is given the placeholder's size; a
+    /// button smaller than a touch target widens its tappable area with `minimumHitTarget()`,
+    /// which leaves this size, and so its place, alone.
     func overlayingButton<Overlay: View>(@ViewBuilder _ button: () -> Overlay) -> some View {
         let button = button()
         return overlayPreferenceValue(OverlaidButtonBoundsKey.self) { anchor in

@@ -276,7 +276,9 @@ private struct NeteaseDailyCard: View {
                     content
                 } playButton: {
                     Button(action: play) {
+                        // The 34 pt circle, tappable over 44 pt.
                         playCircle
+                            .minimumHitTarget()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("播放每日推荐")
@@ -348,10 +350,12 @@ private struct NeteaseDailyCard: View {
             .contentShape(Circle())
     }
 
+    /// Plays the list from its first song, in order, whatever shuffle or repeat was on: a card's
+    /// play button means "play this". `shuffle: false` also sets the player to 顺序播放.
     private func play() {
         let songs = store.netease.songList(for: .daily).playableSongs
         guard let first = songs.first else { return }
-        store.play(song: first, in: songs)
+        store.play(song: first, in: songs, shuffle: false)
     }
 }
 
@@ -372,7 +376,9 @@ private struct NeteaseRadarCard: View {
                     content
                 } playButton: {
                     Button(action: play) {
+                        // The 34 pt circle, tappable over 44 pt.
                         playCircle
+                            .minimumHitTarget()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("播放私人雷达")
@@ -444,10 +450,11 @@ private struct NeteaseRadarCard: View {
             .contentShape(Circle())
     }
 
+    /// Plays the list from its first song, in order, as the 每日推荐 card does.
     private func play() {
         let songs = store.netease.songList(for: .radar).playableSongs
         guard let first = songs.first else { return }
-        store.play(song: first, in: songs)
+        store.play(song: first, in: songs, shuffle: false)
     }
 }
 
@@ -498,6 +505,8 @@ private struct NeteaseCardPlaceholder: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .frame(minHeight: NeteaseCardLayout.minHeight)
         .background(Color.musicCardBackground, in: RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
+        // Only the skeleton shimmers; the message doesn't need the clock running.
+        .skeletonShimmer(isActive: message == nil)
     }
 }
 

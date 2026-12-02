@@ -185,20 +185,15 @@ struct ListenNowView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "我的歌单", route: .playlists)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(store.orderedPlaylists.prefix(12)) { playlist in
-                        PlaylistShelfCard(
-                            playlist: playlist,
-                            edit: { editingPlaylist = playlist },
-                            delete: { playlistPendingDelete = playlist }
-                        )
-                    }
+            CoverShelf {
+                ForEach(store.orderedPlaylists.prefix(12)) { playlist in
+                    PlaylistShelfCard(
+                        playlist: playlist,
+                        edit: { editingPlaylist = playlist },
+                        delete: { playlistPendingDelete = playlist }
+                    )
                 }
-                .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollClipDisabled()
         }
     }
 
@@ -222,17 +217,12 @@ private struct PlaylistShelfCard: View {
     let edit: () -> Void
     let delete: () -> Void
 
-    static let size = CGSize(width: 150, height: 150)
-
     var body: some View {
-        let artworkURLs = playlist.songs
-            .prefix(4)
-            .compactMap { store.imageURL(for: $0, size: ArtworkPixelSize.cover) }
         let shape = RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous)
         let link = NavigationLink(value: HomeRoute.playlist(playlist.id)) {
             // Edge to edge, square-cornered: the card rounds its own corners.
             PlaylistArtworkGrid(artworkURLs: artworkURLs, gap: 0, cornerRadius: 0)
-                .frame(width: Self.size.width, height: Self.size.height)
+                .frame(width: CoverCardLayout.width, height: CoverCardLayout.width)
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(playlist.name)
@@ -270,6 +260,19 @@ private struct PlaylistShelfCard: View {
             link
         }
     }
+
+    /// The covers of the first four songs. `PlaylistArtworkGrid` shows more than one as a 2×2
+    /// grid of tiles about 75 pt across, so those are asked for at thumbnail size; a lone cover
+    /// fills the card and is asked for at cover size. Asked for at cover size, the grids of a
+    /// full shelf took up most of the image cache.
+    private var artworkURLs: [AuthenticatedURL] {
+        let songs = playlist.songs.prefix(4)
+        // Whether a song has a cover doesn't depend on the size asked for, so the thumbnails
+        // tell how many covers there are.
+        let thumbnails = songs.compactMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) }
+        guard thumbnails.count <= 1 else { return thumbnails }
+        return songs.compactMap { store.imageURL(for: $0, size: ArtworkPixelSize.cover) }
+    }
 }
 
 /// The 我的歌单 shelf while the playlists load.
@@ -279,17 +282,14 @@ private struct PlaylistShelfSkeleton: View {
             Text("我的歌单")
                 .font(.title2.bold())
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        SkeletonBlock(cornerRadius: CornerRadius.card)
-                            .frame(width: PlaylistShelfCard.size.width, height: PlaylistShelfCard.size.height)
-                    }
+            CoverShelf(isScrollDisabled: true) {
+                ForEach(0..<4, id: \.self) { _ in
+                    SkeletonBlock(cornerRadius: CornerRadius.card)
+                        .frame(width: CoverCardLayout.width, height: CoverCardLayout.width)
                 }
             }
-            .scrollDisabled(true)
-            .scrollClipDisabled()
         }
+        .skeletonShimmer()
     }
 }
 
@@ -334,7 +334,7 @@ struct PlaylistLibraryView: View {
                                 // The row pads its own leading side; the trailing inset keeps
                                 // the system chevron the same distance from the edge.
                                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 14))
-                                .alignmentGuide(.listRowSeparatorLeading) { _ in 84 }
+                                .alignmentGuide(.listRowSeparatorLeading) { _ in ArtworkTitleRowLayout.separatorInset }
                         }
                         .onMove { source, destination in
                             store.movePlaylists(fromOffsets: source, toOffset: destination)
@@ -1067,10 +1067,14 @@ private struct DiscoverHero: View {
     private var playButton: some View {
         Button {
             guard let song = songs.first else { return }
-            store.play(song: song, in: songs)
+            // From the first song, in order, whatever shuffle or repeat was on: the card's 播放
+            // means "play this list". `shuffle: false` also sets the player to 顺序播放.
+            store.play(song: song, in: songs, shuffle: false)
         } label: {
             playLabel
                 .glassEffect(.clear.interactive(), in: Capsule())
+                // The capsule is about 38 pt tall; its tappable area is 44.
+                .minimumHitTarget()
         }
         .buttonStyle(.plain)
         .disabled(songs.isEmpty)
@@ -1372,6 +1376,7 @@ private struct LibraryCategorySkeletonSection: View {
                 LibraryCategorySkeletonCard()
             }
         }
+        .skeletonShimmer()
     }
 }
 
@@ -1431,6 +1436,7 @@ struct ListSkeletonSection: View {
             .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
+        .skeletonShimmer()
     }
 }
 
@@ -1509,6 +1515,7 @@ private struct DiscoverHeroSkeleton: View {
             Color.musicRed.opacity(0.08)
                 .padding(.top, -DiscoverHero.overscrollReach)
         }
+        .skeletonShimmer()
     }
 }
 
@@ -1523,64 +1530,138 @@ struct HorizontalMusicSkeletonSection: View {
                     .frame(width: 64, height: 14)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        VStack(alignment: .leading, spacing: 7) {
-                            SkeletonBlock(cornerRadius: CornerRadius.artwork(138))
-                                .frame(width: 138, height: 138)
-                            VStack(alignment: .leading, spacing: 5) {
-                                SkeletonBlock(cornerRadius: 5)
-                                    .frame(width: 116, height: 14)
-                                SkeletonBlock(cornerRadius: 4)
-                                    .frame(width: 82, height: 11)
-                            }
-                            .padding(.horizontal, CoverCardLayout.captionInset)
+            CoverShelf(isScrollDisabled: true) {
+                ForEach(0..<4, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 7) {
+                        SkeletonBlock(cornerRadius: CornerRadius.artwork(CoverCardLayout.width))
+                            .frame(width: CoverCardLayout.width, height: CoverCardLayout.width)
+                        VStack(alignment: .leading, spacing: 5) {
+                            SkeletonBlock(cornerRadius: 5)
+                                .frame(width: 116, height: 14)
+                            SkeletonBlock(cornerRadius: 4)
+                                .frame(width: 82, height: 11)
                         }
-                        .frame(width: 138, alignment: .leading)
+                        .padding(.horizontal, CoverCardLayout.captionInset)
                     }
+                    .frame(width: CoverCardLayout.width, alignment: .leading)
                 }
             }
-            .scrollClipDisabled()
         }
+        .skeletonShimmer()
     }
 }
 
+/// A placeholder shape while content loads. Its highlight is its share of the one band of light
+/// that `skeletonShimmer()` sweeps across the screen (see `SkeletonShimmer`), so a skeleton has to
+/// sit inside a view with that modifier to shimmer; outside one, and with Reduce Motion, it stays
+/// still.
 struct SkeletonBlock: View {
     let cornerRadius: CGFloat
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isAnimating = false
+    @Environment(\.skeletonShimmerTime) private var shimmerTime
 
     var body: some View {
-        GeometryReader { proxy in
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Color.secondary.opacity(0.13))
-                .overlay {
-                    if !reduceMotion {
-                        LinearGradient(
-                            colors: [
-                                .clear,
-                                // A white sweep that reads well on light cards is glaring on dark ones.
-                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.34),
-                                .clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .rotationEffect(.degrees(18))
-                        .frame(width: max(proxy.size.width * 0.72, 24), height: proxy.size.height * 2.4)
-                        .offset(x: isAnimating ? proxy.size.width * 1.2 : -proxy.size.width * 1.2)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        shape
+            .fill(Color.secondary.opacity(0.13))
+            .overlay {
+                if let shimmerTime {
+                    LinearGradient(
+                        colors: [
+                            .clear,
+                            // A white sweep that reads well on light cards is glaring on dark ones.
+                            Color.white.opacity(colorScheme == .dark ? 0.08 : 0.34),
+                            .clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    // The same band on every block, whatever its size: stretched past the block's
+                    // top and bottom so the lean leaves no gaps there.
+                    .frame(width: SkeletonShimmer.bandWidth)
+                    .scaleEffect(x: 1, y: SkeletonShimmer.bandStretch)
+                    .rotationEffect(SkeletonShimmer.tilt)
+                    // Moved to where the band is on screen at this moment, measured without a
+                    // GeometryReader for each block.
+                    .visualEffect { effect, proxy in
+                        effect.offset(x: SkeletonShimmer.bandOffset(at: shimmerTime, from: proxy.frame(in: .global)))
                     }
                 }
-                .clipped()
-        }
-        .accessibilityHidden(true)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.linear(duration: 1.15).repeatForever(autoreverses: false)) {
-                isAnimating = true
             }
+            .clipShape(shape)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The skeleton's shimmer: one band of light sweeping left to right across the screen, of which
+/// every `SkeletonBlock` draws the part that falls on it. Where the band is comes from the clock
+/// and from where the block is on screen, not from an animation of each block's own, so every
+/// block on screen shows the same band at the same speed, however wide the block and whenever it
+/// appeared. (Each block once ran its own sweep across its own width, so a small tag crawled
+/// while a wide bar raced, and they never lined up.)
+enum SkeletonShimmer {
+    /// How fast the band crosses the screen, in points a second.
+    static let speed: CGFloat = 360
+    /// The distance from one band to the next. Wider than a phone, so a band crosses on its own
+    /// with a short pause before the next; a wider screen has two on it at once.
+    static let spacing: CGFloat = 600
+    static let bandWidth: CGFloat = 96
+    /// How far the band leans, its top ahead of its foot.
+    static let tilt = Angle.degrees(18)
+    /// How much taller than its block the band is drawn, so that leaning it leaves no gaps.
+    static let bandStretch: CGFloat = 2.4
+    /// A soft sweep doesn't need the clock to tick more often than this.
+    static let tickInterval: TimeInterval = 1.0 / 60
+
+    /// How much further right the band's top runs for each point up the screen.
+    private static let lean = CGFloat(tan(tilt.radians))
+
+    /// Where the nearest band is at `time`, as an offset from the centre of a block whose frame
+    /// on screen is `frame`.
+    static func bandOffset(at time: TimeInterval, from frame: CGRect) -> CGFloat {
+        let period = Double(spacing / speed)
+        let travelled = CGFloat(time.truncatingRemainder(dividingBy: period)) * speed
+        // Higher up the screen, the leaning band is further along.
+        var offset = (travelled - frame.midX - frame.midY * lean).truncatingRemainder(dividingBy: spacing)
+        // The nearest band: within half the spacing either side. The bands either side are
+        // then too far off for any block to show.
+        if offset < -spacing / 2 {
+            offset += spacing
+        } else if offset >= spacing / 2 {
+            offset -= spacing
+        }
+        return offset
+    }
+}
+
+extension EnvironmentValues {
+    /// The clock the skeleton shimmer runs on, set by `skeletonShimmer()`; nil while it isn't
+    /// running.
+    @Entry var skeletonShimmerTime: TimeInterval? = nil
+}
+
+extension View {
+    /// Runs the shimmer of the skeleton blocks inside: one clock for all of them, which only ticks
+    /// while `isActive` and stops with Reduce Motion, leaving the blocks still. Every skeleton's
+    /// clock reads the same time, so separate skeletons on one screen shimmer as one.
+    func skeletonShimmer(isActive: Bool = true) -> some View {
+        modifier(SkeletonShimmerClock(isActive: isActive))
+    }
+}
+
+private struct SkeletonShimmerClock: ViewModifier {
+    let isActive: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var runs: Bool {
+        isActive && !reduceMotion
+    }
+
+    func body(content: Content) -> some View {
+        TimelineView(.animation(minimumInterval: SkeletonShimmer.tickInterval, paused: !runs)) { context in
+            content
+                .environment(\.skeletonShimmerTime, runs ? context.date.timeIntervalSinceReferenceDate : nil)
         }
     }
 }
@@ -1592,21 +1673,17 @@ struct RecentAddedSection: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "最近添加", route: .songList(.recentlyAdded))
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
-                    ForEach(store.recentlyAddedSongs.prefix(10)) { song in
-                        CompactMusicCard(
-                            title: song.name,
-                            subtitle: song.artistLine,
-                            imageURL: store.imageURL(for: song, size: ArtworkPixelSize.cover)
-                        ) {
-                            store.play(song: song, in: store.recentlyAddedSongs)
-                        }
+            CoverShelf {
+                ForEach(store.recentlyAddedSongs.prefix(10)) { song in
+                    CompactMusicCard(
+                        title: song.name,
+                        subtitle: song.artistLine,
+                        imageURL: store.imageURL(for: song, size: ArtworkPixelSize.cover)
+                    ) {
+                        store.play(song: song, in: store.recentlyAddedSongs)
                     }
                 }
-                .scrollTargetLayout()
             }
-            .scrollClipDisabled()
         }
     }
 }
@@ -1644,7 +1721,10 @@ struct SectionHeader: View {
                     .foregroundStyle(.secondary)
             } else if let route {
                 RouteLink(route: route) {
+                    // The text is about 20 pt tall; its tappable area is 44, without
+                    // making the header any taller.
                     seeAllLabel
+                        .minimumHitTarget()
                 }
             }
         }
@@ -1663,9 +1743,40 @@ struct SectionHeader: View {
 
 /// The cover cards in a row (我的歌单, 最近添加, 私人雷达).
 enum CoverCardLayout {
+    /// The width of a card on a `CoverShelf`, and of its square cover.
+    static let width: CGFloat = 150
+    /// The gap between the cards on a `CoverShelf`.
+    static let spacing: CGFloat = 12
     /// The title and subtitle sit in from the cover's edge, where its rounded corner begins, so
     /// the text reads as part of the card instead of hanging off the cover's side.
     static let captionInset: CGFloat = 6
+}
+
+/// A row of cover cards that scrolls sideways and comes to rest with a card at its leading
+/// edge: the 我的歌单 and 最近添加 shelves and their skeletons. One container, so the shelves
+/// can't drift apart in their gap or in how they stop; their cards are `CoverCardLayout.width`
+/// wide. The cards run past the page's margins as they scroll.
+struct CoverShelf<Content: View>: View {
+    /// For a skeleton, which has nothing to scroll to.
+    let isScrollDisabled: Bool
+    let content: Content
+
+    init(isScrollDisabled: Bool = false, @ViewBuilder content: () -> Content) {
+        self.isScrollDisabled = isScrollDisabled
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: CoverCardLayout.spacing) {
+                content
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .scrollDisabled(isScrollDisabled)
+        .scrollClipDisabled()
+    }
 }
 
 struct CompactMusicCard: View {
@@ -1677,8 +1788,8 @@ struct CompactMusicCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 7) {
-                ArtworkView(url: imageURL, cornerRadius: CornerRadius.artwork(138))
-                    .frame(width: 138, height: 138)
+                ArtworkView(url: imageURL, cornerRadius: CornerRadius.artwork(CoverCardLayout.width))
+                    .frame(width: CoverCardLayout.width, height: CoverCardLayout.width)
                     .shadow(color: .black.opacity(0.10), radius: 10, y: 5)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
@@ -1692,7 +1803,7 @@ struct CompactMusicCard: View {
                 }
                 .padding(.horizontal, CoverCardLayout.captionInset)
             }
-            .frame(width: 138, alignment: .leading)
+            .frame(width: CoverCardLayout.width, alignment: .leading)
         }
         .buttonStyle(.pressableCard)
     }

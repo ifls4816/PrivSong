@@ -145,10 +145,14 @@ struct SearchView: View {
         HStack {
             Text("最近搜索")
             Spacer()
-            Button("清除") {
+            Button {
                 withAnimation {
                     store.clearRecentSearches()
                 }
+            } label: {
+                // Tappable over 44 pt without making the header taller.
+                Text("清除")
+                    .minimumHitTarget()
             }
             .buttonStyle(.plain)
             .font(.body)
@@ -293,8 +297,7 @@ struct SearchView: View {
                     ArtistResultLink(artist: artist)
 
                     if index < shown.count - 1 {
-                        Divider()
-                            .padding(.leading, SearchLayout.rowArtworkEdge + 12)
+                        ArtworkTitleRowDivider()
                     }
                 }
             }
@@ -314,8 +317,7 @@ struct SearchView: View {
                     AlbumResultLink(album: album)
 
                     if index < shown.count - 1 {
-                        Divider()
-                            .padding(.leading, SearchLayout.rowArtworkEdge + 12)
+                        ArtworkTitleRowDivider()
                     }
                 }
             }
@@ -334,8 +336,7 @@ struct SearchView: View {
             )
 
             if !shown.isEmpty {
-                // Song rows carry their own side inset, as in `SongRowsCard`.
-                ResultCard(insetsRows: false) {
+                ResultCard {
                     ForEach(SongListEntry.entries(for: shown)) { entry in
                         SongRow(
                             song: entry.song,
@@ -754,7 +755,6 @@ private enum BrowseCategory: Hashable, CaseIterable, Identifiable {
 private enum SearchLayout {
     /// The same side margin as 发现 and the song lists.
     static let horizontalMargin: CGFloat = 18
-    static let rowArtworkEdge: CGFloat = 52
     static let bestMatchArtworkEdge: CGFloat = 64
     /// Rows a section shows under 全部 before its title links to the rest.
     static let artistLimit = 3
@@ -808,14 +808,12 @@ private struct BrowseCategoryCard: View {
     }
 }
 
-/// The card a section's rows sit on.
+/// The card a section's rows sit on. The rows carry their own side inset (see `SongRow` and
+/// `ArtworkTitleRow`), as in `SongRowsCard`, so the card adds none.
 private struct ResultCard<Content: View>: View {
-    /// Off for song rows, which carry the same side inset themselves (see `SongRow`).
-    let insetsRows: Bool
     let content: Content
 
-    init(insetsRows: Bool = true, @ViewBuilder content: () -> Content) {
-        self.insetsRows = insetsRows
+    init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
@@ -823,7 +821,6 @@ private struct ResultCard<Content: View>: View {
         LazyVStack(spacing: 0) {
             content
         }
-        .padding(.horizontal, insetsRows ? 12 : 0)
         .padding(.vertical, 6)
         .background(Color.musicCardBackground, in: RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
     }
@@ -911,12 +908,11 @@ private struct ArtistResultLink: View {
     let artist: MusicArtist
 
     var body: some View {
+        // The 艺术家 list's row, so an artist looks the same in both.
         RouteLink(route: .artist(artist.id)) {
-            SearchResultRow(
-                title: artist.name,
-                subtitle: "\(artist.songs.count) 首歌曲",
-                artwork: .artist(artist.representativeSong.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) })
-            )
+            ArtworkTitleRow(title: artist.name, subtitle: "\(artist.songs.count) 首歌曲") {
+                ArtistArtworkView(url: artist.representativeSong.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) })
+            }
         }
         .buttonStyle(.plain)
     }
@@ -928,10 +924,10 @@ private struct AlbumResultLink: View {
 
     var body: some View {
         RouteLink(route: .album(album.id)) {
-            SearchResultRow(
+            ArtworkTitleRow(
                 title: album.title,
                 subtitle: album.artist,
-                artwork: .cover(album.representativeSong.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) })
+                artworkURL: album.representativeSong.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) }
             )
         }
         .buttonStyle(.plain)
@@ -986,8 +982,7 @@ private struct AllResultsPage<Item: Identifiable, Row: View>: View {
                     row(item)
 
                     if index < items.count - 1 {
-                        Divider()
-                            .padding(.leading, SearchLayout.rowArtworkEdge + 12)
+                        ArtworkTitleRowDivider()
                     }
                 }
             }
@@ -1002,43 +997,11 @@ private struct AllResultsPage<Item: Identifiable, Row: View>: View {
     }
 }
 
-/// An artist or album result: artwork, two lines of text and a chevron.
-private struct SearchResultRow: View {
-    let title: String
-    let subtitle: String
-    let artwork: ResultArtwork
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ResultArtworkView(artwork: artwork, edge: SearchLayout.rowArtworkEdge)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.bold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-        }
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-}
-
+/// The 最佳匹配 card's artwork.
 private enum ResultArtwork {
     /// An album or song cover.
     case cover(AuthenticatedURL?)
-    /// Artists here have no picture of their own, so this is the cover of one of their songs, as
-    /// on the artist's page, cut to a circle like artist pictures across iOS.
+    /// An artist's picture (see `ArtistArtworkView`).
     case artist(AuthenticatedURL?)
 }
 
@@ -1052,24 +1015,8 @@ private struct ResultArtworkView: View {
             ArtworkView(url: url, cornerRadius: CornerRadius.artwork(edge))
                 .frame(width: edge, height: edge)
         case .artist(let url):
-            artistPicture(url)
+            ArtistArtworkView(url: url)
                 .frame(width: edge, height: edge)
-                .clipShape(Circle())
-                .accessibilityHidden(true)
-        }
-    }
-
-    @ViewBuilder
-    private func artistPicture(_ url: AuthenticatedURL?) -> some View {
-        if let url {
-            ArtworkView(url: url, cornerRadius: 0)
-        } else {
-            // Gray: red is kept for what can be tapped.
-            Image(systemName: "music.mic")
-                .font(.system(size: edge * 0.4, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.gray.opacity(0.18))
         }
     }
 }
