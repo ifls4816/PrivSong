@@ -165,6 +165,7 @@ struct NowPlayingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sources: MiniPlayerSources
     let sourceColorScheme: ColorScheme
+    let keepsHeaderAppearance: Bool
     let close: () -> Void
     let onOpenAlbum: (EmbyAudioItem) -> Bool
     let onOpenArtist: (EmbyAudioItem) -> Bool
@@ -178,6 +179,7 @@ struct NowPlayingView: View {
     @State private var prefersDarkChrome = false
     @State private var viewportSize: CGSize = .zero
     @State private var isVerticalPull: Bool?
+    @State private var didReleaseLanding = false
     @State private var isClosing = false
     @GestureState private var isDragging = false
     // Haptic triggers, bumped only by the user's own taps, so a like synced from elsewhere or
@@ -232,7 +234,16 @@ struct NowPlayingView: View {
             }
             .onDisappear {
                 presentation.stop()
+                if !didReleaseLanding { sources.cancelLanding() }
                 UIApplication.shared.isIdleTimerDisabled = false
+            }
+            .onChange(of: presentation.visible) { previous, current in
+                if current <= 0.12 && (isClosing || pullStart != nil) {
+                    updateLanding(at: current)
+                } else if current > previous {
+                    sources.cancelLanding()
+                    didReleaseLanding = false
+                }
             }
             .allowsHitTesting(!isClosing)
             .preferredColorScheme(prefersDarkChrome ? .dark : nil)
@@ -269,7 +280,9 @@ struct NowPlayingView: View {
     private func expandPlayer() {
         let curve = reduceMotion ? UnitCurve.easeOut : PlayerPresentationProgress.openingCurve
         presentation.animate(to: 1, duration: reduceMotion ? 0.16 : 0.38, curve: curve) {
-            prefersDarkChrome = true
+            // The hero pages already own the status bar backdrop. Switching the entire
+            // window to dark and back makes UIKit recolor its foreground during dismissal.
+            prefersDarkChrome = !keepsHeaderAppearance
         }
     }
 
@@ -340,13 +353,26 @@ struct NowPlayingView: View {
         source = frames
     }
 
+    private func updateLanding(at progress: CGFloat) {
+        guard !didReleaseLanding, !reduceMotion, source != nil else { return }
+        sources.compressLanding((0.12 - progress) / 0.09)
+        if isClosing && progress <= 0.03 {
+            sources.releaseLanding()
+            didReleaseLanding = true
+        }
+    }
+
     private func dismissPlayer() {
         guard !isClosing else { return }
         let visible = presentation.visible
         if visible >= 1 { refreshSource() }
         isClosing = true
+        if visible <= 0.12 { updateLanding(at: visible) }
         let duration = reduceMotion ? 0.16 : 0.13 + 0.19 * Double(visible)
-        presentation.animate(to: 0, duration: duration, curve: .easeOut, completion: close)
+        presentation.animate(to: 0, duration: duration, curve: .easeOut) {
+            updateLanding(at: 0)
+            close()
+        }
     }
 
     private var dismissDrag: some Gesture {
@@ -580,6 +606,7 @@ struct NowPlayingView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            .transition(panelTransition)
         }
     }
 
@@ -623,10 +650,16 @@ struct NowPlayingView: View {
             if mode != .nowPlaying {
                 modePanel(song: song)
                     .modifier(PlayerControlsReveal(progress: motionProgress))
+                    .transition(panelTransition)
             }
         }
         .frame(width: width)
         .frame(minHeight: minimumHeight, maxHeight: height)
+    }
+
+    private var panelTransition: AnyTransition {
+        guard mode == .lyrics, !reduceMotion else { return .opacity }
+        return .opacity.combined(with: .offset(y: 12))
     }
 
     @ViewBuilder
@@ -652,7 +685,9 @@ struct NowPlayingView: View {
     private func artwork(_ song: EmbyAudioItem, edge: CGFloat, pausedScale: CGFloat) -> some View {
         let isExpanded = player.isPlaying && waitingArtworkSongID != song.id
         let visibleEdge = edge * (isExpanded ? 1 : pausedScale)
-        let imageURL = store.imageURL(for: song, size: ArtworkPixelSize.large)
+        // Lay out the cover once; only its transform and outer silhouette follow the drag.
+        let cover = ArtworkView(url: store.imageURL(for: song, size: ArtworkPixelSize.large), cornerRadius: 0)
+            .frame(width: edge, height: edge)
         return GeometryReader { slot in
             let frame = slot.frame(in: .global)
             let start = source?.artwork ?? frame
@@ -660,16 +695,15 @@ struct NowPlayingView: View {
             let side = start.width + (visibleEdge - start.width) * p
             let startRadius = CornerRadius.artwork(start.width)
             let endRadius = CornerRadius.artwork(edge) * (isExpanded ? 1 : pausedScale)
-            ArtworkView(
-                url: imageURL,
-                cornerRadius: startRadius + (endRadius - startRadius) * p
-            )
-            .frame(width: side, height: side)
-            .shadow(color: .black.opacity(0.26 * Double(p)), radius: 20 * p, y: 10 * p)
-            .position(
-                x: edge / 2 + (start.midX - frame.midX) * (1 - p),
-                y: edge / 2 + (start.midY - frame.midY) * (1 - p)
-            )
+            cover
+                .scaleEffect(side / max(edge, 1))
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: startRadius + (endRadius - startRadius) * p, style: .continuous))
+                .shadow(color: .black.opacity(0.26 * Double(p)), radius: 20 * p, y: 10 * p)
+                .position(
+                    x: edge / 2 + (start.midX - frame.midX) * (1 - p),
+                    y: edge / 2 + (start.midY - frame.midY) * (1 - p)
+                )
         }
         .frame(width: edge, height: edge)
         .contentShape(Rectangle())
@@ -1050,7 +1084,7 @@ struct NowPlayingView: View {
 
     /// Shows the cover, lyrics or the queue, with the spring every way of switching uses.
     private func switchMode(to target: PlayerMode) {
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.35, dampingFraction: 0.86)) {
             mode = target
         }
     }
@@ -1570,6 +1604,7 @@ struct LyricsPanelView: View {
 /// what's coming shows below. Takes only values, so a tick of the lyric clock that doesn't move
 /// the active line redraws nothing.
 private struct LyricLinesView: View, Equatable {
+    @State private var scrollPhase: ScrollPhase = .idle
     let lines: [LyricLine]
     let activeIndex: Int
     let minHeight: CGFloat
@@ -1598,6 +1633,7 @@ private struct LyricLinesView: View, Equatable {
                         LyricLineRow(
                             line: line,
                             distance: min(abs(index - activeIndex), LyricLineRow.maxDistance),
+                            blursDistantLines: scrollPhase == .animating && !reduceMotion,
                             reduceMotion: reduceMotion
                         )
                         .equatable()
@@ -1611,6 +1647,7 @@ private struct LyricLinesView: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.hidden)
+            .onScrollPhaseChange { _, phase in scrollPhase = phase }
             .onAppear {
                 DispatchQueue.main.async {
                     scrollToActiveLine(activeLineID, using: proxy, animated: false)
@@ -1633,7 +1670,7 @@ private struct LyricLinesView: View, Equatable {
     private static let anchor = UnitPoint(x: 0.5, y: 0.32)
 
     private func scrollToActiveLine(_ id: Int?, using proxy: ScrollViewProxy, animated: Bool) {
-        guard let id else { return }
+        guard let id, scrollPhase == .idle || scrollPhase == .animating else { return }
         if animated {
             // A well-damped spring: the lyrics glide up and settle without bouncing past.
             withAnimation(reduceMotion ? .easeInOut(duration: 0.25) : .spring(response: 0.62, dampingFraction: 0.9)) {
@@ -1656,10 +1693,11 @@ private struct LyricLineRow: View, Equatable {
     @State private var seekFeedbackTrigger = 0
     let line: LyricLine
     let distance: Int
+    let blursDistantLines: Bool
     let reduceMotion: Bool
 
     nonisolated static func == (lhs: LyricLineRow, rhs: LyricLineRow) -> Bool {
-        lhs.distance == rhs.distance && lhs.reduceMotion == rhs.reduceMotion && lhs.line == rhs.line
+        lhs.distance == rhs.distance && lhs.blursDistantLines == rhs.blursDistantLines && lhs.reduceMotion == rhs.reduceMotion && lhs.line == rhs.line
     }
 
     var body: some View {
@@ -1678,11 +1716,11 @@ private struct LyricLineRow: View, Equatable {
                 .foregroundStyle(.primary)
                 .opacity(opacity)
                 // The current line and its neighbours stay sharp to read; further lines soften.
-                .blur(radius: reduceMotion ? 0 : CGFloat(max(distance - 1, 0)) * 0.8)
                 // A faint glow lifts the current line off the cover's colours.
                 .shadow(color: .white.opacity(distance == 0 ? 0.32 : 0), radius: distance == 0 ? 10 : 0)
                 .scaleEffect(distance == 0 || reduceMotion ? 1 : 0.93, anchor: .leading)
                 .animation(animation, value: distance)
+                .blur(radius: blursDistantLines ? CGFloat(max(distance - 1, 0)) * 0.8 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }

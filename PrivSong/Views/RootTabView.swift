@@ -7,6 +7,7 @@ struct RootTabView: View {
     private struct PlayerPresentation: Identifiable {
         let id = UUID()
         let tabColorScheme: ColorScheme
+        let keepsHeaderAppearance: Bool
     }
     @State private var playerPresentation: PlayerPresentation?
     @State private var playerSources = MiniPlayerSources()
@@ -23,9 +24,11 @@ struct RootTabView: View {
                     NowPlayingView(
                         sources: playerSources,
                         sourceColorScheme: presentation.tabColorScheme,
+                        keepsHeaderAppearance: presentation.keepsHeaderAppearance,
                         close: {
                             // A tap on the mini player during the last frames can open it again.
-                            if playerPresentation?.id == presentation.id { playerPresentation = nil }
+                            guard playerPresentation?.id == presentation.id else { return }
+                            playerPresentation = nil
                         },
                         onOpenAlbum: openAlbum,
                         onOpenArtist: openArtist
@@ -86,8 +89,15 @@ struct RootTabView: View {
 
     private var miniPlayerAccessory: some View {
         MiniPlayerView(sources: playerSources) {
-            playerPresentation = PlayerPresentation(tabColorScheme: playerPresentation?.tabColorScheme ?? colorScheme)
+            let atRoot = paths[selectedTab, default: []].isEmpty
+            let hasHeader = (selectedTab == .browse && !store.dailyRecommendedSongs.isEmpty)
+                || (selectedTab == .netease && store.netease.isSignedIn)
+            playerPresentation = PlayerPresentation(
+                tabColorScheme: playerPresentation?.tabColorScheme ?? colorScheme,
+                keepsHeaderAppearance: atRoot && hasHeader
+            )
         }
+
     }
 
     private var baseTabs: some View {

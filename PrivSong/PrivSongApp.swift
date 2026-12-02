@@ -31,6 +31,7 @@ struct PrivSongApp: App {
                 .environment(store)
                 .environment(player)
                 .tint(.musicRed)
+                .background { WindowRefreshRatePreference().allowsHitTesting(false) }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -47,6 +48,28 @@ struct PrivSongApp: App {
             }
         }
     }
+}
+
+extension CAFrameRateRange {
+    static let appPreferred = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+}
+
+private struct WindowRefreshRatePreference: UIViewRepresentable {
+    final class Anchor: UIView {
+        private var updateLink: UIUpdateLink?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateLink?.isEnabled = false
+            updateLink = window?.windowScene.map { UIUpdateLink(windowScene: $0) }
+            updateLink?.preferredFrameRateRange = .appPreferred
+            // A passive link expresses the preference without waking a static screen.
+            updateLink?.isEnabled = true
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ uiView: Anchor, context: Context) {}
 }
 
 @MainActor

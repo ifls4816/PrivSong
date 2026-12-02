@@ -16,7 +16,60 @@ final class MiniPlayerSources {
     private weak var selected: MiniPlayerSourceView?
     private var openingFrames: MiniPlayerFrames?
 
+    private weak var landingLayer: CALayer?
+    private let landingKey = "PrivSong.miniLanding"
+
+    func cancelLanding() {
+        landingLayer?.removeAnimation(forKey: landingKey)
+        landingLayer = nil
+    }
+
+    func compressLanding(_ amount: CGFloat) {
+        if landingLayer == nil { landingLayer = capsuleLayer() }
+        guard let layer = landingLayer else { return }
+        let hold = CABasicAnimation(keyPath: "transform.scale")
+        let scale = 1 - 0.035 * min(max(amount, 0), 1)
+        hold.fromValue = scale
+        hold.toValue = scale
+        hold.duration = .infinity
+        layer.add(hold, forKey: landingKey)
+    }
+
+    private func capsuleLayer() -> CALayer? {
+        guard let source = (selected.flatMap { $0.frames != nil ? $0 : nil } ?? views.allObjects.first { $0.frames != nil }),
+              let window = source.window else { return nil }
+        let bar = source.convert(source.bounds, to: window)
+        var ancestor = source.superview
+        var capsule: UIView?
+        // The accessory content sits inside the system glass. Take the outermost
+        // bar-sized container; the tab strip and the full window must stay still.
+        while let view = ancestor, view !== window {
+            let rect = view.convert(view.bounds, to: window)
+            if abs(rect.midX - bar.midX) < 8, abs(rect.midY - bar.midY) < 8,
+               rect.width >= bar.width - 1, rect.width <= bar.width + 36,
+               rect.height >= bar.height - 1, rect.height <= bar.height + 16 {
+                capsule = view
+            }
+            ancestor = view.superview
+        }
+        return capsule?.layer
+    }
+
+    func releaseLanding() {
+        guard let layer = landingLayer else { return }
+        let scale = layer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat ?? 0.965
+        let bounce = CAKeyframeAnimation(keyPath: "transform.scale")
+        bounce.values = [scale, 1.012, 1.0]
+        bounce.keyTimes = [0, 0.52, 1]
+        bounce.duration = 0.22
+        bounce.calculationMode = .cubic
+        bounce.isAdditive = false
+        layer.add(bounce, forKey: landingKey)
+        landingLayer = layer
+    }
+
     func select(_ id: Namespace.ID) {
+        cancelLanding()
         selected = views.allObjects.first { $0.sourceID == id }
         // Keep the tapped position if the system replaces the accessory during navigation.
         openingFrames = selected?.frames
@@ -99,16 +152,19 @@ final class PlayerPresentationProgress {
 
     private(set) var visible: CGFloat = 0
     @ObservationIgnored private var displayLink: CADisplayLink?
-    @ObservationIgnored private var tick: ((CFTimeInterval) -> Void)?
+    @ObservationIgnored private var tick: ((CADisplayLink) -> Void)?
 
     func animate(to target: CGFloat, duration: TimeInterval, curve: UnitCurve, completion: @escaping () -> Void) {
         stop()
         let start = visible
         guard start != target else { completion(); return }
-        let began = CACurrentMediaTime()
-        tick = { [weak self] time in
+        var began: CFTimeInterval?
+        tick = { [weak self] frame in
             guard let self else { return }
-            let elapsed = max(0, time - began)
+            // Initial layout can precede the first drawable frame. Do not charge it to the animation.
+            let startTime = began ?? frame.timestamp
+            began = startTime
+            let elapsed = max(0, frame.targetTimestamp - startTime)
             if elapsed >= duration {
                 // Give SwiftUI a frame to draw the full panel before the completion changes
                 // the window appearance. A drag in between still cancels that completion.
@@ -124,12 +180,14 @@ final class PlayerPresentationProgress {
             visible = start + (target - start) * min(max(amount, 0), 1)
         }
         let link = CADisplayLink(target: self, selector: #selector(advance(_:)))
+        // ProMotion can grant 120 Hz while the panel is moving; iOS negotiates the actual rate.
+        link.preferredFrameRateRange = .appPreferred
         displayLink = link
         link.add(to: .main, forMode: .common)
     }
 
     @objc private func advance(_ link: CADisplayLink) {
-        tick?(link.targetTimestamp)
+        tick?(link)
     }
 
     func stop() {

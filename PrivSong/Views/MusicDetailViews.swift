@@ -346,7 +346,7 @@ private struct NowPlayingBars: View {
     private static let pausedLevel: CGFloat = 0.2
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !(isPlaying && isAnimated))) { context in
+        TimelineView(.animation(minimumInterval: 1 / 120, paused: !(isPlaying && isAnimated))) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             HStack(alignment: .bottom, spacing: 2.5) {
                 ForEach(Self.waves.indices, id: \.self) { index in
