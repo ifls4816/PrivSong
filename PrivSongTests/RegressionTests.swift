@@ -197,23 +197,23 @@ final class RegressionTests: XCTestCase {
     }
 
     func testNextAndPreviousMoveThroughTheQueueAndWrapOnlyWhenAsked() {
-        XCTAssertEqual(NextTrackPreload.entryIndex(from: 1, offset: 1, queueCount: 3, wraps: false), 2)
-        XCTAssertEqual(NextTrackPreload.entryIndex(from: 1, offset: -1, queueCount: 3, wraps: false), 0)
-        XCTAssertNil(NextTrackPreload.entryIndex(from: 2, offset: 1, queueCount: 3, wraps: false))
-        XCTAssertNil(NextTrackPreload.entryIndex(from: 0, offset: -1, queueCount: 3, wraps: false))
-        XCTAssertEqual(NextTrackPreload.entryIndex(from: 2, offset: 1, queueCount: 3, wraps: true), 0)
-        XCTAssertEqual(NextTrackPreload.entryIndex(from: 0, offset: -1, queueCount: 3, wraps: true), 2)
-        XCTAssertNil(NextTrackPreload.entryIndex(from: 0, offset: 1, queueCount: 0, wraps: true))
+        XCTAssertEqual(PlaybackQueue.entryIndex(from: 1, offset: 1, queueCount: 3, wraps: false), 2)
+        XCTAssertEqual(PlaybackQueue.entryIndex(from: 1, offset: -1, queueCount: 3, wraps: false), 0)
+        XCTAssertNil(PlaybackQueue.entryIndex(from: 2, offset: 1, queueCount: 3, wraps: false))
+        XCTAssertNil(PlaybackQueue.entryIndex(from: 0, offset: -1, queueCount: 3, wraps: false))
+        XCTAssertEqual(PlaybackQueue.entryIndex(from: 2, offset: 1, queueCount: 3, wraps: true), 0)
+        XCTAssertEqual(PlaybackQueue.entryIndex(from: 0, offset: -1, queueCount: 3, wraps: true), 2)
+        XCTAssertNil(PlaybackQueue.entryIndex(from: 0, offset: 1, queueCount: 0, wraps: true))
     }
 
     func testNextTrackPreloadPicksWhatPlaysWhenTheTrackEnds() {
-        XCTAssertEqual(NextTrackPreload.nextIndex(after: 0, queueCount: 3, repeatMode: .none), 1)
-        XCTAssertNil(NextTrackPreload.nextIndex(after: 2, queueCount: 3, repeatMode: .none))
-        XCTAssertEqual(NextTrackPreload.nextIndex(after: 2, queueCount: 3, repeatMode: .all), 0)
-        XCTAssertEqual(NextTrackPreload.nextIndex(after: 0, queueCount: 1, repeatMode: .all), 0)
+        XCTAssertEqual(PlaybackQueue.nextIndex(after: 0, queueCount: 3, repeatMode: .none), 1)
+        XCTAssertNil(PlaybackQueue.nextIndex(after: 2, queueCount: 3, repeatMode: .none))
+        XCTAssertEqual(PlaybackQueue.nextIndex(after: 2, queueCount: 3, repeatMode: .all), 0)
+        XCTAssertEqual(PlaybackQueue.nextIndex(after: 0, queueCount: 1, repeatMode: .all), 0)
         // Repeat-one replays the current track: nothing to prepare.
-        XCTAssertNil(NextTrackPreload.nextIndex(after: 0, queueCount: 3, repeatMode: .one))
-        XCTAssertNil(NextTrackPreload.nextIndex(after: 0, queueCount: 0, repeatMode: .all))
+        XCTAssertNil(PlaybackQueue.nextIndex(after: 0, queueCount: 3, repeatMode: .one))
+        XCTAssertNil(PlaybackQueue.nextIndex(after: 0, queueCount: 0, repeatMode: .all))
     }
 
     func testNextTrackIsPreparedOnceNearTheEnd() {

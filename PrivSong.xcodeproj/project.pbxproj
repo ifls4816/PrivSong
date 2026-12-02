@@ -31,6 +31,7 @@
 		1A0000010000000000000017 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000402 /* InfoPlist.strings */; };
 		1A0000010000000000000018 /* RegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011A /* RegressionTests.swift */; };
 		1A000001000000000000001C /* NeteaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011F /* NeteaseTests.swift */; };
+		1A0000010000000000000032 /* PlaybackPartsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000132 /* PlaybackPartsTests.swift */; };
 		1A000001000000000000001B /* NeteaseViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011E /* NeteaseViews.swift */; };
 		1A000001000000000000001A /* NeteaseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011D /* NeteaseStore.swift */; };
 		1A0000010000000000000019 /* NeteaseClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011C /* NeteaseClient.swift */; };
@@ -38,6 +39,19 @@
 		1A000001000000000000001E /* AudiobookProgressTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000121 /* AudiobookProgressTracker.swift */; };
 		1A000001000000000000001F /* FavoritesSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000122 /* FavoritesSync.swift */; };
 		1A0000010000000000000020 /* AccountSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000123 /* AccountSessionStore.swift */; };
+		1A0000010000000000000025 /* PlayerController+NextTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000125 /* PlayerController+NextTrack.swift */; };
+		1A0000010000000000000026 /* PlayerController+Recovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000126 /* PlayerController+Recovery.swift */; };
+		1A0000010000000000000027 /* PlayerController+SystemIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000127 /* PlayerController+SystemIntegration.swift */; };
+		1A0000010000000000000028 /* PlaybackQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000128 /* PlaybackQueue.swift */; };
+		1A0000010000000000000029 /* PlaybackQueueSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000129 /* PlaybackQueueSnapshotStore.swift */; };
+		1A000001000000000000002A /* PlaybackQueueSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000012A /* PlaybackQueueSaver.swift */; };
+		1A000001000000000000002B /* PlaybackNetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000012B /* PlaybackNetworkMonitor.swift */; };
+		1A000001000000000000002C /* StreamSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000012C /* StreamSources.swift */; };
+		1A000001000000000000002D /* PlaybackReportQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000012D /* PlaybackReportQueue.swift */; };
+		1A000001000000000000002E /* Lyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000012E /* Lyrics.swift */; };
+		1A000001000000000000002F /* NextTrackPreload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000012F /* NextTrackPreload.swift */; };
+		1A0000010000000000000030 /* DeferredReconnect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000130 /* DeferredReconnect.swift */; };
+		1A0000010000000000000031 /* DiskCacheMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000131 /* DiskCacheMaintenance.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -80,6 +94,7 @@
 		1A000001000000000000011A /* RegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegressionTests.swift; sourceTree = "<group>"; };
 		1A000001000000000000011B /* PrivSongTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PrivSongTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A000001000000000000011F /* NeteaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseTests.swift; sourceTree = "<group>"; };
+		1A0000010000000000000132 /* PlaybackPartsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackPartsTests.swift; sourceTree = "<group>"; };
 		1A000001000000000000011E /* NeteaseViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseViews.swift; sourceTree = "<group>"; };
 		1A000001000000000000011D /* NeteaseStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseStore.swift; sourceTree = "<group>"; };
 		1A000001000000000000011C /* NeteaseClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseClient.swift; sourceTree = "<group>"; };
@@ -87,6 +102,19 @@
 		1A0000010000000000000121 /* AudiobookProgressTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookProgressTracker.swift; sourceTree = "<group>"; };
 		1A0000010000000000000122 /* FavoritesSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesSync.swift; sourceTree = "<group>"; };
 		1A0000010000000000000123 /* AccountSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionStore.swift; sourceTree = "<group>"; };
+		1A0000010000000000000125 /* PlayerController+NextTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerController+NextTrack.swift"; sourceTree = "<group>"; };
+		1A0000010000000000000126 /* PlayerController+Recovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerController+Recovery.swift"; sourceTree = "<group>"; };
+		1A0000010000000000000127 /* PlayerController+SystemIntegration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerController+SystemIntegration.swift"; sourceTree = "<group>"; };
+		1A0000010000000000000128 /* PlaybackQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
+		1A0000010000000000000129 /* PlaybackQueueSnapshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueueSnapshotStore.swift; sourceTree = "<group>"; };
+		1A000001000000000000012A /* PlaybackQueueSaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueueSaver.swift; sourceTree = "<group>"; };
+		1A000001000000000000012B /* PlaybackNetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackNetworkMonitor.swift; sourceTree = "<group>"; };
+		1A000001000000000000012C /* StreamSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamSources.swift; sourceTree = "<group>"; };
+		1A000001000000000000012D /* PlaybackReportQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackReportQueue.swift; sourceTree = "<group>"; };
+		1A000001000000000000012E /* Lyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lyrics.swift; sourceTree = "<group>"; };
+		1A000001000000000000012F /* NextTrackPreload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextTrackPreload.swift; sourceTree = "<group>"; };
+		1A0000010000000000000130 /* DeferredReconnect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeferredReconnect.swift; sourceTree = "<group>"; };
+		1A0000010000000000000131 /* DiskCacheMaintenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskCacheMaintenance.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -151,6 +179,18 @@
 				1A0000010000000000000110 /* AudioSessionCoordinator.swift */,
 				1A0000010000000000000111 /* NowPlayingCoordinator.swift */,
 				1A0000010000000000000112 /* RemoteCommandCoordinator.swift */,
+				1A0000010000000000000125 /* PlayerController+NextTrack.swift */,
+				1A0000010000000000000126 /* PlayerController+Recovery.swift */,
+				1A0000010000000000000127 /* PlayerController+SystemIntegration.swift */,
+				1A0000010000000000000128 /* PlaybackQueue.swift */,
+				1A0000010000000000000129 /* PlaybackQueueSnapshotStore.swift */,
+				1A000001000000000000012A /* PlaybackQueueSaver.swift */,
+				1A000001000000000000012B /* PlaybackNetworkMonitor.swift */,
+				1A000001000000000000012C /* StreamSources.swift */,
+				1A000001000000000000012D /* PlaybackReportQueue.swift */,
+				1A000001000000000000012E /* Lyrics.swift */,
+				1A000001000000000000012F /* NextTrackPreload.swift */,
+				1A0000010000000000000130 /* DeferredReconnect.swift */,
 			);
 			path = Playback;
 			sourceTree = "<group>";
@@ -179,6 +219,7 @@
 				1A000001000000000000010B /* PlayerViews.swift */,
 				1A0000010000000000000124 /* PlayerTransition.swift */,
 				1A000001000000000000010C /* ArtworkView.swift */,
+				1A0000010000000000000131 /* DiskCacheMaintenance.swift */,
 				1A000001000000000000010F /* MainPageChrome.swift */,
 				1A0000010000000000000114 /* LibraryIndexViews.swift */,
 				1A000001000000000000011E /* NeteaseViews.swift */,
@@ -209,6 +250,7 @@
 			children = (
 				1A000001000000000000011A /* RegressionTests.swift */,
 				1A000001000000000000011F /* NeteaseTests.swift */,
+				1A0000010000000000000132 /* PlaybackPartsTests.swift */,
 			);
 			path = PrivSongTests;
 			sourceTree = "<group>";
@@ -345,6 +387,19 @@
 				1A000001000000000000001E /* AudiobookProgressTracker.swift in Sources */,
 				1A000001000000000000001F /* FavoritesSync.swift in Sources */,
 				1A0000010000000000000020 /* AccountSessionStore.swift in Sources */,
+				1A0000010000000000000025 /* PlayerController+NextTrack.swift in Sources */,
+				1A0000010000000000000026 /* PlayerController+Recovery.swift in Sources */,
+				1A0000010000000000000027 /* PlayerController+SystemIntegration.swift in Sources */,
+				1A0000010000000000000028 /* PlaybackQueue.swift in Sources */,
+				1A0000010000000000000029 /* PlaybackQueueSnapshotStore.swift in Sources */,
+				1A000001000000000000002A /* PlaybackQueueSaver.swift in Sources */,
+				1A000001000000000000002B /* PlaybackNetworkMonitor.swift in Sources */,
+				1A000001000000000000002C /* StreamSources.swift in Sources */,
+				1A000001000000000000002D /* PlaybackReportQueue.swift in Sources */,
+				1A000001000000000000002E /* Lyrics.swift in Sources */,
+				1A000001000000000000002F /* NextTrackPreload.swift in Sources */,
+				1A0000010000000000000030 /* DeferredReconnect.swift in Sources */,
+				1A0000010000000000000031 /* DiskCacheMaintenance.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -354,6 +409,7 @@
 			files = (
 				1A0000010000000000000018 /* RegressionTests.swift in Sources */,
 				1A000001000000000000001C /* NeteaseTests.swift in Sources */,
+				1A0000010000000000000032 /* PlaybackPartsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
