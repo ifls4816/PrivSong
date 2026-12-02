@@ -174,6 +174,10 @@ final class PlayerController {
     /// The item whose failure was handled; its status and a notification can both report it.
     @ObservationIgnored private weak var failedItem: AVPlayerItem?
     @ObservationIgnored private var currentStreamURL: AuthenticatedURL?
+    /// The item this player installed for the current track. Failover, the stall watchdog and the
+    /// end of the track follow it rather than `engine.currentItem`, which the queue player can
+    /// change by itself: moving on to a queued next track, or letting go of an item that failed.
+    @ObservationIgnored private var activeItem: AVPlayerItem?
     @ObservationIgnored private var currentDurationOverride: TimeInterval?
     @ObservationIgnored private var currentPlaySessionId: String?
     @ObservationIgnored private var currentPlaybackReportMethod: EmbyPlaybackReportMethod = .directStream
@@ -190,8 +194,11 @@ final class PlayerController {
     @ObservationIgnored private var nextTrackPreparation: Task<Void, Never>?
     /// The prepared track's item, waiting in the engine's queue behind the current item.
     @ObservationIgnored private var queuedNextItem: AVPlayerItem?
-    /// The item `queuedNextItem` follows: where its end is reported, the engine has moved on.
-    @ObservationIgnored private var itemBeforeQueuedNext: AVPlayerItem?
+    /// The Emby transcode a next-track preparation may have started (opening an HLS stream can
+    /// start one), to end on the server should that track not be played.
+    @ObservationIgnored private var preparedTranscode: (playSessionId: String, session: EmbySession)?
+    /// Drops a prepared next track once it is too old, also while paused, when there are no ticks.
+    @ObservationIgnored private var nextTrackExpiry: Task<Void, Never>?
     /// The queued item the engine moved on to by itself, while it is made the current track.
     @ObservationIgnored private var advancedPreparedItem: AVPlayerItem?
     @ObservationIgnored private var queuedAdvanceCheck: Task<Void, Never>?
@@ -429,6 +436,7 @@ final class PlayerController {
     /// (stopping when nothing follows) and drops it from the queue. A paused song is replaced by
     /// the next one paused too; deleting shouldn't start playback.
     func removeDeletedSong(_ song: EmbyAudioItem) {
+        adoptQueuedNextTrackIfAdvanced()
         if currentSong?.id == song.id {
             playRelative(offset: 1, wrap: repeatMode == .all, autoplay: wantsPlayback)
             if currentSong?.id == song.id {
@@ -495,6 +503,7 @@ final class PlayerController {
     }
 
     func togglePlayPause() {
+        adoptQueuedNextTrackIfAdvanced()
         // Waiting for data still counts as "playing" here, so a tap while buffering pauses.
         if isPlaying || engine.timeControlStatus != .paused {
             pause()
@@ -504,6 +513,7 @@ final class PlayerController {
     }
 
     func setPlaybackQualityPreferences(_ preferences: PlaybackQualityPreferences) {
+        adoptQueuedNextTrackIfAdvanced()
         guard preferences != qualityPreferences else { return }
         let previousQuality = qualityPreferences.quality(for: networkKind)
         qualityPreferences = preferences
@@ -515,6 +525,8 @@ final class PlayerController {
     }
 
     func seek(to progress: Double) {
+        // The position was picked on the track that just ended, not on the one now playing.
+        if adoptQueuedNextTrackIfAdvanced() { return }
         let target = max(0, min(1, progress)) * max(duration, 1)
         seek(toSeconds: target)
     }
@@ -524,10 +536,15 @@ final class PlayerController {
     }
 
     func next() {
+        // The engine has just moved on to the next track by itself: that's where 下一首 goes.
+        if adoptQueuedNextTrackIfAdvanced() { return }
         playRelative(offset: 1, wrap: repeatMode == .all)
     }
 
     func previous() {
+        // At the very end of a track the engine may have moved on already: that track becomes
+        // current first, so 上一首 plays the one that ended from its start.
+        adoptQueuedNextTrackIfAdvanced()
         // The queue saved from the last run, before anything has played: a song left partway
         // starts over, as a playing one would; otherwise go back a song.
         if currentSong == nil, let restoredQueueIndex {
@@ -565,6 +582,7 @@ final class PlayerController {
     }
 
     func playQueued(entryID: UUID) {
+        adoptQueuedNextTrackIfAdvanced()
         guard let index = upcomingQueueSnapshot.firstIndex(where: { $0.id == entryID }) else { return }
         playQueued(at: index)
     }
@@ -583,13 +601,21 @@ final class PlayerController {
     }
 
     func removeUpcomingQueueItem(at index: Int) {
-        let removeIndex: Int
+        var removeIndex: Int
         if let currentIndex = currentQueueIndex ?? restoredQueueIndex {
             removeIndex = queue.index(after: currentIndex) + index
         } else {
             removeIndex = index
         }
-        guard queue.indices.contains(removeIndex) else { return }
+        guard queueEntries.indices.contains(removeIndex) else { return }
+        // The row is picked by its place in the list on screen; once a track the engine moved on
+        // to becomes current, find it again by its entry.
+        let entryID = queueEntries[removeIndex].id
+        if adoptQueuedNextTrackIfAdvanced() {
+            guard let index = queueEntries.firstIndex(where: { $0.id == entryID }),
+                  index != currentQueueIndex else { return }
+            removeIndex = index
+        }
 
         var updated = queueEntries
         updated.remove(at: removeIndex)
@@ -597,6 +623,7 @@ final class PlayerController {
     }
 
     func clearUpcomingQueue() {
+        adoptQueuedNextTrackIfAdvanced()
         guard let currentIndex = currentQueueIndex ?? restoredQueueIndex else {
             applyActiveQueue([])
             return
@@ -608,10 +635,21 @@ final class PlayerController {
         guard sourceIndex != destinationIndex else { return }
 
         let upcomingStart = upcomingQueueSnapshot.startIndex
-        let source = upcomingStart + sourceIndex
-        let destination = upcomingStart + destinationIndex
+        var source = upcomingStart + sourceIndex
+        var destination = upcomingStart + destinationIndex
         guard upcomingQueueSnapshot.indices.contains(source),
               upcomingQueueSnapshot.indices.contains(destination) else { return }
+        // The rows are picked by their place in the list on screen; once a track the engine moved
+        // on to becomes current, find them again by their entries.
+        let sourceID = upcomingQueueSnapshot[source].id
+        let destinationID = upcomingQueueSnapshot[destination].id
+        if adoptQueuedNextTrackIfAdvanced() {
+            guard let newSource = upcomingQueueSnapshot.firstIndex(where: { $0.id == sourceID }),
+                  let newDestination = upcomingQueueSnapshot.firstIndex(where: { $0.id == destinationID }),
+                  newSource != newDestination else { return }
+            source = newSource
+            destination = newDestination
+        }
         // Move the entry with its ID so SwiftUI animates the row instead of replacing its contents.
         var moved = queueEntries
         let entry = moved.remove(at: source)
@@ -620,6 +658,7 @@ final class PlayerController {
     }
 
     func cyclePlaybackMode() {
+        adoptQueuedNextTrackIfAdvanced()
         let nextRepeatMode: RepeatMode
         switch (repeatMode, isShuffleEnabled) {
         case (.none, false): nextRepeatMode = .all
@@ -702,6 +741,9 @@ final class PlayerController {
         continuesPlay: Bool = false,
         usesPreparedTrack: Bool = false
     ) {
+        // Whatever this starts replaces the end of the track a fallback may still be waiting on.
+        queuedAdvanceCheck?.cancel()
+        queuedAdvanceCheck = nil
         // Moving on to the queue entry prepared ahead plays the stream opened for it. Any other
         // start (another song, a restart of this one) drops that stream.
         let prepared = usesPreparedTrack && startPosition == 0 && durationOverride == nil && !continuesPlay
@@ -802,6 +844,7 @@ final class PlayerController {
             // Whether to transcode depends on the file's bitrate, which this item doesn't carry.
             engine.pause()
             engine.replaceCurrentItem(with: nil)
+            activeItem = nil
             currentStreamURL = nil
             sourceLookupTask = Task { [weak self, client] in
                 let details = try? await client.fetchItems(
@@ -898,6 +941,35 @@ final class PlayerController {
     }
 
     // MARK: Next-track preload
+
+    #if DEBUG
+    /// For tests: the entry after the current one counts as prepared, with a stream never opened.
+    func markNextTrackPreparedForTesting() {
+        guard let target = currentNextTrackTarget() else { return }
+        discardPreparedNextTrack(adoptingAdvance: false)
+        let song = queueEntries[target.queueIndex].song
+        let resource = AuthenticatedURL(url: URL(string: "https://preload.example.test/next")!)
+        nextTrackPreload.beginIfDue(target, remaining: NextTrackPreload.leadTime, canPrepare: true)
+        _ = nextTrackPreload.markReady(target, now: Date())
+        preparedNextTrack = PreparedNextTrack(
+            target: target,
+            song: song,
+            media: song,
+            resource: resource,
+            asset: AVURLAsset(url: resource.url),
+            candidates: [resource],
+            playSessionId: UUID().uuidString,
+            transcodeBitrate: nil,
+            localServerURL: nil,
+            neteasePlayback: nil
+        )
+    }
+
+    /// For tests: what the prepared next track was prepared for.
+    var preparedNextTrackTarget: NextTrackPreload.Target? {
+        preparedNextTrack?.target
+    }
+    #endif
     //
     // About 20 s before the current track ends, the entry that follows it is opened the way
     // `start` would open it (sources for this network and quality, or a NetEase stream URL), and
@@ -935,9 +1007,34 @@ final class PlayerController {
         }
         nextTrackPreparation?.cancel()
         nextTrackPreparation = nil
+        nextTrackExpiry?.cancel()
+        nextTrackExpiry = nil
         preparedNextTrack = nil
         nextTrackPreload.reset()
         dequeuePreparedNextItem()
+        stopPreparedTranscode()
+    }
+
+    /// Ends the server transcode a dropped preparation may have started. Nothing was reported for
+    /// that play session, so it isn't a stopped report: that would touch the play history.
+    private func stopPreparedTranscode() {
+        guard let transcode = preparedTranscode else { return }
+        preparedTranscode = nil
+        Task { [client] in
+            try? await client.stopTranscoding(playSessionId: transcode.playSessionId, session: transcode.session)
+        }
+    }
+
+    /// Drops the prepared track once it is too old to use. Ticks check that while playing; this
+    /// covers a pause too, when there are none.
+    private func scheduleNextTrackExpiry() {
+        nextTrackExpiry?.cancel()
+        nextTrackExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(NextTrackPreload.maximumAge + 1))
+            guard !Task.isCancelled, let self else { return }
+            self.nextTrackExpiry = nil
+            self.dropStalePreparedNextTrack()
+        }
     }
 
     /// Takes the prepared track's item out of the engine's queue, so nothing follows on by
@@ -945,7 +1042,6 @@ final class PlayerController {
     private func dequeuePreparedNextItem() {
         guard let item = queuedNextItem else { return }
         queuedNextItem = nil
-        itemBeforeQueuedNext = nil
         engine.actionAtItemEnd = .pause
         // Already current means the engine moved on to it; the caller replaces it.
         if engine.currentItem !== item, engine.items().contains(where: { $0 === item }) {
@@ -1014,17 +1110,22 @@ final class PlayerController {
         let song = queue[target.queueIndex]
         nextTrackPreparation?.cancel()
         nextTrackPreparation = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let prepared = await self?.makePreparedNextTrack(song: song, target: target, session: session)
             guard !Task.isCancelled, let self else { return }
             self.nextTrackPreparation = nil
             guard let prepared else {
                 print("[Player] Could not prepare the next track; it starts when this one ends")
                 self.nextTrackPreload.markFailed(target)
+                self.stopPreparedTranscode()
                 return
             }
             // Dropped meanwhile (a seek, a queue change) means it's no longer wanted.
             if self.nextTrackPreload.markReady(target, now: Date()) {
                 self.preparedNextTrack = prepared
+                self.scheduleNextTrackExpiry()
+            } else {
+                self.stopPreparedTranscode()
             }
         }
     }
@@ -1044,7 +1145,7 @@ final class PlayerController {
                   playback.kind != .unavailable,
                   let url = playback.url else { return nil }
             let resource = AuthenticatedURL(url: url)
-            guard let asset = await Self.loadPlayableAsset(resource), !Task.isCancelled else { return nil }
+            guard let asset = try? await Self.loadPlayableAsset(resource), !Task.isCancelled else { return nil }
             return PreparedNextTrack(
                 target: target,
                 song: song,
@@ -1090,9 +1191,36 @@ final class PlayerController {
             : []
         let remaining = candidates.filter { !failedKeys.contains(Self.candidateKey($0)) }
         let ordered = remaining.isEmpty ? candidates : remaining
-        guard let resource = ordered.first,
-              let asset = await Self.loadPlayableAsset(resource),
-              !Task.isCancelled else { return nil }
+        guard let resource = ordered.first else { return nil }
+        let localServer = target.route.localServerURL
+        let isLocal = localServer.map { Self.serverKey(resource.url) == Self.serverKey($0) } ?? false
+        if EmbyClient.isTranscodeURL(resource.url) {
+            // Ended on the server that runs it should the track not be played.
+            var server = session
+            if isLocal, let localServer {
+                server = EmbySession(
+                    serverURL: localServer,
+                    userId: session.userId,
+                    username: session.username,
+                    accessToken: session.accessToken,
+                    serverId: session.serverId
+                )
+            }
+            preparedTranscode = (playSessionId, server)
+        }
+        let asset: AVURLAsset?
+        do {
+            asset = try await Self.loadPlayableAsset(resource)
+        } catch {
+            // The server stopped answering at its local address: later tracks go through its
+            // public address, as after a failing stream, and this one is prepared again there.
+            if isLocal, !Task.isCancelled, localServerURL == localServer, Self.isConnectionFailure(error) {
+                print("[Player] Local server didn't answer while preparing the next track")
+                forgetLocalServer()
+            }
+            return nil
+        }
+        guard let asset, !Task.isCancelled else { return nil }
         return PreparedNextTrack(
             target: target,
             song: song,
@@ -1109,10 +1237,11 @@ final class PlayerController {
 
     /// Opens `resource` far enough to know it plays (an HLS stream's playlist, a file's header),
     /// so starting it later doesn't wait for that. Nil when it can't be played.
-    private nonisolated static func loadPlayableAsset(_ resource: AuthenticatedURL) async -> sending AVURLAsset? {
+    private nonisolated static func loadPlayableAsset(
+        _ resource: AuthenticatedURL
+    ) async throws -> sending AVURLAsset? {
         let asset = AVURLAsset(url: resource.url, options: resource.playbackAssetOptions)
-        guard (try? await asset.load(.isPlayable)) == true else { return nil }
-        return asset
+        return try await asset.load(.isPlayable) ? asset : nil
     }
 
     private func makePlayerItem(asset: AVURLAsset) -> AVPlayerItem {
@@ -1130,7 +1259,7 @@ final class PlayerController {
 
     /// Hands over the prepared next track for starting the entry at `queueIndex`: only when it
     /// was prepared for that entry under the current modes and network, and is still fresh.
-    private func takePreparedNextTrack(for song: EmbyAudioItem, queueIndex: Int?) -> PreparedNextTrack? {
+    func takePreparedNextTrack(for song: EmbyAudioItem, queueIndex: Int?) -> PreparedNextTrack? {
         guard let prepared = preparedNextTrack,
               let queueIndex,
               let target = preloadTarget(at: queueIndex),
@@ -1139,6 +1268,10 @@ final class PlayerController {
               !preparedStreamHasFailed(prepared) else { return nil }
         preparedNextTrack = nil
         nextTrackPreload.reset()
+        nextTrackExpiry?.cancel()
+        nextTrackExpiry = nil
+        // It plays now: its own reports cover its play session from here.
+        preparedTranscode = nil
         return prepared
     }
 
@@ -1190,7 +1323,6 @@ final class PlayerController {
         }
         advancedPreparedItem = nil
         queuedNextItem = nil
-        itemBeforeQueuedNext = nil
         engine.actionAtItemEnd = .pause
 
         let item: AVPlayerItem
@@ -1226,7 +1358,8 @@ final class PlayerController {
               !preparedStreamHasFailed(prepared),
               wantsPlayback, !hasPlaybackFailed, !isSeeking, !isSwitchingTracks,
               engine.timeControlStatus != .paused,
-              let currentItem = engine.currentItem,
+              let currentItem = activeItem,
+              engine.currentItem === currentItem,
               currentItem.status == .readyToPlay,
               engine.items().count == 1 else { return }
         let bufferedUntil = currentItem.loadedTimeRanges
@@ -1244,7 +1377,6 @@ final class PlayerController {
         engine.insert(item, after: currentItem)
         engine.actionAtItemEnd = .advance
         queuedNextItem = item
-        itemBeforeQueuedNext = currentItem
     }
 
     /// The engine moved on to the queued next track by itself at the end of the current one: it
@@ -1254,7 +1386,6 @@ final class PlayerController {
     private func adoptQueuedNextTrackIfAdvanced() -> Bool {
         guard let queued = queuedNextItem, engine.currentItem === queued else { return false }
         queuedNextItem = nil
-        itemBeforeQueuedNext = nil
         engine.actionAtItemEnd = .pause
         advancedPreparedItem = queued
         moveOnFromEndedTrack()
@@ -1265,29 +1396,48 @@ final class PlayerController {
             if engine.currentItem === stray {
                 engine.pause()
                 engine.replaceCurrentItem(with: nil)
+                activeItem = nil
             }
         }
         return true
+    }
+
+    /// The engine's current item changed. Mostly this player changed it; otherwise the engine
+    /// moved on to the queued next track, or let go of the current track's item, which the queue
+    /// player does with an item that failed. Failover then runs as for the item's own failure.
+    private func handleEngineCurrentItemChange() {
+        if adoptQueuedNextTrackIfAdvanced() { return }
+        guard let activeItem, engine.currentItem !== activeItem else { return }
+        // An item that played to its end is handled by the end of the track, not as a failure.
+        let position = activeItem.currentTime().seconds
+        let itemDuration = activeItem.duration.seconds
+        let reachedEnd = position.isFinite && itemDuration.isFinite && itemDuration > 0
+            && position >= itemDuration - 0.5
+        guard activeItem.status == .failed || !reachedEnd else { return }
+        print("[Player] The engine let go of the current item; failing over")
+        handleFailure(of: activeItem, error: activeItem.error)
     }
 
     /// The current track ended with the next one queued, and the engine hasn't moved on to it
     /// yet. It normally does at once; if it still hasn't after a moment (the queued item was
     /// dropped), the next track starts the usual way.
     private func waitForQueuedAdvance() {
-        guard let endedItem = engine.currentItem else {
-            dequeuePreparedNextItem()
-            moveOnFromEndedTrack()
-            return
-        }
+        let endedItem = activeItem
+        let generation = seekGeneration
+        let playSessionId = currentPlaySessionId
         queuedAdvanceCheck?.cancel()
-        queuedAdvanceCheck = Task { [weak self, weak endedItem] in
+        queuedAdvanceCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, let self else { return }
             self.queuedAdvanceCheck = nil
             if self.adoptQueuedNextTrackIfAdvanced() { return }
-            // Still at the end of that track, and nothing (a tap, a pause) has taken over.
-            guard let endedItem, self.engine.currentItem === endedItem,
-                  self.wantsPlayback, !self.isSwitchingTracks else { return }
+            // Nothing has moved the track on since it ended (a seek, a restart, another song, a
+            // pause, a failure), and the engine is still at its end or has let go of it.
+            guard self.seekGeneration == generation,
+                  self.currentPlaySessionId == playSessionId,
+                  self.activeItem === endedItem,
+                  self.engine.currentItem == nil || self.engine.currentItem === endedItem,
+                  self.wantsPlayback, !self.hasPlaybackFailed, !self.isSwitchingTracks else { return }
             self.dequeuePreparedNextItem()
             self.moveOnFromEndedTrack()
         }
@@ -1298,6 +1448,7 @@ final class PlayerController {
     private func openNeteasePlayback(song: EmbyAudioItem) {
         engine.pause()
         engine.replaceCurrentItem(with: nil)
+        activeItem = nil
         currentStreamURL = nil
         streamCandidates = []
         streamCandidateIndex = 0
@@ -1413,6 +1564,7 @@ final class PlayerController {
             observeBuffering(of: item)
             engine.replaceCurrentItem(with: item)
         }
+        activeItem = item
 
         if let startTime, startTime > 0 {
             let clampedStartTime = max(0, startTime)
@@ -1426,7 +1578,7 @@ final class PlayerController {
             ) { [weak self] _ in
                 Task { @MainActor in
                     // The user may have moved on to another track before this seek finished.
-                    guard let self, self.engine.currentItem === item else { return }
+                    guard let self, self.activeItem === item else { return }
                     self.isSwitchingTracks = false
                     // A scrub made meanwhile owns the position and starts playback when it lands.
                     guard self.seekGeneration == generation else { return }
@@ -1525,12 +1677,12 @@ final class PlayerController {
         }
         guard stallWatchdogTask == nil else { return }
 
-        let watchedItem = engine.currentItem
+        let watchedItem = activeItem
         stallWatchdogTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
             guard !Task.isCancelled, let self else { return }
             self.stallWatchdogTask = nil
-            guard self.engine.currentItem === watchedItem else { return }
+            guard self.activeItem === watchedItem else { return }
             self.recoverFromStall()
         }
     }
@@ -1718,6 +1870,7 @@ final class PlayerController {
 
         engine.pause()
         engine.replaceCurrentItem(with: nil)
+        activeItem = nil
         isPlaying = false
         isSeeking = false
         isSwitchingTracks = false
@@ -1747,8 +1900,10 @@ final class PlayerController {
     }
 
     private func seek(toSeconds seconds: TimeInterval) {
+        // The engine had already moved on to the next track: the position was for the one before.
+        if adoptQueuedNextTrackIfAdvanced() { return }
         // The track's end moves with the seek; the next track is prepared again once it's near.
-        discardPreparedNextTrack()
+        discardPreparedNextTrack(adoptingAdvance: false)
         let clamped = max(0, min(seconds, max(duration, 0)))
         if sourceLookupTask != nil {
             elapsed = clamped
@@ -1761,7 +1916,7 @@ final class PlayerController {
         seekGeneration += 1
         let generation = seekGeneration
 
-        let currentItem = engine.currentItem
+        let currentItem = activeItem
         let targetTime = CMTime(seconds: clamped, preferredTimescale: 600)
         isSeeking = true
         updateStallWatchdog()
@@ -1775,7 +1930,7 @@ final class PlayerController {
             Task { @MainActor in
                 guard let self,
                       self.seekGeneration == generation,
-                      self.engine.currentItem === currentItem else { return }
+                      self.activeItem === currentItem else { return }
                 guard finished else {
                     let actualElapsed = self.playbackElapsed(for: self.engine.currentTime().seconds)
                     self.elapsed = actualElapsed
@@ -1800,16 +1955,11 @@ final class PlayerController {
     private func playRelative(offset: Int, wrap: Bool, autoplay: Bool = true) {
         // Before anything has played since launch, the restored queue's place is the current one,
         // so 上一首 and 下一首 work on the saved queue too.
-        guard let currentIndex = currentQueueIndex ?? restoredQueueIndex else { return }
-
-        let targetIndex = currentIndex + offset
-        if queue.indices.contains(targetIndex) {
-            playQueued(at: targetIndex, autoplay: autoplay)
-            return
-        }
-
-        guard wrap, !queue.isEmpty else { return }
-        playQueued(at: offset > 0 ? queue.startIndex : queue.index(before: queue.endIndex), autoplay: autoplay)
+        guard let currentIndex = currentQueueIndex ?? restoredQueueIndex,
+              let targetIndex = NextTrackPreload.entryIndex(
+                  from: currentIndex, offset: offset, queueCount: queue.count, wraps: wrap
+              ) else { return }
+        playQueued(at: targetIndex, autoplay: autoplay)
     }
 
     private func handleTrackEnded() {
@@ -1851,7 +2001,13 @@ final class PlayerController {
 
         let before = currentPlaySessionId
         let indexBefore = currentQueueIndex
-        playRelative(offset: 1, wrap: repeatMode == .all)
+        // The same rule the next-track preload prepares by.
+        if let currentIndex = currentQueueIndex,
+           let nextIndex = NextTrackPreload.nextIndex(
+               after: currentIndex, queueCount: queue.count, repeatMode: repeatMode
+           ) {
+            playQueued(at: nextIndex)
+        }
         if currentQueueIndex == indexBefore, currentPlaySessionId == before {
             wantsPlayback = false
             isPlaying = false
@@ -1863,7 +2019,7 @@ final class PlayerController {
     /// The item's status and its failed-to-play-to-end notification can both report one
     /// failure; only the first moves on to the next source.
     private func handleFailure(of item: AVPlayerItem, error: Error?) {
-        guard item === engine.currentItem, item !== failedItem else { return }
+        guard item === activeItem, item !== failedItem else { return }
         failedItem = item
         handleItemFailure(error)
     }
@@ -2035,6 +2191,7 @@ final class PlayerController {
     }
 
     private func insertIntoUpcoming(_ song: EmbyAudioItem, offsetFromCurrent: Int?) {
+        adoptQueuedNextTrackIfAdvanced()
         guard song.id != currentSong?.id else { return }
         guard song.id != restoredSong?.id else { return }
         var entries = queueEntries
@@ -2238,7 +2395,7 @@ final class PlayerController {
         }
         remoteCommands.onSkip = { [weak self] offset in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.adoptQueuedNextTrackIfAdvanced() else { return }
                 self.seek(toSeconds: self.precisePlaybackTime + offset)
             }
         }
@@ -2251,7 +2408,7 @@ final class PlayerController {
 
         // The engine moves on to a queued next track by itself at the end of the current one.
         currentItemObserver = engine.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in _ = self?.adoptQueuedNextTrackIfAdvanced() }
+            Task { @MainActor in self?.handleEngineCurrentItemChange() }
         }
 
         timeObserver = engine.addPeriodicTimeObserver(
@@ -2275,14 +2432,12 @@ final class PlayerController {
             }
 
             MainActor.assumeIsolated {
-                guard let self else { return }
-                if let currentItem = self.engine.currentItem, ObjectIdentifier(currentItem) == finishedItemId {
-                    self.handleTrackEnded()
-                } else if let itemBeforeQueuedNext = self.itemBeforeQueuedNext,
-                          ObjectIdentifier(itemBeforeQueuedNext) == finishedItemId {
-                    // The engine has already moved on to the next track queued behind it.
-                    self.handleTrackEnded()
-                }
+                // With the next track queued, the engine may already have moved on to it; the item
+                // that ended is still this player's current one until it's taken over.
+                guard let self,
+                      let activeItem = self.activeItem,
+                      ObjectIdentifier(activeItem) == finishedItemId else { return }
+                self.handleTrackEnded()
             }
         }
 
@@ -2314,9 +2469,9 @@ final class PlayerController {
 
             MainActor.assumeIsolated {
                 guard let self,
-                      let currentItem = self.engine.currentItem,
-                      ObjectIdentifier(currentItem) == itemId else { return }
-                self.handleFailure(of: currentItem, error: error)
+                      let activeItem = self.activeItem,
+                      ObjectIdentifier(activeItem) == itemId else { return }
+                self.handleFailure(of: activeItem, error: error)
             }
         }
     }
@@ -2357,7 +2512,7 @@ final class PlayerController {
     }
 
     private func handleStatusChange(of item: AVPlayerItem) {
-        guard item === engine.currentItem else { return }
+        guard item === activeItem else { return }
         switch item.status {
         case .readyToPlay:
             neteaseURLRefresh = nil
@@ -2379,7 +2534,7 @@ final class PlayerController {
         itemPlaybackBufferEmptyObserver = item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor in
                 guard let self,
-                      observedItem === self.engine.currentItem,
+                      observedItem === self.activeItem,
                       observedItem.isPlaybackBufferEmpty,
                       self.engine.timeControlStatus != .playing else { return }
                 self.setBuffering(true)
@@ -2389,7 +2544,7 @@ final class PlayerController {
         itemPlaybackLikelyToKeepUpObserver = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor in
                 guard let self,
-                      observedItem === self.engine.currentItem,
+                      observedItem === self.activeItem,
                       observedItem.isPlaybackLikelyToKeepUp else { return }
                 self.setBuffering(false)
             }
@@ -2470,8 +2625,7 @@ final class PlayerController {
     }
 
     private func handlePlaybackStalled(for itemId: ObjectIdentifier) {
-        guard let currentItem = engine.currentItem,
-              ObjectIdentifier(currentItem) == itemId else { return }
+        guard let activeItem, ObjectIdentifier(activeItem) == itemId else { return }
 
         setBuffering(true)
     }
@@ -3139,15 +3293,24 @@ struct NextTrackPreload: Equatable, Sendable {
         }
     }
 
-    /// The entry that plays when the one at `currentIndex` ends, as `next()` picks it: the
-    /// following one, the first again on repeat-all, none at the end of the queue. None on
-    /// repeat-one either, which replays the current track.
-    static func nextIndex(after currentIndex: Int, queueCount: Int, repeatMode: RepeatMode) -> Int? {
-        guard repeatMode != .one, queueCount > 0 else { return nil }
-        if (0..<queueCount).contains(currentIndex + 1) {
-            return currentIndex + 1
+    /// The queue entry `offset` steps from `currentIndex`, as 下一首 and 上一首 move: past either
+    /// end of the queue it wraps round when `wraps`, else there is none.
+    static func entryIndex(from currentIndex: Int, offset: Int, queueCount: Int, wraps: Bool) -> Int? {
+        guard queueCount > 0 else { return nil }
+        let target = currentIndex + offset
+        if (0..<queueCount).contains(target) {
+            return target
         }
-        return repeatMode == .all ? 0 : nil
+        guard wraps else { return nil }
+        return offset > 0 ? 0 : queueCount - 1
+    }
+
+    /// The entry that plays when the one at `currentIndex` ends: the following one, the first
+    /// again on repeat-all, none at the end of the queue. None on repeat-one either, which
+    /// replays the current track.
+    static func nextIndex(after currentIndex: Int, queueCount: Int, repeatMode: RepeatMode) -> Int? {
+        guard repeatMode != .one else { return nil }
+        return entryIndex(from: currentIndex, offset: 1, queueCount: queueCount, wraps: repeatMode == .all)
     }
 
     /// Starts preparing `next` when the current track has `remaining` left, within the lead
@@ -3210,7 +3373,7 @@ struct NextTrackPreload: Equatable, Sendable {
 }
 
 /// A next track opened ahead by `PlayerController`: what `start` would look up and open for it.
-private struct PreparedNextTrack {
+struct PreparedNextTrack {
     let target: NextTrackPreload.Target
     let song: EmbyAudioItem
     /// The song with its file details, which decided the transcode (the song itself for NetEase).
