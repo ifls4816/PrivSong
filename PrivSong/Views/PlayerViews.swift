@@ -592,9 +592,14 @@ struct NowPlayingView: View {
             .frame(maxHeight: .infinity)
         case .lyrics, .queue:
             VStack(spacing: 12) {
-                modePanel(song: song)
-                    .frame(maxHeight: .infinity)
-                    .modifier(PlayerControlsReveal(progress: motionProgress))
+                // Stacked so the outgoing and incoming panels share one place while they cross.
+                ZStack {
+                    modePanel(song: song)
+                        .id(mode)
+                        .transition(panelTransition)
+                }
+                .frame(maxHeight: .infinity)
+                .modifier(PlayerControlsReveal(progress: motionProgress))
 
                 compactControls(song: song, width: width)
                     .modifier(PlayerControlsReveal(progress: motionProgress))
@@ -650,6 +655,9 @@ struct NowPlayingView: View {
             if mode != .nowPlaying {
                 modePanel(song: song)
                     .modifier(PlayerControlsReveal(progress: motionProgress))
+                    // A new identity per mode, so going straight between lyrics and the queue
+                    // crosses over with the same rise and fade as opening either one.
+                    .id(mode)
                     .transition(panelTransition)
             }
         }
@@ -657,9 +665,9 @@ struct NowPlayingView: View {
         .frame(minHeight: minimumHeight, maxHeight: height)
     }
 
+    /// Lyrics and the queue rise a little into place as they fade in, and sink as they fade out.
     private var panelTransition: AnyTransition {
-        guard mode == .lyrics, !reduceMotion else { return .opacity }
-        return .opacity.combined(with: .offset(y: 12))
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12))
     }
 
     @ViewBuilder
@@ -1603,8 +1611,20 @@ struct LyricsPanelView: View {
 /// The lyric lines, the active one held a third of the way down, where the eye rests and more of
 /// what's coming shows below. Takes only values, so a tick of the lyric clock that doesn't move
 /// the active line redraws nothing.
+///
+/// The scroll view itself always does the scrolling, so dragging, flinging and bouncing stay the
+/// system's own. When the song moves on a line, the lines below the one just left follow the
+/// scroll a moment later each (`LyricGlide`): they open apart and close up again like a string
+/// of beads. That lag is only drawn on top of each line's place in the column and comes back to
+/// nothing by itself, so nothing ever jumps.
 private struct LyricLinesView: View, Equatable {
     @State private var scrollPhase: ScrollPhase = .idle
+    /// Moves still under way, oldest first. Each one adds its own lag to the lines.
+    @State private var glides: [LyricGlide] = []
+    /// When the user took hold of the lyrics during a move. The lag still left fades out from then,
+    /// so the lines line up under the finger instead of carrying on without it.
+    @State private var glideRelease: Date?
+    @State private var tracking = LyricScrollTracking()
     let lines: [LyricLine]
     let activeIndex: Int
     let minHeight: CGFloat
@@ -1623,22 +1643,33 @@ private struct LyricLinesView: View, Equatable {
     }
 
     var body: some View {
+        let space = Self.rowSpace
         ScrollViewReader { proxy in
             ScrollView {
-                // Not lazy: `scrollTo(_:anchor: .center)` needs real row heights. A lazy stack
-                // estimates heights for rows it hasn't built, which left the active line
-                // off-centre.
-                VStack(alignment: .leading, spacing: 20) {
-                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                        LyricLineRow(
-                            line: line,
-                            distance: min(abs(index - activeIndex), LyricLineRow.maxDistance),
-                            blursDistantLines: scrollPhase == .animating && !reduceMotion,
-                            reduceMotion: reduceMotion
-                        )
-                        .equatable()
-                        .id(line.id)
+                // Runs frame by frame only while a move is under way; paused, every lag is zero.
+                TimelineView(.animation(paused: glides.isEmpty)) { context in
+                    let release = releaseFactor(at: context.date)
+                    // Not lazy: `scrollTo(_:anchor: .center)` needs real row heights. A lazy stack
+                    // estimates heights for rows it hasn't built, which left the active line
+                    // off-centre.
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                            LyricLineRow(
+                                line: line,
+                                distance: min(abs(index - activeIndex), LyricLineRow.maxDistance),
+                                reduceMotion: reduceMotion
+                            )
+                            .equatable()
+                            // Only the drawing lags. The frame measured below stays the line's
+                            // place in the column, which is what the scroll view lines up.
+                            .offset(y: glideLag(ofRow: index, at: context.date, release: release))
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { frame in
+                                tracking.frames[line.id] = frame
+                            }
+                            .id(line.id)
+                        }
                     }
+                    .coordinateSpace(.named(space))
                 }
                 // Room above the first line and below the last, so either can come to rest at
                 // the anchor.
@@ -1647,7 +1678,16 @@ private struct LyricLinesView: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.hidden)
-            .onScrollPhaseChange { _, phase in scrollPhase = phase }
+            .onScrollPhaseChange { _, phase in
+                scrollPhase = phase
+                guard phase.isUserDriven else { return }
+                // The user has the lyrics now. Leave them where they're put; the next line change
+                // brings the column back in one piece.
+                tracking.isFollowing = false
+                if !glides.isEmpty, glideRelease == nil {
+                    glideRelease = .now
+                }
+            }
             .onAppear {
                 DispatchQueue.main.async {
                     scrollToActiveLine(activeLineID, using: proxy, animated: false)
@@ -1663,29 +1703,174 @@ private struct LyricLinesView: View, Equatable {
                 // quick lines and never caught up, leaving the view behind the audio.
                 scrollToActiveLine(id, using: proxy, animated: true)
             }
+            .task(id: glidesEnd) {
+                // Stop the frame clock once the lines have settled, or have faded into line
+                // under the user's finger.
+                guard let end = glidesEnd else { return }
+                try? await Task.sleep(for: .seconds(max(end.timeIntervalSinceNow, 0)))
+                guard !Task.isCancelled else { return }
+                // At least `end`, so a sleep that wakes a hair early still clears what's done and
+                // the task, keyed on the end, doesn't wait for a change that never comes.
+                finishGlides(at: max(end, .now))
+            }
         }
     }
 
     /// Where the active line rests: a third of the way down the panel.
     private static let anchor = UnitPoint(x: 0.5, y: 0.32)
+    private static let rowSpace = "PrivSong.lyricRows"
 
     private func scrollToActiveLine(_ id: Int?, using proxy: ScrollViewProxy, animated: Bool) {
+        // Never pull the lyrics away from a finger, or from the fling it left behind.
         guard let id, scrollPhase == .idle || scrollPhase == .animating else { return }
-        if animated {
-            // A well-damped spring: the lyrics glide up and settle without bouncing past.
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.25) : .spring(response: 0.62, dampingFraction: 0.9)) {
+        let previousID = tracking.lineID
+        let wasFollowing = tracking.isFollowing
+        tracking.lineID = id
+        tracking.isFollowing = true
+
+        guard animated else {
+            glides.removeAll()
+            glideRelease = nil
+            proxy.scrollTo(id, anchor: Self.anchor)
+            return
+        }
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                proxy.scrollTo(id, anchor: Self.anchor)
+            }
+            return
+        }
+        if wasFollowing, let previousID, let distance = glideDistance(from: previousID, to: id) {
+            // Added outside the animation: a lag starts at zero and is never animated itself.
+            glides.append(LyricGlide(start: .now, distance: distance, target: activeIndex))
+            withAnimation(LyricGlide.animation) {
                 proxy.scrollTo(id, anchor: Self.anchor)
             }
         } else {
-            proxy.scrollTo(id, anchor: Self.anchor)
+            // Back from wherever the user left the lyrics, or a jump too long to string out:
+            // the column moves in one piece on a well-damped spring.
+            withAnimation(.spring(response: 0.62, dampingFraction: 0.9)) {
+                proxy.scrollTo(id, anchor: Self.anchor)
+            }
+        }
+    }
+
+    /// How far the column scrolls to bring `id` to the anchor in place of `previousID`, when both
+    /// lines have been laid out and the move is short enough to string out line by line.
+    private func glideDistance(from previousID: Int, to id: Int) -> CGFloat? {
+        guard let from = tracking.frames[previousID], let to = tracking.frames[id] else { return nil }
+        let distance = (to.minY + to.height * Self.anchor.y) - (from.minY + from.height * Self.anchor.y)
+        guard distance != 0, abs(distance) <= max(minHeight, 1) * 0.6 else { return nil }
+        return distance
+    }
+
+    /// 1 until the user takes hold during a move, then easing down to 0 over a quarter second.
+    private func releaseFactor(at date: Date) -> CGFloat {
+        guard let glideRelease else { return 1 }
+        let progress = min(max(date.timeIntervalSince(glideRelease) / LyricGlide.releaseDuration, 0), 1)
+        return CGFloat(1 - progress * progress * (3 - 2 * progress))
+    }
+
+    private func glideLag(ofRow index: Int, at date: Date, release: CGFloat) -> CGFloat {
+        guard !glides.isEmpty else { return 0 }
+        var lag: CGFloat = 0
+        for glide in glides {
+            let rowLag = glide.lag(ofRow: index, at: date)
+            if let glideRelease, glide.start <= glideRelease {
+                lag += rowLag * release
+            } else {
+                lag += rowLag
+            }
+        }
+        return lag
+    }
+
+    /// When the frame clock can stop: the last move has settled, or the lag let go has faded out.
+    private var glidesEnd: Date? {
+        guard let last = glides.last else { return nil }
+        let settled = last.start.addingTimeInterval(LyricGlide.duration)
+        guard let glideRelease else { return settled }
+        return min(settled, glideRelease.addingTimeInterval(LyricGlide.releaseDuration))
+    }
+
+    private func finishGlides(at date: Date) {
+        let release = glideRelease
+        glides.removeAll { glide in
+            date.timeIntervalSince(glide.start) >= LyricGlide.duration
+                || release.map { glide.start <= $0 && date.timeIntervalSince($0) >= LyricGlide.releaseDuration } == true
+        }
+        if let release, !glides.contains(where: { $0.start <= release }) {
+            glideRelease = nil
         }
     }
 }
 
+/// What the lyric scrolling keeps between updates without redrawing for it.
+@MainActor
+private final class LyricScrollTracking {
+    /// Each line's place in the column, by line ID.
+    var frames: [Int: CGRect] = [:]
+    /// The line last brought to the anchor.
+    var lineID: Int?
+    /// Whether the column still rests where it was last brought, so the next move can be strung
+    /// out from there. False once the user has scrolled it themselves.
+    var isFollowing = false
+}
+
+/// One move of the lyrics to a new active line. The column scrolls `distance` on `animation`;
+/// past the line just left, each line runs the same spring a step later than the one before it,
+/// in the direction of travel. Drawn as each line's lag behind the column, which starts and ends
+/// at zero.
+private struct LyricGlide {
+    static let response = 0.6
+    static let dampingFraction = 0.78
+    static var animation: Animation { .spring(response: response, dampingFraction: dampingFraction) }
+    /// How much later each line sets off than the one before it.
+    static let stagger: TimeInterval = 0.055
+    /// Lines further along all wait as long as this many steps, and move as one.
+    static let maxSteps = 9
+    /// By then every line's spring has settled to well under a point.
+    static let duration: TimeInterval = 1.2 + stagger * Double(maxSteps)
+    /// How quickly the lag left over fades once the user takes hold.
+    static let releaseDuration: TimeInterval = 0.25
+
+    let start: Date
+    /// How far the column scrolls: positive when it moves up to a later line.
+    let distance: CGFloat
+    /// Index of the new active line.
+    let target: Int
+
+    func lag(ofRow index: Int, at date: Date) -> CGFloat {
+        // The line just left, and everything ahead of it, moves with the column.
+        let steps = distance > 0 ? index - target + 1 : target + 1 - index
+        guard steps > 0 else { return 0 }
+        let delay = Self.stagger * Double(min(steps, Self.maxSteps))
+        let elapsed = date.timeIntervalSince(start)
+        return distance * CGFloat(Self.progress(elapsed) - Self.progress(elapsed - delay))
+    }
+
+    /// How far along the spring is `time` seconds after setting off from rest, 0 to 1. The same
+    /// curve SwiftUI runs for `animation`: unit mass, stiffness (2π / response)², damping
+    /// 4π · dampingFraction / response.
+    static func progress(_ time: TimeInterval) -> Double {
+        guard time > 0 else { return 0 }
+        let omega = 2 * Double.pi / response
+        let decay = dampingFraction * omega
+        let ringing = omega * (1 - dampingFraction * dampingFraction).squareRoot()
+        return 1 - exp(-decay * time) * (cos(ringing * time) + decay / ringing * sin(ringing * time))
+    }
+}
+
+private extension ScrollPhase {
+    /// The user's finger, or the fling it left, is moving the lyrics.
+    var isUserDriven: Bool {
+        self == .interacting || self == .decelerating
+    }
+}
+
 /// One lyric line; tapping it seeks there. The active line is bright, full size and faintly lit;
-/// the others dim, shrink a little and, further away, soften. Past `maxDistance` every line looks
-/// the same, so the distance is capped there and a move of the active line leaves the far rows
-/// untouched.
+/// the others dim with distance and shrink a little. Past `maxDistance` every line looks the same,
+/// so the distance is capped there and a move of the active line leaves the far rows untouched.
 private struct LyricLineRow: View, Equatable {
     static let maxDistance = 3
 
@@ -1693,11 +1878,10 @@ private struct LyricLineRow: View, Equatable {
     @State private var seekFeedbackTrigger = 0
     let line: LyricLine
     let distance: Int
-    let blursDistantLines: Bool
     let reduceMotion: Bool
 
     nonisolated static func == (lhs: LyricLineRow, rhs: LyricLineRow) -> Bool {
-        lhs.distance == rhs.distance && lhs.blursDistantLines == rhs.blursDistantLines && lhs.reduceMotion == rhs.reduceMotion && lhs.line == rhs.line
+        lhs.distance == rhs.distance && lhs.reduceMotion == rhs.reduceMotion && lhs.line == rhs.line
     }
 
     var body: some View {
@@ -1706,21 +1890,18 @@ private struct LyricLineRow: View, Equatable {
             seekFeedbackTrigger += 1
         } label: {
             // One text style for every line (scales with Dynamic Type); the active line is
-            // emphasised with scale, and other lines fade and soften with distance. A springy,
-            // slightly staggered animation makes each line change ripple outward from the
-            // current line.
+            // emphasised with scale, and other lines fade with distance. A springy, slightly
+            // staggered animation makes each line change ripple outward from the current line.
             Text(line.text)
                 .font(.title.bold())
                 .lineSpacing(3)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
                 .opacity(opacity)
-                // The current line and its neighbours stay sharp to read; further lines soften.
                 // A faint glow lifts the current line off the cover's colours.
                 .shadow(color: .white.opacity(distance == 0 ? 0.32 : 0), radius: distance == 0 ? 10 : 0)
-                .scaleEffect(distance == 0 || reduceMotion ? 1 : 0.93, anchor: .leading)
+                .scaleEffect(distance == 0 || reduceMotion ? 1 : 0.95, anchor: .leading)
                 .animation(animation, value: distance)
-                .blur(radius: blursDistantLines ? CGFloat(max(distance - 1, 0)) * 0.8 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
