@@ -164,6 +164,7 @@ struct NowPlayingView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sources: MiniPlayerSources
+    let sourceColorScheme: ColorScheme
     let close: () -> Void
     let onOpenAlbum: (EmbyAudioItem) -> Bool
     let onOpenArtist: (EmbyAudioItem) -> Bool
@@ -174,7 +175,7 @@ struct NowPlayingView: View {
     @State private var source: MiniPlayerFrames?
     @State private var expansion: CGFloat = 0
     @State private var viewportSize: CGSize = .zero
-    @State private var acceptsInput = false
+    @State private var isVerticalPull: Bool?
     @State private var isClosing = false
     @GestureState private var isDragging = false
     // Haptic triggers, bumped only by the user's own taps, so a like synced from elsewhere or
@@ -225,17 +226,15 @@ struct NowPlayingView: View {
                 // Start after the transparent presentation has laid out its collapsed frame.
                 await Task.yield()
                 guard !Task.isCancelled, !isClosing else { return }
-                withAnimation(settleAnimation, completionCriteria: .logicallyComplete) {
-                    expansion = 1
-                } completion: {
-                    acceptsInput = !isClosing
-                }
+                withAnimation(settleAnimation) { expansion = 1 }
             }
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
             }
+            .allowsHitTesting(!isClosing)
             .accessibilityAction(.escape, dismissPlayer)
             .onChange(of: isDragging) { _, dragging in
+                if !dragging { isVerticalPull = nil }
                 if !dragging && !isClosing && expansion != 1 {
                     withAnimation(settleAnimation) { expansion = 1 }
                 }
@@ -272,7 +271,13 @@ struct NowPlayingView: View {
             let bounds = viewport.frame(in: .global)
             let origin = (source?.bar ?? bounds).offsetBy(dx: -bounds.minX, dy: -bounds.minY)
             ZStack(alignment: .top) {
+                // Continue the mini player's material behind the artwork color as the panel grows.
+                Rectangle()
+                    .fill(.regularMaterial)
+                    .environment(\.colorScheme, sourceColorScheme)
+                    .modifier(PlayerSurfaceFade(progress: motionProgress * 5))
                 PlayerPageBackground(imageURL: store.imageURL(for: song, size: ArtworkPixelSize.large))
+                    .modifier(PlayerSurfaceFade(progress: motionProgress))
                 GeometryReader { page in
                     let size = sanitizedPageSize(page.size)
                     if usesWideLayout(size) {
@@ -293,13 +298,20 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("收起播放页")
-                .highPriorityGesture(dismissDrag)
+                // Lyrics and queue own their scrolling area; the entire top strip still dismisses.
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .simultaneousGesture(dismissDrag, isEnabled: mode != .nowPlaying)
                 .padding(.top, max(insets.top - 8, 0))
             }
             .frame(width: viewport.size.width, height: viewport.size.height)
-            .clipShape(PlayerPanelMask(source: origin, progress: motionProgress))
-            .modifier(PlayerSurfaceFade(progress: expansion, crossfade: reduceMotion || source == nil))
-            .allowsHitTesting(acceptsInput && !isClosing)
+            .mask { PlayerPanelMask(source: origin, progress: motionProgress) }
+            // Hand the last few frames back to the native bar, including truncated labels.
+            .modifier(PlayerSurfaceFade(progress: motionProgress * 12))
+            .opacity(reduceMotion || source == nil ? Double(expansion) : 1)
+            // Keep the recognizer on a stationary surface throughout the animated mask.
+            .contentShape(Rectangle())
+            .simultaneousGesture(dismissDrag, isEnabled: mode == .nowPlaying)
             .onChange(of: bounds.size, initial: true) { _, size in
                 viewportSize = size
                 refreshSource()
@@ -321,7 +333,9 @@ struct NowPlayingView: View {
         guard !isClosing else { return }
         if expansion == 1 { refreshSource() }
         isClosing = true
-        withAnimation(settleAnimation, completionCriteria: .removed) {
+        if expansion == 0 { close(); return }
+        let duration = reduceMotion ? 0.16 : 0.13 + 0.19 * Double(expansion)
+        withAnimation(.easeOut(duration: duration), completionCriteria: .logicallyComplete) {
             expansion = 0
         } completion: {
             close()
@@ -334,10 +348,15 @@ struct NowPlayingView: View {
             .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 guard !isClosing else { return }
-                if expansion == 1 { refreshSource() }
+                if isVerticalPull == nil {
+                    isVerticalPull = !isScrubbing && PlayerPull.startsDismissal(value.translation)
+                    if isVerticalPull == true { refreshSource() }
+                }
+                guard isVerticalPull == true else { return }
                 expansion = PlayerPull.expansion(distance: value.translation.height, height: height)
             }
             .onEnded { value in
+                guard isVerticalPull == true, !isClosing else { return }
                 if PlayerPull.shouldDismiss(distance: value.translation.height, velocity: value.velocity.height, height: height) {
                     dismissPlayer()
                 } else {
@@ -420,7 +439,6 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: progressGap) {
                 songHeader(song)
                 progressControls(song: song)
-                    .modifier(PlayerControlsReveal(progress: motionProgress))
             }
             .frame(width: contentWidth)
 
@@ -505,7 +523,6 @@ struct NowPlayingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     songHeader(song)
                     progressControls(song: song)
-                        .modifier(PlayerControlsReveal(progress: motionProgress))
                 }
 
                 controlGap(minLength: 8, maxLength: 28)
@@ -634,7 +651,6 @@ struct NowPlayingView: View {
         }
         .frame(width: edge, height: edge)
         .contentShape(Rectangle())
-        .gesture(dismissDrag)
         .animation(.smooth(duration: 0.32, extraBounce: 0), value: isExpanded)
     }
 
@@ -679,7 +695,7 @@ struct NowPlayingView: View {
             } label: {
                 Text(song.name)
                     .font(.headline.weight(.bold))
-                    .foregroundStyle(.primary)
+                    .modifier(PlayerTitleInk(label: .primary, sourceScheme: sourceColorScheme, progress: motionProgress))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -692,7 +708,7 @@ struct NowPlayingView: View {
             } label: {
                 Text(song.artistLine)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .modifier(PlayerTitleInk(label: .secondary, sourceScheme: sourceColorScheme, progress: motionProgress))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -710,7 +726,9 @@ struct NowPlayingView: View {
     }
 
     private func progressControls(song: EmbyAudioItem) -> some View {
-        PlaybackProgressControls(
+        let remaining = 1 - motionProgress
+        let titleBottom = source?.titles.maxY
+        return PlaybackProgressControls(
             timeline: player.timeline,
             fallbackDuration: song.duration,
             isPlaybackActive: player.currentSong != nil,
@@ -718,6 +736,12 @@ struct NowPlayingView: View {
             isScrubbing: $isScrubbing
         ) { targetElapsed in
             player.seek(toElapsed: targetElapsed)
+        }
+        // Follow the title as the slider fades so the thumb never crosses the moving text.
+        .modifier(PlayerControlsReveal(start: 0.74, progress: motionProgress))
+        .visualEffect { effect, proxy in
+            let top = proxy.frame(in: .global).minY
+            return effect.offset(y: ((titleBottom ?? top) - top) * remaining)
         }
     }
 

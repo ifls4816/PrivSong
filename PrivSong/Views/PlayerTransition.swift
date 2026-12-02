@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The bottom accessory and the full-screen player have separate hosting views. Measure the
+/// The system hosts the bottom accessory separately from the tab content. Measure the
 /// accessory in its window so both ends of the transition use the same coordinates.
 struct MiniPlayerFrames {
     let bar: CGRect
@@ -18,7 +18,7 @@ final class MiniPlayerSources {
 
     func select(_ id: Namespace.ID) {
         selected = views.allObjects.first { $0.sourceID == id }
-        // Capture on the tap. UIKit may detach the presenting view once the cover is up.
+        // Keep the tapped position if the system replaces the accessory during navigation.
         openingFrames = selected?.frames
     }
 
@@ -69,6 +69,10 @@ struct MiniPlayerSource: UIViewRepresentable {
 }
 
 enum PlayerPull {
+    static func startsDismissal(_ translation: CGSize) -> Bool {
+        translation.height > abs(translation.width)
+    }
+
     static func expansion(distance: CGFloat, height: CGFloat) -> CGFloat {
         1 - min(max(distance / max(height * 0.68, 1), 0), 1)
     }
@@ -78,11 +82,48 @@ enum PlayerPull {
     }
 }
 
-/// Briefly blend with the real mini player at the handoff, including its system glass and
-/// transport buttons. Reduce Motion crossfades the whole presentation in place instead.
+private func smoothStep(_ progress: CGFloat) -> CGFloat {
+    let p = min(max(progress, 0), 1)
+    return p * p * (3 - 2 * p)
+}
+
+/// Resolve the same semantic label at both ends, including its secondary opacity and contrast.
+struct PlayerTitleInk: Animatable {
+    let label: Color
+    let sourceScheme: ColorScheme
+    var progress: CGFloat
+    @Environment(\.self) var environment
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private var blend: CGFloat { smoothStep((progress - 0.20) / 0.58) }
+
+    func color(in page: EnvironmentValues) -> Color {
+        var bar = page
+        bar.colorScheme = sourceScheme
+        let start = Color(label.resolve(in: bar))
+        let end = Color(label.resolve(in: page))
+        // Complete the color handoff on the glass before the real mini label takes over.
+        return start.mix(with: end, by: Double(blend))
+    }
+}
+
+extension PlayerTitleInk: ViewModifier {
+    func body(content: Content) -> some View {
+        // Light and dark ink pass through the same gray as the glass. Define the glyph
+        // edges just through that crossing, including when the user holds the drag still.
+        let edge = sourceScheme == environment.colorScheme ? 0 : 4 * blend * (1 - blend)
+        return content.foregroundStyle(color(in: environment))
+            .shadow(color: .black.opacity(0.75 * Double(edge)), radius: 0.7, y: 0.6)
+    }
+}
+
+/// Blend each layer over its own portion of the movement.
 struct PlayerSurfaceFade: Animatable {
     var progress: CGFloat
-    let crossfade: Bool
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
@@ -91,13 +132,14 @@ struct PlayerSurfaceFade: Animatable {
 
 extension PlayerSurfaceFade: ViewModifier {
     func body(content: Content) -> some View {
-        content.opacity(Double(min(max(progress / (crossfade ? 1 : 0.10), 0), 1)))
+        content.opacity(Double(smoothStep(progress)))
     }
 }
 
 /// Controls appear in the second half of the expansion. Interpolating the progress also
 /// runs that timing backwards on dismissal and keeps it tied to an interactive drag.
 struct PlayerControlsReveal: Animatable {
+    var start: CGFloat = 0.43
     var progress: CGFloat
     var animatableData: CGFloat {
         get { progress }
@@ -107,12 +149,12 @@ struct PlayerControlsReveal: Animatable {
 
 extension PlayerControlsReveal: ViewModifier {
     func body(content: Content) -> some View {
-        let amount = min(max((progress - 0.43) / 0.57, 0), 1)
+        let amount = smoothStep((progress - start) / (1 - start))
         content.opacity(Double(amount)).offset(y: 12 * (1 - amount))
     }
 }
 
-struct PlayerPanelMask: Shape {
+struct PlayerPanelMask: Animatable {
     let source: CGRect
     var progress: CGFloat
     var animatableData: CGFloat {
@@ -120,14 +162,29 @@ struct PlayerPanelMask: Shape {
         set { progress = newValue }
     }
 
-    func path(in rect: CGRect) -> Path {
+    func panel(in rect: CGRect) -> CGRect {
         let p = min(max(progress, 0), 1)
-        let panel = CGRect(
+        return CGRect(
             x: source.minX + (rect.minX - source.minX) * p,
             y: source.minY + (rect.minY - source.minY) * p,
             width: source.width + (rect.width - source.width) * p,
             height: source.height + (rect.height - source.height) * p
         )
-        return RoundedRectangle(cornerRadius: source.height / 2 * (1 - p), style: .continuous).path(in: panel)
+    }
+}
+
+extension PlayerPanelMask: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let screen = CGRect(origin: .zero, size: proxy.size)
+            let panel = panel(in: screen)
+            // Keep the floating panel rounded. At the window edge the system supplies each
+            // corner, including square corners on rectangular windows.
+            let gap = max(panel.minY, screen.maxY - panel.maxY)
+            let minimum = min(source.height * (1 + progress) / 2, max(0, gap))
+            ConcentricRectangle(corners: .concentric(minimum: .fixed(minimum)))
+                .frame(width: panel.width, height: panel.height)
+                .position(x: panel.midX, y: panel.midY)
+        }
     }
 }

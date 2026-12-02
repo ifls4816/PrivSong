@@ -5,7 +5,33 @@ import XCTest
 @testable import PrivSong
 
 final class RegressionTests: XCTestCase {
+    @MainActor
+    func testPlayerTitleInkTracksTheDragAndBothAppearances() {
+        var page = EnvironmentValues()
+        page.colorScheme = .dark
+        var bar = page
+        bar.colorScheme = .light
+        for label in [Color.primary, Color.secondary] {
+            func ink(_ progress: CGFloat, from scheme: ColorScheme) -> Color.Resolved {
+                PlayerTitleInk(label: label, sourceScheme: scheme, progress: progress)
+                    .color(in: page).resolve(in: page)
+            }
+            let start = label.resolve(in: bar)
+            let end = label.resolve(in: page)
+            XCTAssertEqual(ink(0, from: .light).red, start.red, accuracy: 0.001)
+            XCTAssertEqual(ink(0, from: .light).opacity, start.opacity, accuracy: 0.001)
+            XCTAssertEqual(ink(1, from: .light).red, end.red, accuracy: 0.001)
+            XCTAssertEqual(ink(1, from: .light).opacity, end.opacity, accuracy: 0.001)
+            XCTAssertGreaterThan(ink(0.5, from: .light).red, start.red)
+            XCTAssertLessThan(ink(0.5, from: .light).red, end.red)
+            XCTAssertEqual(ink(0.5, from: .dark).red, end.red, accuracy: 0.001)
+        }
+    }
+
     func testPlayerPullCanCancelOrFinishFromTheSamePosition() {
+        XCTAssertTrue(PlayerPull.startsDismissal(CGSize(width: 3, height: 12)))
+        XCTAssertFalse(PlayerPull.startsDismissal(CGSize(width: 15, height: 3)))
+        XCTAssertFalse(PlayerPull.startsDismissal(CGSize(width: 1, height: -10)))
         let height: CGFloat = 800
         XCTAssertEqual(PlayerPull.expansion(distance: -20, height: height), 1)
         XCTAssertEqual(PlayerPull.expansion(distance: 272, height: height), 0.5, accuracy: 0.001)
@@ -20,9 +46,9 @@ final class RegressionTests: XCTestCase {
         let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
         for bar in [CGRect(x: 12, y: 710, width: 366, height: 48),
                     CGRect(x: 92, y: 760, width: 236, height: 48)] {
-            let start = PlayerPanelMask(source: bar, progress: 0).path(in: screen).boundingRect
-            let middle = PlayerPanelMask(source: bar, progress: 0.5).path(in: screen).boundingRect
-            let end = PlayerPanelMask(source: bar, progress: 1).path(in: screen).boundingRect
+            let start = PlayerPanelMask(source: bar, progress: 0).panel(in: screen)
+            let middle = PlayerPanelMask(source: bar, progress: 0.5).panel(in: screen)
+            let end = PlayerPanelMask(source: bar, progress: 1).panel(in: screen)
             XCTAssertEqual(start, bar)
             XCTAssertEqual(middle.midY, (screen.midY + bar.midY) / 2, accuracy: 0.001)
             XCTAssertEqual(end, screen)

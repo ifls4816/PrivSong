@@ -3,7 +3,12 @@ import UIKit
 
 struct RootTabView: View {
     @Environment(AppStore.self) private var store
-    @State private var isPlayerExpanded = false
+    @Environment(\.colorScheme) private var colorScheme
+    private struct PlayerPresentation: Identifiable {
+        let id = UUID()
+        let tabColorScheme: ColorScheme
+    }
+    @State private var playerPresentation: PlayerPresentation?
     @State private var playerSources = MiniPlayerSources()
     @State private var selectedTab: AppTab = .home
     /// Each tab's navigation stack, so the player can push onto the tab that's showing.
@@ -11,16 +16,26 @@ struct RootTabView: View {
 
     var body: some View {
         tabs
-            .fullScreenCover(isPresented: $isPlayerExpanded) {
-                NowPlayingView(
-                    sources: playerSources,
-                    close: { presentPlayer(false) },
-                    onOpenAlbum: openAlbum,
-                    onOpenArtist: openArtist
-                )
-                .presentationBackground(.clear)
-                .preferredColorScheme(.dark)
-                .interactiveDismissDisabled()
+            .environment(\.colorScheme, playerPresentation?.tabColorScheme ?? colorScheme)
+            .accessibilityHidden(playerPresentation != nil)
+            .overlay {
+                if let presentation = playerPresentation {
+                    NowPlayingView(
+                        sources: playerSources,
+                        sourceColorScheme: presentation.tabColorScheme,
+                        close: {
+                            // A tap on the mini player during the last frames can open it again.
+                            if playerPresentation?.id == presentation.id { playerPresentation = nil }
+                        },
+                        onOpenAlbum: openAlbum,
+                        onOpenArtist: openArtist
+                    )
+                    .id(presentation.id)
+                    .environment(\.colorScheme, .dark)
+                    .preferredColorScheme(.dark)
+                    .accessibilityAddTraits(.isModal)
+                    .transition(.identity)
+                }
             }
             .fullScreenCover(isPresented: isSignInPresented) {
                 SignInView()
@@ -71,14 +86,9 @@ struct RootTabView: View {
     }
 
     private var miniPlayerAccessory: some View {
-        MiniPlayerView(sources: playerSources) { presentPlayer(true) }
-    }
-
-    private func presentPlayer(_ presented: Bool) {
-        // The player animates its own contents. A system slide would move both endpoints.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { isPlayerExpanded = presented }
+        MiniPlayerView(sources: playerSources) {
+            playerPresentation = PlayerPresentation(tabColorScheme: playerPresentation?.tabColorScheme ?? colorScheme)
+        }
     }
 
     private var baseTabs: some View {

@@ -1024,7 +1024,9 @@ private extension String {
         guard utf8.count == other.utf8.count else { return false }
         return zip(utf8, other.utf8).allSatisfy { left, right in
             // ASCII upper- and lowercase letters differ only in bit 0x20.
-            left == right || (left ^ right == 0x20 && (0x61...0x7A).contains(left | 0x20))
+            if left == right { return true }
+            let folded: UInt8 = left | 0x20
+            return (left ^ right) == 0x20 && (0x61...0x7A).contains(folded)
         }
     }
 }
