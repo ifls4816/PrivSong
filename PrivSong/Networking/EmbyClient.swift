@@ -1160,6 +1160,23 @@ struct EmbyClient {
         )
     }
 
+    /// Ends the transcode running for `playSessionId` on this device, for a stream that was opened
+    /// but won't be played (a next track prepared ahead and then dropped). Unlike a stopped report
+    /// it leaves the play history alone: nothing was reported as playing.
+    func stopTranscoding(playSessionId: String, session embySession: EmbySession) async throws {
+        var request = try makeRequest(
+            "Videos/ActiveEncodings",
+            session: embySession,
+            query: [
+                URLQueryItem(name: "DeviceId", value: deviceId),
+                URLQueryItem(name: "PlaySessionId", value: playSessionId)
+            ],
+            method: "DELETE"
+        )
+        request.timeoutInterval = 15
+        try await sendEmpty(request)
+    }
+
     private func directAudioStreamURL(
         for item: EmbyAudioItem,
         session embySession: EmbySession,

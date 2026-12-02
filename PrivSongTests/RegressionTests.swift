@@ -143,6 +143,195 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(player.upcomingQueueSnapshot.map(\.song.id), ["D", "C"])
     }
 
+    func testNextAndPreviousMoveThroughTheQueueAndWrapOnlyWhenAsked() {
+        XCTAssertEqual(NextTrackPreload.entryIndex(from: 1, offset: 1, queueCount: 3, wraps: false), 2)
+        XCTAssertEqual(NextTrackPreload.entryIndex(from: 1, offset: -1, queueCount: 3, wraps: false), 0)
+        XCTAssertNil(NextTrackPreload.entryIndex(from: 2, offset: 1, queueCount: 3, wraps: false))
+        XCTAssertNil(NextTrackPreload.entryIndex(from: 0, offset: -1, queueCount: 3, wraps: false))
+        XCTAssertEqual(NextTrackPreload.entryIndex(from: 2, offset: 1, queueCount: 3, wraps: true), 0)
+        XCTAssertEqual(NextTrackPreload.entryIndex(from: 0, offset: -1, queueCount: 3, wraps: true), 2)
+        XCTAssertNil(NextTrackPreload.entryIndex(from: 0, offset: 1, queueCount: 0, wraps: true))
+    }
+
+    func testNextTrackPreloadPicksWhatPlaysWhenTheTrackEnds() {
+        XCTAssertEqual(NextTrackPreload.nextIndex(after: 0, queueCount: 3, repeatMode: .none), 1)
+        XCTAssertNil(NextTrackPreload.nextIndex(after: 2, queueCount: 3, repeatMode: .none))
+        XCTAssertEqual(NextTrackPreload.nextIndex(after: 2, queueCount: 3, repeatMode: .all), 0)
+        XCTAssertEqual(NextTrackPreload.nextIndex(after: 0, queueCount: 1, repeatMode: .all), 0)
+        // Repeat-one replays the current track: nothing to prepare.
+        XCTAssertNil(NextTrackPreload.nextIndex(after: 0, queueCount: 3, repeatMode: .one))
+        XCTAssertNil(NextTrackPreload.nextIndex(after: 0, queueCount: 0, repeatMode: .all))
+    }
+
+    func testNextTrackIsPreparedOnceNearTheEnd() {
+        var preload = NextTrackPreload()
+        let target = preloadTarget()
+        XCTAssertNil(preload.beginIfDue(target, remaining: 45, canPrepare: true))
+        XCTAssertNil(preload.beginIfDue(target, remaining: 15, canPrepare: false))
+        XCTAssertNil(preload.beginIfDue(nil, remaining: 15, canPrepare: true))
+        XCTAssertNil(preload.beginIfDue(target, remaining: 1, canPrepare: true))
+        XCTAssertEqual(preload.beginIfDue(target, remaining: 19.5, canPrepare: true), target)
+        // One preparation per track: the next ticks don't start another.
+        XCTAssertNil(preload.beginIfDue(target, remaining: 19, canPrepare: true))
+        let now = Date()
+        XCTAssertFalse(preload.canStart(target, now: now))
+        XCTAssertTrue(preload.markReady(target, now: now))
+        XCTAssertTrue(preload.canStart(target, now: now.addingTimeInterval(20)))
+        XCTAssertNil(preload.beginIfDue(target, remaining: 10, canPrepare: true))
+    }
+
+    func testFailedPreparationWaitsForAChangeBeforeTryingAgain() {
+        var preload = NextTrackPreload()
+        let target = preloadTarget()
+        XCTAssertNotNil(preload.beginIfDue(target, remaining: 20, canPrepare: true))
+        preload.markFailed(target)
+        XCTAssertEqual(preload.phase, .failed(target))
+        XCTAssertNil(preload.beginIfDue(target, remaining: 18, canPrepare: true))
+        XCTAssertFalse(preload.isStale(comparedWith: target, now: Date()))
+        XCTAssertFalse(preload.canStart(target, now: Date()))
+        // A seek or a network change resets it; then it may be tried again.
+        preload.reset()
+        XCTAssertNotNil(preload.beginIfDue(target, remaining: 18, canPrepare: true))
+        // Another entry coming next makes the failed attempt stale too.
+        preload.markFailed(target)
+        XCTAssertTrue(preload.isStale(comparedWith: preloadTarget(entryID: UUID()), now: Date()))
+    }
+
+    func testPreparedNextTrackIsDroppedWhenWhatPlaysNextChanges() {
+        let target = preloadTarget()
+        var preload = NextTrackPreload()
+        preload.beginIfDue(target, remaining: 20, canPrepare: true)
+        let now = Date()
+        XCTAssertTrue(preload.markReady(target, now: now))
+        XCTAssertFalse(preload.isStale(comparedWith: target, now: now))
+        // A queue edit that leaves the same entry next keeps it.
+        XCTAssertFalse(preload.isStale(comparedWith: preloadTarget(), now: now))
+        let changes: [NextTrackPreload.Target?] = [
+            nil, // the end of the queue, or repeat-one
+            preloadTarget(entryID: UUID()),
+            preloadTarget(queueIndex: 4),
+            preloadTarget(songID: "other"),
+            preloadTarget(repeatMode: .all),
+            preloadTarget(isShuffleEnabled: true),
+            preloadTarget(route: .init(networkKind: .cellular, localServerURL: nil, quality: .veryHigh)),
+            preloadTarget(route: .init(networkKind: .wifi, localServerURL: nil, quality: .standard)),
+            preloadTarget(route: .init(
+                networkKind: .localNetwork,
+                localServerURL: URL(string: "http://192.168.1.5:8096")!,
+                quality: .veryHigh
+            ))
+        ]
+        for change in changes {
+            XCTAssertTrue(preload.isStale(comparedWith: change, now: now))
+            if let change {
+                XCTAssertFalse(preload.canStart(change, now: now))
+            }
+        }
+        let tooLate = now.addingTimeInterval(NextTrackPreload.maximumAge + 1)
+        XCTAssertTrue(preload.isStale(comparedWith: target, now: tooLate))
+        XCTAssertFalse(preload.canStart(target, now: tooLate))
+        XCTAssertFalse(NextTrackPreload().isStale(comparedWith: nil, now: now))
+    }
+
+    func testDroppedPreparationCannotCompleteLater() {
+        var preload = NextTrackPreload()
+        let target = preloadTarget()
+        preload.beginIfDue(target, remaining: 20, canPrepare: true)
+        preload.reset() // e.g. a seek while the stream was opening
+        XCTAssertFalse(preload.markReady(target, now: Date()))
+        XCTAssertEqual(preload.phase, .idle)
+        // A newer preparation for another entry isn't completed or failed by the old one.
+        let other = preloadTarget(entryID: UUID())
+        preload.beginIfDue(other, remaining: 20, canPrepare: true)
+        XCTAssertFalse(preload.markReady(target, now: Date()))
+        preload.markFailed(target)
+        XCTAssertEqual(preload.phase, .preparing(other))
+        XCTAssertEqual(preload.target, other)
+    }
+
+    func testNextTrackQueuesOnlyBehindATrackLoadedToItsEnd() {
+        XCTAssertTrue(NextTrackPreload.canQueueBehindCurrent(bufferedUntil: 179.8, itemDuration: 180, remaining: 15))
+        XCTAssertFalse(NextTrackPreload.canQueueBehindCurrent(bufferedUntil: 170, itemDuration: 180, remaining: 15))
+        XCTAssertFalse(NextTrackPreload.canQueueBehindCurrent(bufferedUntil: nil, itemDuration: 180, remaining: 15))
+        XCTAssertFalse(NextTrackPreload.canQueueBehindCurrent(bufferedUntil: 180, itemDuration: .nan, remaining: 15))
+        XCTAssertFalse(NextTrackPreload.canQueueBehindCurrent(bufferedUntil: 180, itemDuration: 180, remaining: 0.2))
+    }
+
+    @MainActor
+    func testQueueModeSeekAndQualityChangesDropThePreparedNextTrack() throws {
+        let tracks = try ["A", "B", "C"].map { try song($0) }
+        let player = PlayerController()
+        player.play(song: tracks[0], in: tracks, selectedQueueIndex: 0, session: session())
+        defer { player.setSession(nil, forgetPreviousAccount: true) }
+
+        player.markNextTrackPreparedForTesting()
+        XCTAssertEqual(player.preparedNextTrackTarget?.songID, "B")
+        // Adding to the end leaves B next: it stays prepared.
+        player.addToQueueEnd(try song("E"))
+        XCTAssertEqual(player.preparedNextTrackTarget?.songID, "B")
+        // 下一首播放 puts D next.
+        player.playNext(try song("D"))
+        XCTAssertNil(player.preparedNextTrackTarget)
+
+        player.markNextTrackPreparedForTesting()
+        XCTAssertEqual(player.preparedNextTrackTarget?.songID, "D")
+        player.cyclePlaybackMode()
+        XCTAssertNil(player.preparedNextTrackTarget)
+
+        player.markNextTrackPreparedForTesting()
+        XCTAssertNotNil(player.preparedNextTrackTarget)
+        player.seek(toElapsed: 10)
+        XCTAssertNil(player.preparedNextTrackTarget)
+
+        player.markNextTrackPreparedForTesting()
+        XCTAssertNotNil(player.preparedNextTrackTarget)
+        player.setPlaybackQualityPreferences(PlaybackQualityPreferences(
+            cellularQuality: .low, wifiQuality: .low, localNetworkQuality: .low
+        ))
+        XCTAssertNil(player.preparedNextTrackTarget)
+
+        // Repeat-one replays the current track, so nothing is prepared for it.
+        player.cyclePlaybackMode()
+        XCTAssertEqual(player.repeatMode, .one)
+        player.markNextTrackPreparedForTesting()
+        XCTAssertNil(player.preparedNextTrackTarget)
+    }
+
+    @MainActor
+    func testPreparedNextTrackGoesOnlyToTheEntryItWasPreparedFor() throws {
+        let tracks = try ["A", "B", "C"].map { try song($0) }
+        let player = PlayerController()
+        player.play(song: tracks[0], in: tracks, selectedQueueIndex: 0, session: session())
+        defer { player.setSession(nil, forgetPreviousAccount: true) }
+
+        player.markNextTrackPreparedForTesting()
+        XCTAssertNil(player.takePreparedNextTrack(for: tracks[2], queueIndex: 2))
+        XCTAssertNil(player.takePreparedNextTrack(for: tracks[2], queueIndex: 1))
+        XCTAssertNil(player.takePreparedNextTrack(for: tracks[1], queueIndex: nil))
+        // Refused, so it's still there for its own entry.
+        XCTAssertEqual(player.preparedNextTrackTarget?.songID, "B")
+        XCTAssertEqual(player.takePreparedNextTrack(for: tracks[1], queueIndex: 1)?.song.id, "B")
+        XCTAssertNil(player.preparedNextTrackTarget)
+    }
+
+    private func preloadTarget(
+        queueIndex: Int = 3,
+        entryID: UUID = preloadEntryID,
+        songID: String = "next",
+        repeatMode: RepeatMode = .none,
+        isShuffleEnabled: Bool = false,
+        route: NextTrackPreload.Route = .init(networkKind: .wifi, localServerURL: nil, quality: .veryHigh)
+    ) -> NextTrackPreload.Target {
+        NextTrackPreload.Target(
+            queueIndex: queueIndex,
+            entryID: entryID,
+            songID: songID,
+            repeatMode: repeatMode,
+            isShuffleEnabled: isShuffleEnabled,
+            route: route
+        )
+    }
+
     func testRetryPlaylistCreationAppendsOnlyMissingTracks() async throws {
         let ids = (0..<162).map { "song-\($0)" }
         let fixture = PlaylistFixture(songs: Array(ids.prefix(160)))
@@ -1439,6 +1628,9 @@ private func waitFor(
     }
     XCTFail("Timed out waiting", file: file, line: line)
 }
+
+/// The queue entry the next-track preload tests prepare by default.
+private let preloadEntryID = UUID()
 
 private func decodedItem(_ fields: [String: Any]) throws -> EmbyAudioItem {
     try JSONDecoder().decode(EmbyAudioItem.self, from: JSONSerialization.data(withJSONObject: fields))
