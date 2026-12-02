@@ -169,6 +169,120 @@ final class RegressionTests: XCTestCase {
         XCTAssertTrue(player.hasPendingQueueWriteForTesting)
     }
 
+    /// At launch the current song is read ahead of the saved queue. A song added to the queue
+    /// before the queue was read used to be added to that one song, which was then saved in the
+    /// saved queue's place.
+    @MainActor
+    func testQueueEditsMadeWhileTheSavedQueueIsReadAreMadeOnIt() throws {
+        let tracks = try ["A", "B", "C", "D"].map { try song($0) }
+        let player = PlayerController()
+        player.setSession(session())
+        defer { player.setSession(nil, forgetPreviousAccount: true) }
+        let state = PlaybackQueueSnapshotStore.State(
+            queueRevision: UUID(), currentSongID: "B", currentQueueIndex: 1,
+            currentPosition: 12, isShuffleEnabled: false, repeatMode: .none, currentSong: tracks[1]
+        )
+        player.applyRestoredCurrentSongForTesting(state)
+        XCTAssertEqual(player.restoredSong?.id, "B")
+
+        // Until the queue is read nothing is changed, and nothing is saved over it.
+        player.playNext(try song("X"))
+        player.addToQueueEnd(try song("Y"))
+        player.clearUpcomingQueue()
+        XCTAssertEqual(player.queue.map(\.id), ["B"])
+        XCTAssertFalse(player.hasPendingQueueWriteForTesting)
+
+        player.applyRestoredQueueSnapshotForTesting(queueSnapshot(of: tracks, state: state))
+        XCTAssertEqual(player.queue.map(\.id), ["A", "B", "X", "C", "D", "Y"])
+        XCTAssertEqual(player.restoredSong?.id, "B")
+        XCTAssertEqual(player.restoredQueuePosition, 12)
+        XCTAssertTrue(player.hasPendingQueueWriteForTesting)
+    }
+
+    /// With no saved queue to read, the song read ahead is the queue, and the edits are made on it.
+    @MainActor
+    func testQueueEditsAreMadeOnTheSongReadAheadWhenNoQueueWasSaved() throws {
+        let saved = try song("B")
+        let player = PlayerController()
+        player.applyRestoredCurrentSongForTesting(PlaybackQueueSnapshotStore.State(
+            queueRevision: UUID(), currentSongID: "B", currentQueueIndex: 0,
+            currentPosition: 0, isShuffleEnabled: false, repeatMode: .none, currentSong: saved
+        ))
+        player.playNext(try song("X"))
+        XCTAssertEqual(player.queue.map(\.id), ["B"])
+
+        player.applyRestoredQueueSnapshotForTesting(nil)
+        XCTAssertEqual(player.queue.map(\.id), ["B", "X"])
+        XCTAssertEqual(player.restoredSong?.id, "B")
+    }
+
+    /// Playing from another list before the saved queue is read replaces it, and the edits that
+    /// were waiting for it go with it.
+    @MainActor
+    func testPlayingAnotherListWhileTheSavedQueueIsReadReplacesIt() throws {
+        let tracks = try ["A", "B", "C", "D"].map { try song($0) }
+        let other = try ["P", "Q"].map { try song($0) }
+        let account = session()
+        let player = PlayerController()
+        player.setSession(account)
+        defer { player.setSession(nil, forgetPreviousAccount: true) }
+        let state = PlaybackQueueSnapshotStore.State(
+            queueRevision: UUID(), currentSongID: "B", currentQueueIndex: 1,
+            currentPosition: 12, isShuffleEnabled: false, repeatMode: .none, currentSong: tracks[1]
+        )
+        player.applyRestoredCurrentSongForTesting(state)
+        player.playNext(try song("X"))
+        player.play(song: other[0], in: other, selectedQueueIndex: 0, session: account)
+
+        player.applyRestoredQueueSnapshotForTesting(queueSnapshot(of: tracks, state: state))
+        XCTAssertEqual(player.queue.map(\.id), ["P", "Q"])
+    }
+
+    /// The playback mode can change in that time as well. Shuffling the one song read ahead used
+    /// to take the saved queue's place; now the saved queue is put in the new mode's order once
+    /// it's read.
+    @MainActor
+    func testShuffleSwitchedWhileTheSavedQueueIsReadReordersIt() throws {
+        let tracks = try ["A", "B", "C", "D"].map { try song($0) }
+
+        // Saved on 单曲循环, in order; the next mode is 随机.
+        let shuffling = PlayerController()
+        let inOrder = PlaybackQueueSnapshotStore.State(
+            queueRevision: UUID(), currentSongID: "C", currentQueueIndex: 2,
+            currentPosition: 0, isShuffleEnabled: false, repeatMode: .one, currentSong: tracks[2]
+        )
+        shuffling.applyRestoredCurrentSongForTesting(inOrder)
+        shuffling.cyclePlaybackMode()
+        XCTAssertTrue(shuffling.isShuffleEnabled)
+        shuffling.applyRestoredQueueSnapshotForTesting(queueSnapshot(of: tracks, state: inOrder))
+        XCTAssertTrue(shuffling.isShuffleEnabled)
+        XCTAssertEqual(shuffling.repeatMode, .none)
+        XCTAssertEqual(shuffling.queue.first?.id, "C")
+        XCTAssertEqual(shuffling.restoredSong?.id, "C")
+        XCTAssertEqual(Set(shuffling.queue.map(\.id)), ["A", "B", "C", "D"])
+        // Back to 顺序播放: the order the queue was saved in.
+        shuffling.cyclePlaybackMode()
+        XCTAssertEqual(shuffling.queue.map(\.id), ["A", "B", "C", "D"])
+        XCTAssertEqual(shuffling.restoredSong?.id, "C")
+
+        // Saved on 随机; the next mode is 顺序播放.
+        let ordering = PlayerController()
+        let shuffledOrder = [tracks[1], tracks[3], tracks[0], tracks[2]]
+        let shuffled = PlaybackQueueSnapshotStore.State(
+            queueRevision: UUID(), currentSongID: "B", currentQueueIndex: 0,
+            currentPosition: 0, isShuffleEnabled: true, repeatMode: .none, currentSong: tracks[1]
+        )
+        ordering.applyRestoredCurrentSongForTesting(shuffled)
+        ordering.cyclePlaybackMode()
+        XCTAssertFalse(ordering.isShuffleEnabled)
+        ordering.applyRestoredQueueSnapshotForTesting(
+            queueSnapshot(of: shuffledOrder, beforeShuffle: tracks, state: shuffled)
+        )
+        XCTAssertFalse(ordering.isShuffleEnabled)
+        XCTAssertEqual(ordering.queue.map(\.id), ["A", "B", "C", "D"])
+        XCTAssertEqual(ordering.restoredSong?.id, "B")
+    }
+
     /// A network change used to restart a stream playing fine from a long buffer: a dropout and
     /// a rebuffer on every Wi-Fi↔cellular handoff.
     func testNetworkReconnectWaitsWhileTheBufferLasts() throws {
@@ -1163,6 +1277,21 @@ final class RegressionTests: XCTestCase {
         return EmbySession(
             serverURL: URL(string: "https://\(id).example.test/")!,
             userId: id, username: id, accessToken: "test-token"
+        )
+    }
+
+    /// The saved queue as it's read back at launch, with the state it was saved with.
+    private func queueSnapshot(
+        of queue: [EmbyAudioItem],
+        beforeShuffle: [EmbyAudioItem]? = nil,
+        state: PlaybackQueueSnapshotStore.State
+    ) -> PlaybackQueueSnapshot {
+        PlaybackQueueSnapshot(
+            version: PlaybackQueueSnapshotStore.currentVersion, savedAt: .now, queue: queue,
+            queueBeforeShuffle: beforeShuffle, currentSongID: state.currentSongID,
+            currentQueueIndex: state.currentQueueIndex, queueRevision: state.queueRevision,
+            currentPosition: state.currentPosition, isShuffleEnabled: state.isShuffleEnabled,
+            repeatMode: state.repeatMode
         )
     }
 

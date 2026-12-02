@@ -39,13 +39,15 @@ extension PlayerController {
             // The reconnect that waited for this check runs now, once, at the new address and quality.
             performNetworkRecovery()
         } else if kindChanged {
-            restartIfQualityChanged()
+            restartIfQualityChanged(waitsForBuffer: true)
         }
     }
 
     /// Restarts a streaming Emby track at its position when the quality for the current network
-    /// now serves it differently. NetEase songs are left alone.
-    func restartIfQualityChanged() {
+    /// now serves it differently. NetEase songs are left alone. A quality the user has just
+    /// picked applies at once. One that changed because the network did (`waitsForBuffer`) waits
+    /// as any reconnect for a network change does, while the track plays on from its buffer.
+    func restartIfQualityChanged(waitsForBuffer: Bool) {
         guard let currentSong,
               currentSong.netease == nil,
               currentStreamURL != nil,
@@ -57,6 +59,12 @@ extension PlayerController {
         // report a new Emby play session nobody is listening to. The next play tap rebuilds it.
         guard wantsPlayback else {
             reconnectsOnResume = true
+            return
+        }
+        guard waitsForBuffer else {
+            // The buffer of a healthy stream never runs low, so waiting for it would leave the
+            // rest of the track (an hour of an audiobook) at the quality the user just changed.
+            reconnectCurrentTrack()
             return
         }
         // Playing from a long buffer, the new quality applies once that runs low, or from the

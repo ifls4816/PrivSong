@@ -1710,8 +1710,9 @@ private struct LyricLinesView: View, Equatable {
     @State private var scrollPhase: ScrollPhase = .idle
     /// Moves still under way, oldest first. Each one adds its own lag to the lines.
     @State private var glides: [LyricGlide] = []
-    /// When the user took hold of the lyrics during a move. The lag still left fades out from then,
-    /// so the lines line up under the finger instead of carrying on without it.
+    /// When the user took hold of the lyrics during a move, or lines began changing too fast to
+    /// string out. The lag still left fades out from then, so the lines line up under the finger
+    /// (or with the column) instead of carrying on without it.
     @State private var glideRelease: Date?
     @State private var tracking = LyricScrollTracking()
     let lines: [LyricLine]
@@ -1831,15 +1832,25 @@ private struct LyricLinesView: View, Equatable {
             }
             return
         }
-        if wasFollowing, let previousID, let distance = glideDistance(from: previousID, to: id) {
+        // Lines changing faster than a move can be strung out (the progress bar dragged across the
+        // lyrics): each move's lag would add to the ones before it, and the lines below, the
+        // active one among them, would trail the column by several lines. The lags under way
+        // fade out instead, and the column moves in one piece until the pace drops.
+        let now = Date.now
+        let isRapid = tracking.lastLineChange.map { now.timeIntervalSince($0) < LyricGlide.minimumInterval } ?? false
+        tracking.lastLineChange = now
+        if isRapid, !glides.isEmpty, glideRelease == nil {
+            glideRelease = now
+        }
+        if !isRapid, wasFollowing, let previousID, let distance = glideDistance(from: previousID, to: id) {
             // Added outside the animation: a lag starts at zero and is never animated itself.
-            glides.append(LyricGlide(start: .now, distance: distance, target: activeIndex, rowCount: lines.count))
+            glides.append(LyricGlide(start: now, distance: distance, target: activeIndex, rowCount: lines.count))
             withAnimation(LyricGlide.animation) {
                 proxy.scrollTo(id, anchor: Self.anchor)
             }
         } else {
-            // Back from wherever the user left the lyrics, or a jump too long to string out:
-            // the column moves in one piece on a well-damped spring.
+            // Back from wherever the user left the lyrics, a jump too long to string out, or
+            // lines changing too fast to: the column moves in one piece on a well-damped spring.
             withAnimation(.spring(response: 0.62, dampingFraction: 0.9)) {
                 proxy.scrollTo(id, anchor: Self.anchor)
             }
@@ -1909,6 +1920,9 @@ private final class LyricScrollTracking {
     /// Whether the column still rests where it was last brought, so the next move can be strung
     /// out from there. False once the user has scrolled it themselves.
     var isFollowing = false
+    /// When the active line last changed with the column following it, to tell lines changing too
+    /// fast to string out (`LyricGlide.minimumInterval`).
+    var lastLineChange: Date?
 }
 
 /// One move of the lyrics to a new active line. The column scrolls `distance` on `animation`;
@@ -1923,7 +1937,11 @@ private struct LyricGlide {
     static let stagger: TimeInterval = 0.055
     /// Lines further along all wait as long as this many steps, and move as one.
     static let maxSteps = 9
-    /// How quickly the lag left over fades once the user takes hold.
+    /// A line change this soon after the last one isn't strung out. At ten lines a second (the
+    /// progress bar dragged across the lyrics) the lags of the moves still under way add up to
+    /// about three lines' worth; this far apart, to about a quarter of one.
+    static let minimumInterval: TimeInterval = 0.3
+    /// How quickly the lag left over fades once the user takes hold, or lines change too fast.
     static let releaseDuration: TimeInterval = 0.25
     /// A lag this small, in points, no longer shows; a move is over once every line is within it.
     static let settleThreshold = 0.5

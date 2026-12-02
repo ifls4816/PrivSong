@@ -122,6 +122,10 @@ final class PlayerController {
     /// command has something to start; the saved queue takes its place once read. Nothing is
     /// saved meanwhile: it would write over the queue it stands in for.
     @ObservationIgnored private var restoredQueueIsProvisional = false
+    /// Queue edits asked for while the queue was only that song. They are made on the saved queue
+    /// once it's read, in the order they were asked for: made on the one-song queue, they would
+    /// have taken its place, and the saved queue would have been lost.
+    @ObservationIgnored private var editsAwaitingRestoredQueue: [QueueEditAwaitingRestore] = []
     /// A play command (headphones, CarPlay, the lock screen) came in at launch before the saved
     /// song was read; it plays as soon as it is.
     @ObservationIgnored private var playsWhenRestored = false
@@ -330,6 +334,16 @@ final class PlayerController {
     var hasPendingQueueWriteForTesting: Bool {
         queueSaver.hasPendingQueueWrite
     }
+
+    /// For tests: the first step of reading the saved queue at launch, the current song alone.
+    func applyRestoredCurrentSongForTesting(_ state: PlaybackQueueSnapshotStore.State) {
+        applyRestoredCurrentSong(state)
+    }
+
+    /// For tests: the second step, the saved queue itself (nil when there is none to read).
+    func applyRestoredQueueSnapshotForTesting(_ snapshot: PlaybackQueueSnapshot?) {
+        applyRestoredQueueSnapshot(snapshot)
+    }
     #endif
 
     // MARK: Commands
@@ -376,6 +390,7 @@ final class PlayerController {
     /// the next one paused too; deleting shouldn't start playback.
     func removeDeletedSong(_ song: EmbyAudioItem) {
         adoptQueuedNextTrackIfAdvanced()
+        guard !holdsForRestoredQueue(.removeDeleted(song)) else { return }
         if currentSong?.id == song.id {
             playRelative(offset: 1, wrap: repeatMode == .all, autoplay: wantsPlayback)
             if currentSong?.id == song.id {
@@ -460,7 +475,7 @@ final class PlayerController {
         // Only a change to the current network's quality can alter how the track is served.
         guard preferences.quality(for: networkKind) != previousQuality else { return }
         discardPreparedNextTrack()
-        restartIfQualityChanged()
+        restartIfQualityChanged(waitsForBuffer: false)
     }
 
     func seek(to progress: Double) {
@@ -502,6 +517,13 @@ final class PlayerController {
     }
 
     private func toggleShuffle() {
+        // Only the current song has been read at launch: the mode changes now, and the saved
+        // queue is put in that order once it's read (`applyRestoredQueueSnapshot`). Shuffling
+        // the one-song queue would have taken the saved queue's place.
+        guard !restoredQueueIsProvisional else {
+            isShuffleEnabled.toggle()
+            return
+        }
         let reference = currentSong ?? restoredSong
         if isShuffleEnabled {
             if let originalQueue = queueBeforeShuffle {
@@ -563,6 +585,9 @@ final class PlayerController {
 
     func clearUpcomingQueue() {
         adoptQueuedNextTrackIfAdvanced()
+        // Only the current song has been read at launch: nothing queued is on screen to clear,
+        // and the saved queue still being read isn't dropped unseen.
+        guard !restoredQueueIsProvisional else { return }
         guard let currentIndex = currentQueueIndex ?? restoredQueueIndex else {
             applyActiveQueue([])
             return
@@ -1348,11 +1373,34 @@ final class PlayerController {
     // MARK: Queue edits
 
     private func replaceQueue(_ songs: [EmbyAudioItem], entries: [PlaybackQueueEntry]? = nil) {
-        // Any queue set here replaces the one song read ahead at launch.
+        // Any queue set here replaces the one song read ahead at launch, and with it the edits
+        // that were waiting for the saved queue.
         restoredQueueIsProvisional = false
+        editsAwaitingRestoredQueue = []
         playbackQueue.replace(with: songs, entries: entries)
     }
 
+    /// While the queue is only the song read ahead at launch, keeps `edit` for the saved queue
+    /// (`applyRestoredQueueSnapshot` makes it there) and returns true: the caller leaves the
+    /// queue as it is.
+    private func holdsForRestoredQueue(_ edit: QueueEditAwaitingRestore) -> Bool {
+        guard restoredQueueIsProvisional else { return false }
+        editsAwaitingRestoredQueue.append(edit)
+        return true
+    }
+
+    private func makeQueueEdit(_ edit: QueueEditAwaitingRestore) {
+        switch edit {
+        case let .insert(song, offsetFromCurrent):
+            insertIntoUpcoming(song, offsetFromCurrent: offsetFromCurrent)
+        case let .removeDeleted(song):
+            removeDeletedSong(song)
+        }
+    }
+
+    /// Sets the queue after an edit. Never reached while the queue is only the song read ahead at
+    /// launch: every edit waits for the saved queue (`holdsForRestoredQueue`), or has nothing
+    /// queued to act on.
     private func applyActiveQueue(_ songs: [EmbyAudioItem], entries: [PlaybackQueueEntry]? = nil) {
         let reference = currentSong ?? restoredSong
         let activeIndex = currentQueueIndex ?? restoredQueueIndex
@@ -1363,8 +1411,6 @@ final class PlayerController {
             reference: reference,
             isShuffled: isShuffleEnabled
         )
-        // Any queue set here replaces the one song read ahead at launch.
-        restoredQueueIsProvisional = false
         if currentSong != nil { currentQueueIndex = index } else { restoredQueueIndex = index }
         syncQueueSnapshots()
         syncRemoteCommandAvailability()
@@ -1384,6 +1430,7 @@ final class PlayerController {
         adoptQueuedNextTrackIfAdvanced()
         guard song.id != currentSong?.id else { return }
         guard song.id != restoredSong?.id else { return }
+        guard !holdsForRestoredQueue(.insert(song, offsetFromCurrent: offsetFromCurrent)) else { return }
         guard let index = currentQueueIndex ?? restoredQueueIndex, queueEntries.indices.contains(index) else {
             applyActiveQueue(queue + [song])
             return
@@ -1467,6 +1514,14 @@ final class PlayerController {
         // From here the queue is saved as it is: with nothing more read, the song read ahead is
         // the whole queue.
         restoredQueueIsProvisional = false
+        // Edits asked for while it was being read are made on whichever queue this leaves.
+        let edits = editsAwaitingRestoredQueue
+        editsAwaitingRestoredQueue = []
+        defer {
+            for edit in edits {
+                makeQueueEdit(edit)
+            }
+        }
         guard let snapshot, !snapshot.queue.isEmpty else { return }
         if replacesProvisional, currentSong != nil {
             adoptRestoredQueueAroundCurrentSong(snapshot)
@@ -1475,10 +1530,13 @@ final class PlayerController {
         // Playback started from another list before the snapshot finished loading; that queue wins.
         guard currentSong == nil, queue.isEmpty || replacesProvisional else { return }
 
+        // The modes read ahead with the current song are the latest, and may have been changed
+        // since: the repeat mode stands, and a shuffle mode other than the one the queue was
+        // saved in puts the queue in its order below.
+        let shuffleChanged = replacesProvisional && isShuffleEnabled != snapshot.isShuffleEnabled
         replaceQueue(snapshot.queue)
-        // The modes read ahead with the current song are the latest, and may have been changed since.
+        isShuffleEnabled = snapshot.isShuffleEnabled
         if !replacesProvisional {
-            isShuffleEnabled = snapshot.isShuffleEnabled
             repeatMode = snapshot.repeatMode
         }
         queueBeforeShuffle = isShuffleEnabled ? snapshot.queueBeforeShuffle : nil
@@ -1493,6 +1551,9 @@ final class PlayerController {
 
         syncQueueSnapshots(persists: false)
         syncRemoteCommandAvailability()
+        if shuffleChanged {
+            toggleShuffle()
+        }
         // The lock screen and Control Center show the restored song, paused, with its artwork.
         if let song = restoredSong, let session {
             loadArtwork(for: song, session: session)
@@ -1512,11 +1573,19 @@ final class PlayerController {
         } else {
             return
         }
+        // The shuffle mode may have been changed since the song started: the queue goes in as it
+        // was saved, then into the order the mode now asks for.
+        let shuffleChanged = isShuffleEnabled != snapshot.isShuffleEnabled
         replaceQueue(snapshot.queue)
+        isShuffleEnabled = snapshot.isShuffleEnabled
         queueBeforeShuffle = isShuffleEnabled ? snapshot.queueBeforeShuffle : nil
         currentQueueIndex = index
         adoptRestoredRevision(of: snapshot)
-        syncQueueSnapshots()
+        if shuffleChanged {
+            toggleShuffle()
+        } else {
+            syncQueueSnapshots()
+        }
         syncNowPlaying(force: true)
         syncRemoteCommandAvailability()
         dropStalePreparedNextTrack()
@@ -1872,6 +1941,15 @@ final class PlayerController {
             self.isLoadingLyrics = false
         }
     }
+}
+
+/// A queue edit asked for at launch while only the current song had been read. It's made once
+/// the saved queue is in place (`PlayerController.editsAwaitingRestoredQueue`).
+private enum QueueEditAwaitingRestore {
+    /// 下一首播放 (`offsetFromCurrent` 1) or 添加到队尾 (nil).
+    case insert(EmbyAudioItem, offsetFromCurrent: Int?)
+    /// The song was deleted from the server.
+    case removeDeleted(EmbyAudioItem)
 }
 
 private extension TimeInterval {

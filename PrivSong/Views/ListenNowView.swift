@@ -261,16 +261,17 @@ private struct PlaylistShelfCard: View {
         }
     }
 
-    /// The covers of the first four songs. `PlaylistArtworkGrid` shows more than one as a 2×2
-    /// grid of tiles about 75 pt across, so those are asked for at thumbnail size; a lone cover
-    /// fills the card and is asked for at cover size. Asked for at cover size, the grids of a
-    /// full shelf took up most of the image cache.
+    /// The covers of the first four songs. With all four, `PlaylistArtworkGrid` covers the card
+    /// with tiles about 75 pt across, so they are asked for at thumbnail size: asked for at cover
+    /// size, the grids of a full shelf took up most of the image cache. With fewer, the first
+    /// cover shows at the card's full size, alone or where a tile is missing, and a thumbnail
+    /// stretched that far stays blurred; those are asked for at cover size.
     private var artworkURLs: [AuthenticatedURL] {
-        let songs = playlist.songs.prefix(4)
+        let songs = playlist.songs.prefix(PlaylistArtworkGrid.tileCount)
         // Whether a song has a cover doesn't depend on the size asked for, so the thumbnails
         // tell how many covers there are.
         let thumbnails = songs.compactMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) }
-        guard thumbnails.count <= 1 else { return thumbnails }
+        guard thumbnails.count < PlaylistArtworkGrid.tileCount else { return thumbnails }
         return songs.compactMap { store.imageURL(for: $0, size: ArtworkPixelSize.cover) }
     }
 }
@@ -805,6 +806,10 @@ private struct PlaylistDetailLoaderView: View {
 /// space the tiles apart and round the grid like a cover; the 主页 shelf sets `gap` and
 /// `cornerRadius` to 0, so the tiles meet edge to edge and the card rounds the corners.
 struct PlaylistArtworkGrid: View {
+    /// How many covers fill the grid. With fewer, the first one, drawn at the grid's full size
+    /// behind the tiles, shows where a tile is missing.
+    static let tileCount = 4
+
     let artworkURLs: [AuthenticatedURL]
     var gap: CGFloat = 2
     /// The outer corners; nil rounds them like a cover of the grid's size.

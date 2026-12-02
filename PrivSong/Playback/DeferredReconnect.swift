@@ -1,7 +1,7 @@
 import Foundation
 
 /// When to reconnect a playing stream that a network change left on the old network's
-/// connection, or a quality change at the old quality. With a long buffer ahead it plays on from
+/// connection, or at the quality set for the old network. With a long buffer ahead it plays on from
 /// that buffer (up to 45 s, `preferredForwardBufferDuration`), and the reconnect waits until the
 /// buffer runs low: reconnecting at once made a dropout and a rebuffer on every Wi-Fi↔cellular
 /// handoff. A connection that really died drains the buffer, so the reconnect still comes in time.
