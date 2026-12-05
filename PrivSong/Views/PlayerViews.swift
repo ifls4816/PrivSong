@@ -86,7 +86,7 @@ struct MiniPlayerView: View {
                     }
                 }
             } label: {
-                PlayButtonLabel(allowsSpinner: player.currentSong != nil) {
+                PlayButtonLabel(isLoading: player.currentSong != nil && player.isBuffering) {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title3)
                         .foregroundStyle(.primary.opacity(song == nil ? 0.35 : 1))
@@ -159,45 +159,82 @@ struct MiniPlayerView: View {
     }
 }
 
-/// The play button's glyph, which gives way to a spinner only once the player has been buffering
+/// The play button's glyph, which gives way to a loading indicator only once playback has been waiting
 /// for a moment. A seek, a tap on a lyric line and the start of a track each buffer for a fraction
 /// of a second; swapping the glyph out and back for that flickered on every tap. Shared by the
 /// mini player and the player page.
 private struct PlayButtonLabel<Glyph: View, Spinner: View>: View {
-    /// How long buffering has to last before the spinner shows.
-    private static var spinnerDelay: Duration { .milliseconds(400) }
+    private static var loadingDelay: Duration { .milliseconds(400) }
 
-    @Environment(PlayerController.self) private var player
-    /// Whether the buffering under way has lasted `spinnerDelay`.
-    @State private var hasBufferedLong = false
-    /// Off while nothing is loaded, when the button starts playback rather than pausing it.
-    let allowsSpinner: Bool
+    @State private var hasWaitedLongEnough = false
+    let isLoading: Bool
+    let loadingAnimation: Animation?
     let glyph: Glyph
     let spinner: Spinner
 
-    init(allowsSpinner: Bool = true, @ViewBuilder glyph: () -> Glyph, @ViewBuilder spinner: () -> Spinner) {
-        self.allowsSpinner = allowsSpinner
+    init(
+        isLoading: Bool,
+        loadingAnimation: Animation? = nil,
+        @ViewBuilder glyph: () -> Glyph,
+        @ViewBuilder spinner: () -> Spinner
+    ) {
+        self.isLoading = isLoading
+        self.loadingAnimation = loadingAnimation
         self.glyph = glyph()
         self.spinner = spinner()
     }
 
     var body: some View {
+        let showsLoading = isLoading && hasWaitedLongEnough
+
         ZStack {
-            // Buffering is checked here as well as through the flag, so the glyph is back the
-            // moment buffering ends, before the task below has run.
-            if allowsSpinner && player.isBuffering && hasBufferedLong {
+            if showsLoading {
                 spinner
             } else {
                 glyph
             }
         }
-        .task(id: player.isBuffering) {
-            hasBufferedLong = false
-            guard player.isBuffering else { return }
-            try? await Task.sleep(for: Self.spinnerDelay)
+        .animation(loadingAnimation, value: showsLoading)
+        .task(id: isLoading) {
+            hasWaitedLongEnough = false
+            guard isLoading else { return }
+            try? await Task.sleep(for: Self.loadingDelay)
             guard !Task.isCancelled else { return }
-            hasBufferedLong = true
+            hasWaitedLongEnough = true
         }
+    }
+}
+
+private struct PlaybackLoadingWave: View {
+    @State private var startDate = Date()
+
+    let reduceMotion: Bool
+
+    private let barHeights: [CGFloat] = [21, 32, 25]
+    private let cycleDuration: TimeInterval = 1.24
+    private let barStagger: TimeInterval = 0.24
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(startDate))
+
+            HStack(spacing: 5) {
+                ForEach(barHeights.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(.primary.opacity(index == 1 ? 1 : 0.7))
+                        .frame(width: 6, height: barHeights[index])
+                        .scaleEffect(x: 1, y: barScale(at: elapsed + Double(index) * barStagger))
+                }
+            }
+        }
+    }
+
+    private func barScale(at elapsed: TimeInterval) -> CGFloat {
+        guard !reduceMotion else { return 1 }
+        let progress = elapsed.truncatingRemainder(dividingBy: cycleDuration) / cycleDuration
+        let riseAndFall = 1 - abs(2 * progress - 1)
+        let easedProgress = UnitCurve.easeInOut.value(at: riseAndFall)
+        return CGFloat(0.45 + 0.55 * easedProgress)
     }
 }
 
@@ -951,7 +988,10 @@ struct NowPlayingView: View {
     }
 
     private func playPauseButton(song: EmbyAudioItem, compact: Bool) -> some View {
-        Button {
+        let isLoading = player.isBuffering || player.isSeeking
+        let loadingStatus = player.isSeeking ? "正在跳转" : "正在缓冲"
+
+        return Button {
             transportFeedbackTrigger += 1
             if player.currentSong == nil {
                 // Continue the queue saved from the last run; otherwise start this song.
@@ -962,7 +1002,10 @@ struct NowPlayingView: View {
                 player.togglePlayPause()
             }
         } label: {
-            PlayButtonLabel {
+            PlayButtonLabel(
+                isLoading: isLoading,
+                loadingAnimation: reduceMotion ? nil : .easeInOut(duration: 0.18)
+            ) {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: compact ? 34 : 45, weight: .semibold))
                     // Play and pause morph into each other; a symbol change only morphs
@@ -970,16 +1013,15 @@ struct NowPlayingView: View {
                     .contentTransition(.symbolEffect(.replace))
                     .animation(.default, value: player.isPlaying)
             } spinner: {
-                ProgressView()
-                    .controlSize(compact ? .regular : .large)
-                    .tint(.primary)
-                    .scaleEffect(compact ? 1 : 1.28)
-                    .frame(width: 48, height: 48)
+                PlaybackLoadingWave(reduceMotion: reduceMotion)
+                    .scaleEffect(compact ? 0.82 : 1)
+                    .accessibilityHidden(true)
             }
             .frame(width: compact ? 56 : 68, height: compact ? 52 : 62)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+        .accessibilityValue(isLoading ? loadingStatus : "")
     }
 
     private func favoriteButton(_ song: EmbyAudioItem) -> some View {
