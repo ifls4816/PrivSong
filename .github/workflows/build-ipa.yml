@@ -1,8 +1,16 @@
 name: Build IPA
 
 on:
+  # Only iOS changes are worth a simulator/device build; an Android-only push
+  # used to trigger this too, which just burned runner minutes.
   push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ipa.yml'
   pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ipa.yml'
   workflow_dispatch:
 
 permissions:
