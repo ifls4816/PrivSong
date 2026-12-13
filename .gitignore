@@ -1,5 +1,6 @@
 .DS_Store
 DerivedData/
+.xcode-home/
 build/
 *.xcuserstate
 *.xcworkspace/xcuserdata/

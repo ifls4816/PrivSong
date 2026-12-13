@@ -20,6 +20,12 @@ jobs:
     name: Regression tests (iOS ${{ matrix.ios }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+
+    # The Xcode project lives in ios/ so it sits beside android/ at the repo root.
+    defaults:
+      run:
+        working-directory: ios
+
     strategy:
       fail-fast: false
       matrix:
@@ -66,7 +72,7 @@ jobs:
         with:
           name: test-ios-${{ matrix.ios }}
           path: |
-            test.log
-            PrivSongTests.xcresult
+            ios/test.log
+            ios/PrivSongTests.xcresult
           if-no-files-found: ignore
           retention-days: 7

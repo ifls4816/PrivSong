@@ -2,9 +2,18 @@
 
 Native iOS 26.1+ music client for Emby, built with SwiftUI and AVPlayer.
 
+## Layout
+
+Each platform has its own top-level folder:
+
+```text
+ios/      Xcode project (SwiftUI app + PrivSongTests)
+android/  Android tablet port (Kotlin, Jetpack Compose, Media3)
+```
+
 ## Run
 
-Open `PrivSong.xcodeproj` in Xcode 26 or later, choose an iOS 26.1+ iPhone simulator or device, then run the `PrivSong` scheme. On GitHub Actions, the `Build IPA` workflow builds the unsigned IPA with Xcode 27, and the separate `Regression tests` workflow runs the regression suite on iOS 26 and iOS 27 simulators.
+Open `ios/PrivSong.xcodeproj` in Xcode 26 or later, choose an iOS 26.1+ iPhone simulator or device, then run the `PrivSong` scheme. On GitHub Actions, the `Build IPA` workflow builds the unsigned IPA with Xcode 27, and the separate `Regression tests` workflow runs the regression suite on iOS 26 and iOS 27 simulators.
 
 The sign-in screen accepts Emby server addresses such as:
 

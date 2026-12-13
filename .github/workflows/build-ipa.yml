@@ -18,6 +18,11 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
 
+    # The Xcode project lives in ios/ so it sits beside android/ at the repo root.
+    defaults:
+      run:
+        working-directory: ios
+
     steps:
       - uses: actions/checkout@v7
 
@@ -58,7 +63,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          path: PrivSong-unsigned.ipa
+          path: ios/PrivSong-unsigned.ipa
           archive: false
           retention-days: 14
 
@@ -67,5 +72,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: build-log
-          path: build.log
+          path: ios/build.log
           retention-days: 7
