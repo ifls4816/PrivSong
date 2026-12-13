@@ -54,9 +54,9 @@ versionCode.
 
 `versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.0` and `19`.
 
-The version name is kept in step with the iOS `MARKETING_VERSION`, so `1.0` means the same release on both
-platforms. `versionCode` is platform-local and only ever goes up, both because the ROM refuses a same-version
-replace and because the release tag is derived from it.
+Both are kept in step with the iOS `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`, so `1.0 (19)` identifies one
+build on either platform. `versionCode` has to go up for every install — the ROM refuses a same-version
+replace — and the release tag is `android-v<versionName>-<versionCode>`.
 
 ## What's in this version
 

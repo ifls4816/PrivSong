@@ -22,17 +22,20 @@ output crosses over, so either can be moved or copied on its own without breakin
 
 ## Version
 
-Both platforms carry the same marketing version — **1.0** — so a release number means the same thing on
-either side.
+Both platforms carry the same pair of numbers — **1.0 (19)** — so a version means the same thing on either
+side.
 
 | | Marketing version | Build number |
 |---|---|---|
 | iOS | `MARKETING_VERSION` in `ios/PrivSong.xcodeproj/project.pbxproj` | `CURRENT_PROJECT_VERSION` |
 | Android | `versionName` in `androidpad/app/build.gradle.kts` | `versionCode` |
 
-Bump `MARKETING_VERSION` and `versionName` together. Build numbers are platform-local and only ever go up:
-the Tmall Genie CC refuses to replace an install at the same `versionCode`, and the Android release tag is
-derived from both fields as `android-v<versionName>-<versionCode>`.
+The two pairs move together: bump the marketing version for a feature release, and bump the build number for
+every build you actually install. The build number is shared rather than tracked per platform because it only
+ever goes up anyway — the Tmall Genie CC refuses to replace an install at the same `versionCode` — and a
+shared number keeps `1.0 (19)` identifying one build instead of two.
+
+Releases are tagged `<platform>-v<version>-<build>`, for example `android-v1.0-19` or `ios-v1.0-19`.
 
 ## Run
 

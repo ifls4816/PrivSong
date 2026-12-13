@@ -29,11 +29,11 @@ Both upload their output as run artifacts: `PrivSong-unsigned.ipa`, the build lo
 
 ## Version
 
-`MARKETING_VERSION` (`1.0`) and `CURRENT_PROJECT_VERSION` (`1`) live in `PrivSong.xcodeproj/project.pbxproj`;
+`MARKETING_VERSION` (`1.0`) and `CURRENT_PROJECT_VERSION` (`19`) live in `PrivSong.xcodeproj/project.pbxproj`;
 `Info.plist` reads them as `CFBundleShortVersionString` / `CFBundleVersion`.
 
-The marketing version is kept in step with the Android `versionName`, so `1.0` means the same release on both
-platforms. The build number is platform-local: `CURRENT_PROJECT_VERSION` here, `versionCode` on Android.
+Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.0 (19)` identifies one build
+on either platform. Releases are tagged `<platform>-v<version>-<build>`, e.g. `ios-v1.0-19`.
 
 ## What's in this version
 
