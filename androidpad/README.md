@@ -6,22 +6,27 @@ Android 8.1+ tablet or phone.
 
 ## Build
 
-Needs JDK 17 and the Android SDK (platform 36, build-tools 36). On this machine both live in `D:\android-toolchain`:
+Needs JDK 17 and the Android SDK (platform 36, build-tools 36). On the machine this was developed on both
+live under `D:\android-toolchain`; if yours aren't already on `PATH`, point the two variables at them the
+same way:
 
 ```powershell
 $env:JAVA_HOME = "D:\android-toolchain\jdk17"; $env:ANDROID_HOME = "D:\android-toolchain\sdk"
 .\gradlew.bat assembleRelease
 ```
 
-The APK is `app/build/outputs/apk/release/app-release.apk`. It's signed with the machine's debug key for now.
-A copy kept outside the build directory, so it survives a `clean`, is `dist/PrivSong-android-pad-release.apk`.
+The APK is `app/build/outputs/apk/release/app-release.apk`, signed with the machine's debug key for now.
+A copy is also kept outside the build directory at `dist/PrivSong-android-pad-release.apk`, so it survives
+a `clean`.
 
 ## Install on the Tmall Genie CC
 
-adb doesn't work on that ROM; use the debug bridge (`D:\code\天猫精灵apk\调试桥使用说明`):
+`adb` doesn't work on that ROM. Use the vendor's debug bridge instead: `bridge_client.py` ships with the
+调试桥使用说明 notes, and it is **not** part of this repository, so a clone won't contain it.
 
 ```powershell
-python bridge_client.py install app\build\outputs\apk\release\app-release.apk com.privsong.app
+# Run from the debug-bridge folder; the second argument is the APK built above.
+python bridge_client.py install <path-to-app-release.apk> com.privsong.app
 ```
 
 Raise `versionCode` in `app/build.gradle.kts` before each reinstall. The ROM refuses a replace at the same versionCode.
