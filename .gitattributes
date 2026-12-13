@@ -1,0 +1,6 @@
+# The Gradle wrapper must stay LF: a CRLF shebang makes ./gradlew fail on
+# Linux and macOS with "bad interpreter". core.autocrlf is on for Windows
+# checkouts, so pin it here.
+gradlew  text eol=lf
+*.sh     text eol=lf
+*.bat    text eol=crlf

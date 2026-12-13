@@ -1,0 +1,61 @@
+# PrivSong (私音) — Android
+
+Emby music client for Android tablets, ported from the iOS app in `../ios/PrivSong` (Kotlin, Jetpack Compose, Media3).
+It's built for the Tmall Genie CC (Android 8.1 / API 27, 32-bit ARM, 1024×600 @160dpi landscape) and runs on any
+Android 8.1+ tablet or phone.
+
+## Build
+
+Needs JDK 17 and the Android SDK (platform 36, build-tools 36). On this machine both live in `D:\android-toolchain`:
+
+```powershell
+$env:JAVA_HOME = "D:\android-toolchain\jdk17"; $env:ANDROID_HOME = "D:\android-toolchain\sdk"
+.\gradlew.bat assembleRelease
+```
+
+The APK is `app/build/outputs/apk/release/app-release.apk`. It's signed with the machine's debug key for now.
+A copy kept outside the build directory, so it survives a `clean`, is `dist/PrivSong-android-pad-release.apk`.
+
+## Install on the Tmall Genie CC
+
+adb doesn't work on that ROM; use the debug bridge (`D:\code\天猫精灵apk\调试桥使用说明`):
+
+```powershell
+python bridge_client.py install app\build\outputs\apk\release\app-release.apk com.privsong.app
+```
+
+Raise `versionCode` in `app/build.gradle.kts` before each reinstall. The ROM refuses a replace at the same versionCode.
+
+## What's in this version
+
+- Emby sign-in (token kept encrypted with the Android Keystore), library cached on disk per account
+- Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书
+- Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书, 我喜欢的; detail pages are two-pane on landscape tablets
+- Audiobooks: resume the book or a chapter, see completed chapters and the last position,
+  and use Emby's playback state alongside per-account checkpoints saved on the device
+- Emby playlists: create, rename and delete playlists, order the playlist list on this device, and
+  edit the tracks in a playlist. Add tracks from the library, an Emby folder, or a song row's menu.
+- Search across the library, falling back to server search. Search keeps per-account history and
+  shows prefix suggestions and a best match.
+- Background playback with a media notification and media keys (Media3 MediaSessionService)
+- Now playing: swipe down on the cover side to close. Drag an upcoming track by
+  its handle, or tap the handle to move it one place. 清空待播 keeps the current track and earlier tracks.
+- Stream failover (transcode → original → download), as in the iOS app. Formats Android 8.1 can't decode
+  (ALAC, APE, DSD, WMA) go to Emby's AAC HLS transcode
+- Play reporting to Emby (start / progress / stop); the queue is restored after a restart
+- Quality setting (lossless or 320/256/192/128 kbps transcode), dark/light theme
+- 云音乐 (NetEase Cloud Music): QR login, 每日推荐 / 私人雷达 / 我喜欢的, hearts synced to NetEase,
+  VIP/试听 tags, and 「VIP 歌曲用 Emby 音源」. Streams are requested only when a song starts (their URLs expire),
+  at 极高 with a 标准 retry when that gives only a preview clip. Same weapi/eapi requests as the iOS app
+  (app/src/main/java/com/privsong/app/netease)
+- Lyrics in the now-playing panel, synced and tap-to-seek: NetEase serves LRC; Emby songs are read from the
+  file's own tags over HTTP range requests (ID3 USLT/TXXX, FLAC Vorbis comments, MP4 ©lyr)
+
+Unit tests (`./gradlew testReleaseUnitTest`) check the NetEase crypto against the iOS reference vectors, plus the
+LRC parser and tag reader.
+
+On Android 8.1 the VIP matcher can't fold Traditional to Simplified Chinese (android.icu's Transliterator is
+Android 10+), so 說好的幸福呢 only matches a library title written the same way there.
+
+Not ported yet: the local-address
+switching of the iOS app, and CarPlay (no Android counterpart planned).

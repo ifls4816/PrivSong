@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose draws everything; the window theme only sets the background shown while it starts. -->
+    <style name="Theme.PrivSong" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:statusBarColor">@color/window_background</item>
+        <item name="android:navigationBarColor">@color/window_background</item>
+    </style>
+    <color name="window_background">#FF111114</color>
+    <color name="ic_launcher_background">#FFFF1C2E</color>
+</resources>

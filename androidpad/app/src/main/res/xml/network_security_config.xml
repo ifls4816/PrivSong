@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Emby servers on a home network often speak plain HTTP (http://192.168.x.x:8096), so cleartext
+     is allowed, as the iOS app allows it for an http:// address the user types. HTTPS still uses
+     the system certificates. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
