@@ -4,6 +4,14 @@ Emby music client for Android tablets, ported from the iOS app in `../ios/PrivSo
 It's built for the Tmall Genie CC (Android 8.1 / API 27, 32-bit ARM, 1024×600 @160dpi landscape) and runs on any
 Android 8.1+ tablet or phone.
 
+## Layout
+
+```text
+app/             Kotlin sources, Compose UI, resources, unit tests
+gradle/          wrapper, so ./gradlew needs no Gradle install
+dist/            a built APK kept outside the build directory (git-ignored)
+```
+
 ## Build
 
 Needs JDK 17 and the Android SDK (platform 36, build-tools 36). On the machine this was developed on both
@@ -19,6 +27,16 @@ The APK is `app/build/outputs/apk/release/app-release.apk`, signed with the mach
 A copy is also kept outside the build directory at `dist/PrivSong-android-pad-release.apk`, so it survives
 a `clean`.
 
+## Continuous integration
+
+`.github/workflows/android-build.yml` runs on every push that touches `androidpad/**`: unit tests, then
+`assembleRelease`, which also runs `lintVitalRelease`. On `main` it then publishes the APK to the Releases
+page under the tag `android-v<versionName>-<versionCode>`; re-running the same version replaces the asset
+instead of creating a second tag.
+
+Because the release build is signed with the debug key of whichever machine built it, a CI build and a local
+build carry **different signatures** and cannot replace each other — uninstall before switching between them.
+
 ## Install on the Tmall Genie CC
 
 `adb` doesn't work on that ROM. Use the vendor's debug bridge instead: `bridge_client.py` ships with the
@@ -29,7 +47,16 @@ a `clean`.
 python bridge_client.py install <path-to-app-release.apk> com.privsong.app
 ```
 
-Raise `versionCode` in `app/build.gradle.kts` before each reinstall. The ROM refuses a replace at the same versionCode.
+Raise `versionCode` in `app/build.gradle.kts` before each reinstall. The ROM refuses a replace at the same
+versionCode.
+
+## Version
+
+`versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.0` and `19`.
+
+The version name is kept in step with the iOS `MARKETING_VERSION`, so `1.0` means the same release on both
+platforms. `versionCode` is platform-local and only ever goes up, both because the ROM refuses a same-version
+replace and because the release tag is derived from it.
 
 ## What's in this version
 

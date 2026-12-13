@@ -1,40 +1,54 @@
 # PrivSong (私音)
 
-Emby music client. The iOS app is the original: SwiftUI and AVPlayer, iOS 26.1+. The Android tablet port in
-`androidpad/` reimplements it in Kotlin with Jetpack Compose and Media3.
+Emby music client for two platforms, kept as one repository:
+
+- `ios/` — the original app, SwiftUI and AVPlayer, iOS 26.1+. See [ios/README.md](ios/README.md).
+- `androidpad/` — the Android tablet port, Kotlin with Jetpack Compose and Media3.
+  See [androidpad/README.md](androidpad/README.md).
+
+Each platform README carries its own build steps, CI workflows, version fields and feature list. This file
+only covers what the two have in common.
 
 ## Layout
 
-Each platform has its own top-level folder, side by side:
-
 ```text
-ios/         Xcode project (SwiftUI app + PrivSongTests)
-androidpad/  Android tablet port (Kotlin, Jetpack Compose, Media3)
+ios/            Xcode project (SwiftUI app + PrivSongTests)
+androidpad/     Android tablet port (Kotlin, Jetpack Compose, Media3)
+.github/        CI: ios/** is built and tested, androidpad/** is built and published
 ```
+
+The two folders are siblings with nothing shared between them: no script, no generated file and no build
+output crosses over, so either can be moved or copied on its own without breaking the other.
+
+## Version
+
+Both platforms carry the same marketing version — **1.0** — so a release number means the same thing on
+either side.
+
+| | Marketing version | Build number |
+|---|---|---|
+| iOS | `MARKETING_VERSION` in `ios/PrivSong.xcodeproj/project.pbxproj` | `CURRENT_PROJECT_VERSION` |
+| Android | `versionName` in `androidpad/app/build.gradle.kts` | `versionCode` |
+
+Bump `MARKETING_VERSION` and `versionName` together. Build numbers are platform-local and only ever go up:
+the Tmall Genie CC refuses to replace an install at the same `versionCode`, and the Android release tag is
+derived from both fields as `android-v<versionName>-<versionCode>`.
 
 ## Run
 
-iOS: open `ios/PrivSong.xcodeproj` in Xcode 26 or later, choose an iOS 26.1+ iPhone simulator or device, then run the `PrivSong` scheme. On GitHub Actions, the `Build IPA` workflow builds the unsigned IPA with Xcode 27, and the separate `Regression tests` workflow runs the regression suite on iOS 26 and iOS 27 simulators.
+- **iOS** — open `ios/PrivSong.xcodeproj` in Xcode 26 or later, then run the `PrivSong` scheme on an iOS
+  26.1+ simulator or device.
+- **Android** — `cd androidpad && ./gradlew assembleRelease`, then install the APK from
+  `app/build/outputs/apk/release/`. JDK 17 and the Android SDK are required; the Android README has the
+  environment variables.
 
-Android: see `androidpad/README.md` for the JDK/SDK setup, `./gradlew assembleRelease`, and installing on the Tmall Genie CC.
+Android APKs are published to the Releases page automatically on every build of `androidpad/**` on `main`.
+The iOS IPA is attached by hand.
 
-The sign-in screen accepts Emby server addresses such as:
+## Server addresses
+
+Both apps accept the same Emby server addresses, and both default to HTTPS:
 
 ```text
 https://music.example.com
 ```
-
-## Current Features
-
-- Apple Music style SwiftUI tabs: Listen Now, Library, Search, Settings
-- Emby username/password authentication
-- Local session restore with Keychain credentials and account-scoped library, queue, and history
-- Music library fetch through Emby audio item APIs
-- Album artwork loading from Emby image endpoints
-- Streaming playback through Emby audio stream URLs
-- Mini player and full now playing screen
-- Search against the Emby music library
-
-## Notes
-
-Server addresses default to HTTPS. For Emby servers on a trusted local network that only support HTTP, enter the full `http://` address and allow Local Network access when iOS prompts. HTTP sends login credentials in plaintext.
