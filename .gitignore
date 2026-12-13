@@ -3,6 +3,5 @@ DerivedData/
 .xcode-home/
 build/
 *.xcuserstate
-*.xcworkspace/xcuserdata/
-*.xcodeproj/xcuserdata/
-*.xcodeproj/project.xcworkspace/xcuserdata/
+# Any depth: the Xcode project now lives in ios/, not at the repo root.
+xcuserdata/
