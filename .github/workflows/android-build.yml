@@ -13,8 +13,10 @@ on:
       - '.github/workflows/android-build.yml'
   workflow_dispatch:
 
+# Contents write lets the publish step create the GitHub Release; everything
+# else stays read-only.
 permissions:
-  contents: read
+  contents: write
 
 # A newer push to the same branch makes the running build obsolete.
 concurrency:
@@ -56,20 +58,63 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon testReleaseUnitTest
 
-      # Debug, not release: no signing key is in CI, and minified release output
-      # is not installable for a smoke test anyway.
-      - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
+      # assembleRelease also runs lintVitalRelease, so a NewApi mistake fails
+      # the build here instead of on someone's tablet.
+      - name: Build release APK
+        run: ./gradlew --no-daemon assembleRelease
 
+      - name: Read version
+        id: ver
+        run: |
+          name="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
+          code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)"
+          if [ -z "$name" ] || [ -z "$code" ]; then
+            echo "::error::Could not read versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Built $name ($code)"
+
+      # The release build is signed with the machine debug key (see
+      # app/build.gradle.kts), so no keystore secret is needed here. The APK
+      # installs as-is; it just isn't a Play-Store-grade signature.
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: PrivSong-android-debug
+          name: PrivSong-android-${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}
           # upload-artifact resolves paths from the repo root, not from
           # working-directory above.
-          path: androidpad/app/build/outputs/apk/debug/*.apk
+          path: androidpad/app/build/outputs/apk/release/*.apk
           archive: false
           retention-days: 14
+
+      # One release per versionCode: re-running the same version refreshes the
+      # asset instead of failing on an existing tag, and bumping versionCode
+      # (required before every reinstall anyway) rolls a new release.
+      - name: Publish APK to Releases
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="android-v${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}"
+          asset="PrivSong-android-${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$asset"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag exists, replacing its asset"
+            gh release upload "$tag" "$asset" --clobber
+          else
+            gh release create "$tag" "$asset" \
+              --target "$GITHUB_SHA" \
+              --title "PrivSong Android ${{ steps.ver.outputs.name }} (${{ steps.ver.outputs.code }})" \
+              --notes "Android tablet build from ${GITHUB_SHA:0:7}.
+
+          - Signed with the debug key, so it installs as-is; it is fine for sideloading, not for the Play Store.
+          - Install over the debug bridge (\`adb\` does not work on the Tmall Genie CC) and bump \`versionCode\` before the next one."
+          fi
+          echo "Release: $(gh release view "$tag" --json url --jq .url)"
 
       - name: Upload test report
         if: always()
