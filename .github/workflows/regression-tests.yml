@@ -21,7 +21,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
 
-    # The Xcode project lives in ios/ so it sits beside android/ at the repo root.
+    # The Xcode project lives in ios/ so it sits beside androidpad/ at the repo root.
     defaults:
       run:
         working-directory: ios
