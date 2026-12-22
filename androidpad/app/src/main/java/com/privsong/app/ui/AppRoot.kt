@@ -105,12 +105,15 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
     var tab by rememberSaveable { mutableStateOf(AppTab.HOME) }
     val stacks = remember { AppTab.entries.associateWith { mutableStateListOf<Route>() } }
     var showPlayer by remember { mutableStateOf(false) }
-    val searchState = rememberSaveableStateHolder()
+    // Each tab's first screen keeps its scroll position and selection while another screen shows.
+    val tabStates = rememberSaveableStateHolder()
     val stack = stacks.getValue(tab)
 
     val context = LocalContext.current
     val likedIds by netease.likedIds.collectAsStateWithLifecycle()
     val likeChanges by netease.likeChanges.collectAsStateWithLifecycle()
+    val songsRevision by repo.songsRevision.collectAsStateWithLifecycle()
+    val favorites = remember(repo, songsRevision) { EmbyFavorites(repo, songsRevision) }
     val actions = remember(repo, player, stack) {
         SongActions(
             play = { songs, index -> player.play(songs, index) },
@@ -136,7 +139,10 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
     // Android convention: back on another tab's root goes home before it leaves the app.
     BackHandler(enabled = !showPlayer && stack.isEmpty() && tab != AppTab.HOME) { tab = AppTab.HOME }
 
-    CompositionLocalProvider(LocalNeteaseLikes provides NeteaseLikes(likedIds, likeChanges)) {
+    CompositionLocalProvider(
+        LocalNeteaseLikes provides NeteaseLikes(likedIds, likeChanges),
+        LocalEmbyFavorites provides favorites,
+    ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         // The CC reports resized app bounds instead of IME insets on its Android 8.1 ROM.
@@ -163,13 +169,13 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
                         }
                     }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        Box(Modifier.weight(1f)) { TabContent(tab, stack.lastOrNull(), nav, searchState) }
+                        Box(Modifier.weight(1f)) { TabContent(tab, stack.lastOrNull(), nav, tabStates) }
                         if (!keyboardVisible) MiniPlayer(nav, onOpen = { showPlayer = true })
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f)) { TabContent(tab, stack.lastOrNull(), nav, searchState) }
+                    Box(Modifier.weight(1f)) { TabContent(tab, stack.lastOrNull(), nav, tabStates) }
                     if (!keyboardVisible) {
                         MiniPlayer(nav, onOpen = { showPlayer = true })
                         NavigationBar {
@@ -209,7 +215,7 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
 }
 
 @Composable
-private fun TabContent(tab: AppTab, route: Route?, nav: AppNav, searchState: SaveableStateHolder) {
+private fun TabContent(tab: AppTab, route: Route?, nav: AppNav, tabStates: SaveableStateHolder) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
         when (route) {
             is Route.Album -> AlbumScreen(route.id, nav)
@@ -222,12 +228,14 @@ private fun TabContent(tab: AppTab, route: Route?, nav: AppNav, searchState: Sav
             is Route.Audiobook -> AudiobookScreen(route.id, nav)
             is Route.Songs -> SongListScreen(route.title, route.songs, nav)
             Route.Favorites -> FavoritesScreen(nav)
-            null -> when (tab) {
-                AppTab.HOME -> HomeScreen(nav)
-                AppTab.LIBRARY -> LibraryScreen(nav)
-                AppTab.NETEASE -> NeteaseScreen(nav)
-                AppTab.SEARCH -> searchState.SaveableStateProvider("search") { SearchScreen(nav) }
-                AppTab.SETTINGS -> SettingsScreen(nav)
+            null -> tabStates.SaveableStateProvider(tab.name) {
+                when (tab) {
+                    AppTab.HOME -> HomeScreen(nav)
+                    AppTab.LIBRARY -> LibraryScreen(nav)
+                    AppTab.NETEASE -> NeteaseScreen(nav)
+                    AppTab.SEARCH -> SearchScreen(nav)
+                    AppTab.SETTINGS -> SettingsScreen(nav)
+                }
             }
         }
     }

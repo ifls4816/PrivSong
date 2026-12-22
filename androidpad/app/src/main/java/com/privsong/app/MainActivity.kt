@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val app = application as PrivSongApp
         app.player.connect()
+        app.repository.refreshIfStale()
     }
 
     /**

@@ -33,6 +33,9 @@ import com.privsong.app.netease.NeteasePlayback
 import android.net.Uri
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -263,6 +266,7 @@ class PlaybackService : MediaSessionService() {
             if (playbackState == Player.STATE_ENDED) saveAudiobookPosition(ended = true)
         }
 
+        /** Tries what's left to try. Whether it then plays stays as it was: a paused queue stays paused. */
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "playback error ${error.errorCodeName}", error)
             val item = player.currentMediaItem ?: return
@@ -274,21 +278,36 @@ class PlaybackService : MediaSessionService() {
                 neteaseStreams.remove(item.mediaId)
                 player.seekTo(player.currentMediaItemIndex, position)
                 player.prepare()
-                player.play()
             } else if (r != null && r.index + 1 < r.candidates.size) {
                 // Fail over to the next stream for the same song, where it stopped.
                 r.index++
                 player.replaceMediaItem(player.currentMediaItemIndex, item.withStream(r))
                 player.seekTo(player.currentMediaItemIndex, position)
                 player.prepare()
-                player.play()
+            } else if (isConnectionFailure(error)) {
+                // The server can't be reached, and the next song wouldn't fare better: stay on this
+                // one, where it stopped, until play is tapped. That starts over with its best stream.
+                neteaseRetried.remove(item.mediaId)
+                if (r != null && r.index > 0) {
+                    r.index = 0
+                    player.replaceMediaItem(player.currentMediaItemIndex, item.withStream(r))
+                    player.seekTo(player.currentMediaItemIndex, position)
+                }
+                player.pause()
             } else if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
                 player.prepare()
-                player.play()
             }
         }
     }
+
+    /** No connection to the server, as opposed to a server that answered with an error. */
+    private fun isConnectionFailure(error: PlaybackException): Boolean =
+        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            // A NetEase stream's address is asked for outside ExoPlayer's own HTTP code.
+            generateSequence<Throwable>(error.cause) { it.cause }
+                .any { it is UnknownHostException || it is SocketException || it is SocketTimeoutException }
 
     private fun startTicker() {
         tickerJob = scope.launch {
@@ -429,7 +448,7 @@ class PlaybackService : MediaSessionService() {
                 }.getOrNull()
             } ?: return@launch
             if (player.mediaItemCount > 0 || saved.songs.isEmpty() || repo.session.value != session) return@launch
-            repo.register(saved.songs)
+            repo.registerQueued(saved.songs)
             val items = saved.songs.mapNotNull { resolve(PlayerConnection.mediaItemFor(it, repo)) }
             if (items.isEmpty()) return@launch
             player.setMediaItems(items, saved.index.coerceIn(0, items.lastIndex), saved.positionMs)

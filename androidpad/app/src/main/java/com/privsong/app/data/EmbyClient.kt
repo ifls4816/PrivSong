@@ -1,5 +1,6 @@
 package com.privsong.app.data
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -36,13 +37,18 @@ sealed class EmbyException(message: String) : IOException(message) {
         EmbyException("没有找到音乐或有声书资料库" + if (names.isEmpty()) "" else "（${names.joinToString()}）")
 }
 
-/** What the first screens need, fetched together after sign-in and on every refresh. */
+/**
+ * What the first screens need, fetched together after sign-in and on every refresh. A part that
+ * couldn't be fetched is null, which is not the same as the server having none of it.
+ */
 data class LibraryContent(
     val songs: List<EmbyAudioItem>,
-    val audiobookEpisodes: List<EmbyAudioItem>,
-    val playlists: List<MusicPlaylist>,
-    val recentlyAdded: List<EmbyAudioItem>,
-)
+    val audiobookEpisodes: List<EmbyAudioItem>?,
+    val playlists: List<MusicPlaylist>?,
+    val recentlyAdded: List<EmbyAudioItem>?,
+) {
+    val isPartial: Boolean get() = audiobookEpisodes == null || playlists == null || recentlyAdded == null
+}
 
 /**
  * Emby REST API, ported from the iOS app's EmbyClient: the same endpoints, query parameters and
@@ -107,14 +113,24 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
                 .ifEmpty { allSongs(session, null, "MediaTypes", "Audio") }
                 .filter { it.isAudio && !it.isAudiobookAudio }
             if (anywhere.isEmpty()) throw EmbyException.NoPlayableLibrary(views.map { "${it.name}(${it.collectionType ?: "unknown"})" })
-            return@coroutineScope LibraryContent(anywhere, emptyList(), runCatching { playlists(session) }.getOrDefault(emptyList()),
+            return@coroutineScope LibraryContent(anywhere, emptyList(), orNull("playlists") { playlists(session) },
                 anywhere.sortedByDescending { it.dateCreatedMillis }.take(50))
         }
-        val playlists = async { runCatching { playlists(session) }.getOrDefault(emptyList()) }
-        val books = async { runCatching { audioIn(session, bookViews, "Audio,AudioBook") }.getOrDefault(emptyList()) }
-        val recent = async { runCatching { recentSongs(session, musicViews, 50) }.getOrDefault(emptyList()) }
+        val playlists = async { orNull("playlists") { playlists(session) } }
+        val books = async { orNull("audiobooks") { audioIn(session, bookViews, "Audio,AudioBook") } }
+        val recent = async { orNull("recently added") { recentSongs(session, musicViews, 50) } }
         val songs = audioIn(session, musicViews, "Audio").filter { !it.isAudiobookAudio }
         LibraryContent(songs, books.await(), playlists.await(), recent.await())
+    }
+
+    /** Null when [part] of the library couldn't be fetched: the songs still show without it. */
+    private suspend fun <T> orNull(part: String, fetch: suspend () -> T): T? = try {
+        fetch()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("EmbyClient", "$part not fetched", e)
+        null
     }
 
     /** Audio in each library, by type filter first, then by media type. */

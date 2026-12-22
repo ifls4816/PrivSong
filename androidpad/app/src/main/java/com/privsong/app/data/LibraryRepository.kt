@@ -64,9 +64,18 @@ class LibraryRepository(
     private val playlistWrites = Mutex()
     private val snapshotWrites = Mutex()
     private var playlistRevision = 0L
+    /** Hearts changed while a refresh is running, whose lists may have been fetched before them. */
+    private val favoritesDuringRefresh = HashMap<String, Boolean>()
 
-    /** Songs that have been queued from anywhere (library, playlists, search), for the player to resolve. */
+    /**
+     * The latest version of every song seen anywhere (library, playlists, search): the player
+     * resolves queued songs here, and hearts are read here (see [isFavorite]).
+     */
     private val knownSongs = HashMap<String, EmbyAudioItem>()
+
+    /** Moves on whenever known songs may have changed, so what shows their hearts reads them again. */
+    private val _songsRevision = MutableStateFlow(0)
+    val songsRevision: StateFlow<Int> = _songsRevision.asStateFlow()
     private var audiobookEpisodeIds = emptySet<String>()
 
     init {
@@ -89,8 +98,12 @@ class LibraryRepository(
         audiobookProgress.selectAccount(session.accountId)
         activity.selectAccount(session.accountId)
         _session.value = session
-        loadSnapshot(session)
-        refresh()
+        // On this repository's scope: the sign-in page that called goes away as the session is
+        // set, and would take the load and the refresh after it along.
+        scope.launch {
+            loadSnapshot(session)
+            if (_session.value == session) refresh()
+        }
     }
 
     fun signOut() {
@@ -102,6 +115,8 @@ class LibraryRepository(
         activity.selectAccount(null)
         _library.value = LibraryState()
         _sessionExpired.value = false
+        // Another server can use the same IDs for other songs.
+        synchronized(knownSongs) { knownSongs.clear() }
     }
 
     fun dismissSessionExpired() { _sessionExpired.value = false }
@@ -110,25 +125,33 @@ class LibraryRepository(
 
     fun setDarkTheme(value: Boolean) { sessionStore.darkTheme = value; _darkTheme.value = value }
 
+    /** For the app coming back to the front: a library last refreshed hours ago is refreshed. */
+    fun refreshIfStale() {
+        // Also true from the start until the first refresh has ended.
+        if (_library.value.isRefreshing) return
+        if (System.currentTimeMillis() - _library.value.snapshot.savedAt >= STALE_AFTER_MS) refresh()
+    }
+
     fun refresh() {
         val session = _session.value ?: return
         if (refreshJob?.isActive == true) return
+        favoritesDuringRefresh.clear()
         refreshJob = scope.launch {
             val playlistRevisionAtStart = playlistRevision
             _library.update { it.copy(isRefreshing = true, error = null) }
             try {
                 val content = client.libraryContent(session)
                 val previous = _library.value.snapshot
-                val snapshot = LibrarySnapshot(
-                    songs = content.songs,
-                    audiobookEpisodes = content.audiobookEpisodes,
-                    playlists = if (playlistRevision == playlistRevisionAtStart) content.playlists else _library.value.snapshot.playlists,
-                    recentlyAdded = content.recentlyAdded,
-                    savedAt = System.currentTimeMillis(),
-                )
-                val state = withContext(Dispatchers.Default) {
-                    buildState(snapshot.withDailyRecommendations(previous, LocalDate.now().toString(), session.accountId))
-                }
+                val snapshot = content.toSnapshot(previous, System.currentTimeMillis())
+                var state: LibraryState
+                do {
+                    val favorites = HashMap(favoritesDuringRefresh)
+                    state = withContext(Dispatchers.Default) {
+                        buildState(snapshot.withFavorites(favorites)
+                            .withDailyRecommendations(previous, LocalDate.now().toString(), session.accountId))
+                    }
+                } while (favorites != favoritesDuringRefresh)
+                if (content.isPartial) state = state.copy(error = "部分内容没有同步，已保留上次的数据")
                 if (_session.value == session) {
                     val current = if (playlistRevision == playlistRevisionAtStart) state else {
                         state.copy(snapshot = state.snapshot.copy(playlists = _library.value.snapshot.playlists))
@@ -270,16 +293,16 @@ class LibraryRepository(
         val session = _session.value ?: return
         client.setFavorite(session, item.id, favorite)
         checkAccount(session)
-        fun EmbyAudioItem.updated() = if (id == item.id) copy(userData = (userData ?: EmbyUserData()).copy(isFavorite = favorite)) else this
-        // Known songs first: the player re-reads them when the library below is published.
-        song(item.id)?.let { register(listOf(it.updated())) }
-        val s = _library.value.snapshot
-        publish(buildState(s.copy(
-            songs = s.songs.map { it.updated() },
-            randomSongs = s.randomSongs.map { it.updated() },
-            recentlyAdded = s.recentlyAdded.map { it.updated() },
-        ), keepRefreshing = _library.value.isRefreshing))
+        if (refreshJob?.isActive == true) favoritesDuringRefresh[item.id] = favorite
+        // Known songs first: the player re-reads them when the library below is published. This is
+        // also what keeps the heart of a song the library doesn't hold.
+        register(listOf((song(item.id) ?: item).withFavorite(favorite)))
+        publish(buildState(_library.value.snapshot.withFavorites(mapOf(item.id to favorite)),
+            keepRefreshing = _library.value.isRefreshing))
     }
+
+    /** Whether the song is a favorite now; a page may still hold the copy it loaded earlier. */
+    fun isFavorite(song: EmbyAudioItem): Boolean = (song(song.id) ?: song).isFavorite
 
     fun imageUrl(item: EmbyAudioItem?, size: Int = 400): String? {
         item?.netease?.let { return it.artworkUrl(size) }
@@ -296,6 +319,17 @@ class LibraryRepository(
         synchronized(knownSongs) { songs.forEach { knownSongs[it.id] = it } }
     }
 
+    /**
+     * Songs about to be queued. What a page or a saved queue holds of an Emby song can be older
+     * than the version known here, so it only fills gaps. A NetEase song keeps the entry point it
+     * is played from.
+     */
+    fun registerQueued(songs: Collection<EmbyAudioItem>) {
+        synchronized(knownSongs) {
+            songs.forEach { if (it.netease != null || it.id !in knownSongs) knownSongs[it.id] = it }
+        }
+    }
+
     fun song(id: String): EmbyAudioItem? = synchronized(knownSongs) { knownSongs[id] }
 
     private fun publish(state: LibraryState) {
@@ -304,6 +338,7 @@ class LibraryRepository(
         register(snapshot.songs); register(snapshot.audiobookEpisodes)
         register(snapshot.randomSongs); register(snapshot.recentlyAdded)
         _library.value = state
+        _songsRevision.update { it + 1 }
     }
 
     private fun buildState(snapshot: LibrarySnapshot, keepRefreshing: Boolean = false): LibraryState =
@@ -351,5 +386,9 @@ class LibraryRepository(
         }
     }
 
-    private companion object { const val TAG = "LibraryRepository" }
+    private companion object {
+        const val TAG = "LibraryRepository"
+        /** How old a library may be when the app comes back before it's refreshed, as on iOS. */
+        const val STALE_AFTER_MS = 4 * 3_600_000L
+    }
 }

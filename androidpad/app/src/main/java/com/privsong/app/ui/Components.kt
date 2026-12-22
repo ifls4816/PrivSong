@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.material3.ripple
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import coil.request.ImageRequest
 import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.LibraryRepository
 import com.privsong.app.data.clockText
 import kotlinx.coroutines.launch
 
@@ -197,9 +199,20 @@ data class NeteaseLikes(val ids: Set<String>? = null, val changes: Map<String, B
 
 val LocalNeteaseLikes = staticCompositionLocalOf { NeteaseLikes() }
 
+/**
+ * Emby hearts as they are now, for pages whose songs were loaded before one changed. A new object
+ * for each [revision] makes every heart on screen read again.
+ */
+class EmbyFavorites(private val repo: LibraryRepository?, @Suppress("unused") private val revision: Int) {
+    fun isFavorite(song: EmbyAudioItem): Boolean = repo?.isFavorite(song) ?: song.isFavorite
+}
+
+val LocalEmbyFavorites = compositionLocalOf { EmbyFavorites(null, 0) }
+
 /** Emby favorite or NetEase heart, whichever the song has. */
 @Composable
-fun EmbyAudioItem.isLiked(): Boolean = if (netease != null) LocalNeteaseLikes.current.isLiked(this) else isFavorite
+fun EmbyAudioItem.isLiked(): Boolean =
+    if (netease != null) LocalNeteaseLikes.current.isLiked(this) else LocalEmbyFavorites.current.isFavorite(this)
 
 /** What a song row's menu can do; kept in one place so every list offers the same actions. */
 class SongActions(

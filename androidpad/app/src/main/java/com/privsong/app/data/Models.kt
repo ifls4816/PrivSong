@@ -319,6 +319,31 @@ data class LibrarySnapshot(
     val recommendationDay: String? = null,
 )
 
+internal fun EmbyAudioItem.withFavorite(favorite: Boolean): EmbyAudioItem =
+    copy(userData = (userData ?: EmbyUserData()).copy(isFavorite = favorite))
+
+/** The snapshot with hearts set or taken off, by song ID, in every list that holds the song. */
+internal fun LibrarySnapshot.withFavorites(changes: Map<String, Boolean>): LibrarySnapshot {
+    if (changes.isEmpty()) return this
+    fun List<EmbyAudioItem>.changed() = map { item -> changes[item.id]?.let(item::withFavorite) ?: item }
+    return copy(
+        songs = songs.changed(),
+        audiobookEpisodes = audiobookEpisodes.changed(),
+        randomSongs = randomSongs.changed(),
+        recentlyAdded = recentlyAdded.changed(),
+    )
+}
+
+/** The library as just fetched. Parts that couldn't be fetched stay as they were in [previous]. */
+internal fun LibraryContent.toSnapshot(previous: LibrarySnapshot, now: Long): LibrarySnapshot = LibrarySnapshot(
+    songs = songs,
+    audiobookEpisodes = audiobookEpisodes ?: previous.audiobookEpisodes,
+    playlists = playlists ?: previous.playlists,
+    recentlyAdded = recentlyAdded ?: previous.recentlyAdded,
+    // Not a whole refresh: coming back to the app tries again rather than waiting for hours.
+    savedAt = if (isPartial) previous.savedAt else now,
+)
+
 internal fun LibrarySnapshot.withDailyRecommendations(
     previous: LibrarySnapshot,
     day: String,

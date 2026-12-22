@@ -99,7 +99,7 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
     fun play(songs: List<EmbyAudioItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0L) {
         val c = controller ?: run { connect(); return }
         if (songs.isEmpty()) return
-        repo.register(songs)
+        repo.registerQueued(songs)
         val start = if (shuffle) songs.indices.random() else startIndex.coerceIn(0, songs.lastIndex)
         c.shuffleModeEnabled = shuffle
         c.setMediaItems(songs.map { mediaItemFor(it, repo) }, start, if (shuffle) 0L else startPositionMs.coerceAtLeast(0L))
@@ -118,7 +118,7 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
 
     private fun insert(song: EmbyAudioItem, next: Boolean) {
         val c = controller ?: return
-        repo.register(listOf(song))
+        repo.registerQueued(listOf(song))
         if (c.mediaItemCount == 0) { play(listOf(song)); return }
         val index = if (next) c.currentMediaItemIndex + 1 else c.mediaItemCount
         c.addMediaItem(index, mediaItemFor(song, repo))
