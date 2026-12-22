@@ -768,6 +768,8 @@ final class AppStore {
             } catch {
                 if sessionGeneration == generation {
                     errorMessage = error.localizedDescription
+                    // Nothing was refreshed: coming back to the app tries again.
+                    lastLibraryRefreshStart = nil
                     if !hasLoadedInitialContent { libraryStatusState = .failed(error.localizedDescription) }
                     noteIfUnauthorized(error, session: session)
                 }
@@ -835,6 +837,7 @@ final class AppStore {
         hasLoadedInitialContent = true
         if summaries == nil || episodes == nil {
             errorMessage = "部分资料库同步失败，已保留已有的歌单和有声书。"
+            lastLibraryRefreshStart = nil
         } else if appliedPlaylists {
             // Not when a playlist edit kept the server's list out: the cache would then pass as
             // fresh for the rest of the day with a list that may be out of date.
@@ -886,11 +889,13 @@ final class AppStore {
     ) -> [MusicPlaylist] {
         let existingById = Dictionary(playlists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return summaries.map { summary -> MusicPlaylist in
-            // These tracks are provisional. Opening the playlist fetches the latest entries.
+            // These tracks are provisional. Opening the playlist fetches the latest entries. Until
+            // then an unopened playlist holds only its covers, kept while its song count stands.
             let songs: [EmbyAudioItem]
             if let existing = existingById[summary.id],
                !existing.songs.isEmpty,
-               existing.songs.count == summary.songCount {
+               let count = summary.songCount,
+               existing.songs.count == count || existing.songCount == count {
                 songs = existing.songs
             } else if let coverSongs = covers[summary.id], !coverSongs.isEmpty {
                 songs = coverSongs
@@ -1329,6 +1334,11 @@ final class AppStore {
         recentSongIds = Array(ids.prefix(recentSongLimit))
         accountPreferences(account).set(recentSongIds, for: .recentSongIds)
         refreshRecentSongs()
+    }
+
+    /// The book `item` is an episode of, if it is one.
+    func audiobookID(for item: EmbyAudioItem) -> Audiobook.ID? {
+        audiobookEpisodeBookIds[item.id]
     }
 
     private func isAudiobookEpisode(_ item: EmbyAudioItem) -> Bool {

@@ -909,6 +909,7 @@ struct NowPlayingView: View {
         let remaining = 1 - motionProgress
         let titleBottom = source?.titles.maxY
         return PlaybackProgressControls(
+            songID: song.id,
             timeline: player.timeline,
             fallbackDuration: song.duration,
             isPlaybackActive: player.currentSong != nil,
@@ -1244,12 +1245,15 @@ struct NowPlayingView: View {
 }
 
 private struct PlaybackProgressControls: View {
+    let songID: String
     let timeline: PlaybackTimeline
     let fallbackDuration: TimeInterval
     let isPlaybackActive: Bool
     @Binding var scrubElapsed: TimeInterval
     @Binding var isScrubbing: Bool
     let seek: (TimeInterval) -> Void
+    /// The song the scrub under way began on.
+    @State private var scrubbedSongID: String?
 
     private var duration: TimeInterval {
         effectivePlaybackDuration(
@@ -1269,6 +1273,12 @@ private struct PlaybackProgressControls: View {
         )
     }
 
+    private func beginScrubbing() {
+        guard !isScrubbing else { return }
+        isScrubbing = true
+        scrubbedSongID = songID
+    }
+
     var body: some View {
         let sliderUpperBound = max(duration, 1)
 
@@ -1276,7 +1286,7 @@ private struct PlaybackProgressControls: View {
             Slider(value: Binding(
                 get: { elapsed },
                 set: { value in
-                    isScrubbing = true
+                    beginScrubbing()
                     scrubElapsed = value
                 }
             ), in: 0...sliderUpperBound) { editing in
@@ -1284,10 +1294,13 @@ private struct PlaybackProgressControls: View {
                     if !isScrubbing {
                         scrubElapsed = elapsed
                     }
-                    isScrubbing = true
+                    beginScrubbing()
                 } else {
                     let targetElapsed = min(max(scrubElapsed, 0), duration)
                     isScrubbing = false
+                    // The song ended under the finger: the position picked wasn't meant for the
+                    // one playing now.
+                    guard scrubbedSongID == songID else { return }
                     seek(targetElapsed)
                 }
             }

@@ -114,6 +114,15 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testPauseDuringAnInterruptionLastsPastItsEnd() {
+        let player = PlayerController()
+        player.shouldResumeAfterInterruption = true
+        // The sleep timer or a pause tap.
+        player.pause()
+        XCTAssertFalse(player.shouldResumeAfterInterruption)
+    }
+
+    @MainActor
     func testUpcomingTracksKeepTheirEntryIDsWhenMovedInEitherDirection() throws {
         let player = PlayerController()
         let repeated = try song("repeated")
@@ -1348,6 +1357,48 @@ final class StoreStateTests: XCTestCase {
     }
 
     @MainActor
+    func testRefreshKeepsTheCoversOfUnopenedPlaylists() async throws {
+        let account = testSession()
+        let songs = (1...6).map { "s\($0)" }
+        let server = MockLibraryServer(songs: songs, playlists: [.init(id: "p1", name: "Mix", songs: songs)])
+        let environment = try StoreTestEnvironment(server: server)
+        defer { environment.tearDown() }
+
+        let store = await environment.signIn(account)
+        let covers = ["s1", "s2", "s3", "s4"]
+        XCTAssertEqual(store.playlists.first?.songs.map(\.id), covers)
+        XCTAssertEqual(store.playlists.first?.hasCompleteSongList, false)
+
+        server.update { $0.playlistItemRequests = 0 }
+        await store.refreshLibrary()
+        XCTAssertEqual(store.playlists.first?.songs.map(\.id), covers)
+        XCTAssertEqual(store.playlists.first?.hasCompleteSongList, false, "Opening it still loads every song")
+        XCTAssertEqual(server.playlistItemRequests, 0)
+
+        // A playlist changed on the server gets its covers again.
+        server.update { $0.playlists[0].songs = ["s6", "s5", "s4", "s3", "s2"] }
+        await store.refreshLibrary()
+        XCTAssertEqual(store.playlists.first?.songs.map(\.id), ["s6", "s5", "s4", "s3"])
+        XCTAssertEqual(store.playlists.first?.songCount, 5)
+    }
+
+    @MainActor
+    func testFailedRefreshIsTriedAgainOnReturningToTheApp() async throws {
+        let server = MockLibraryServer(songs: ["s1", "s2"])
+        server.update { $0.failsSongList = true }
+        let environment = try StoreTestEnvironment(server: server)
+        defer { environment.tearDown() }
+
+        let store = await environment.signIn(testSession())
+        XCTAssertTrue(store.songs.isEmpty)
+        XCTAssertNotNil(store.errorMessage)
+
+        server.update { $0.failsSongList = false }
+        store.refreshIfStale()
+        try await waitFor { store.songs.count == 2 }
+    }
+
+    @MainActor
     func testDailyRecommendationSeedIsStableForTheDayAndMovesOnWithRefreshes() throws {
         let suiteName = "PrivSongTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -1933,6 +1984,8 @@ private final class MockLibraryServer: Sendable {
         var failsFavoriteChanges = false
         /// The full song list fails; the home page's samples still load.
         var failsSongList = false
+        /// Requests for a playlist's songs, its covers included.
+        var playlistItemRequests = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -1945,6 +1998,10 @@ private final class MockLibraryServer: Sendable {
 
     var favorites: [String] {
         state.withLock { $0.favorites }
+    }
+
+    var playlistItemRequests: Int {
+        state.withLock { $0.playlistItemRequests }
     }
 
     func update(_ change: @Sendable (inout State) -> Void) {
@@ -1985,7 +2042,9 @@ private final class MockLibraryServer: Sendable {
             if path.contains("/Playlists/"), path.hasSuffix("/Items") {
                 let playlistId = url.deletingLastPathComponent().lastPathComponent
                 let songs = state.playlists.first { $0.id == playlistId }?.songs ?? []
-                return .json(200, ["Items": songs.map(audioItem), "TotalRecordCount": songs.count])
+                state.playlistItemRequests += 1
+                let limit = queryValue("Limit", in: url).flatMap { Int($0) } ?? songs.count
+                return .json(200, ["Items": songs.prefix(limit).map(audioItem), "TotalRecordCount": songs.count])
             }
             if queryValue("IncludeItemTypes", in: url) == "Playlist" {
                 let items: [[String: Any]] = state.playlists.map { ["Id": $0.id, "Name": $0.name, "ChildCount": $0.songs.count] }

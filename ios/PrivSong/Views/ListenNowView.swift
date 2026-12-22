@@ -749,6 +749,12 @@ private struct PlaylistDetailLoaderView: View {
         store.playlists.first { $0.id == playlistID }
     }
 
+    /// The page had its songs and lost them: a refresh found the playlist changed on the server.
+    private var needsReload: Bool {
+        guard hasLoaded, let playlist else { return false }
+        return playlist.isServerEditable && !playlist.hasCompleteSongList
+    }
+
     private var title: String {
         playlist?.name ?? "歌单"
     }
@@ -758,7 +764,7 @@ private struct PlaylistDetailLoaderView: View {
             if let playlist, playlist.hasCompleteSongList {
                 SongListView(title: playlist.name, songs: playlist.songs)
                     .refreshable { await loadSongs() }
-            } else if isLoading {
+            } else if isLoading || (needsReload && errorMessage == nil) {
                 ProgressView()
                     .controlSize(.large)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -781,6 +787,10 @@ private struct PlaylistDetailLoaderView: View {
             guard !hasLoaded else { return }
             await loadSongs()
         }
+        .task(id: needsReload) {
+            guard needsReload else { return }
+            await loadSongs()
+        }
     }
 
     private func loadSongs() async {
@@ -793,7 +803,14 @@ private struct PlaylistDetailLoaderView: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            _ = try await store.loadPlaylistSongsIfNeeded(playlistId: playlistID)
+            // An edit made to any playlist meanwhile discards what was fetched: fetch it again.
+            for _ in 0..<3 {
+                _ = try await store.loadPlaylistSongsIfNeeded(playlistId: playlistID)
+                if self.playlist?.hasCompleteSongList != false { break }
+            }
+            if self.playlist?.hasCompleteSongList == false {
+                errorMessage = "歌单刚刚有改动，请返回后重新打开。"
+            }
             hasLoaded = true
         } catch is CancellationError {
         } catch {

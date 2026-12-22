@@ -159,6 +159,7 @@ struct RootTabView: View {
     }
 
     private func openAlbum(for song: EmbyAudioItem) -> Bool {
+        if openAudiobook(for: song) { return true }
         // Album and artist pages list the Emby library, which has no NetEase songs.
         guard song.netease == nil,
               song.album?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return false }
@@ -167,12 +168,20 @@ struct RootTabView: View {
     }
 
     private func openArtist(for song: EmbyAudioItem) -> Bool {
+        if openAudiobook(for: song) { return true }
         guard song.netease == nil else { return false }
         let artist = song.artists?.first?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? song.albumArtist?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? ""
         guard !artist.isEmpty else { return false }
         openFromPlayer(.artist(artist))
+        return true
+    }
+
+    /// Album and artist pages list music only; an episode's page is its book.
+    private func openAudiobook(for song: EmbyAudioItem) -> Bool {
+        guard let id = store.audiobookID(for: song) else { return false }
+        openFromPlayer(.audiobook(id))
         return true
     }
 

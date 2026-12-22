@@ -4,6 +4,8 @@ import Observation
 import UIKit
 
 private let seekBackwardTolerance: TimeInterval = 0.35
+/// How often the position in the saved queue is brought up to date during playback.
+private let queuePositionSaveInterval: TimeInterval = 30
 
 @MainActor
 @Observable
@@ -200,6 +202,7 @@ final class PlayerController {
     @ObservationIgnored var queuedAdvanceCheck: Task<Void, Never>?
     @ObservationIgnored private var lastPlaybackProgressReport = Date.distantPast
     @ObservationIgnored private var lastPlaybackPositionNotification = Date.distantPast
+    @ObservationIgnored private var lastQueuePositionSave = Date.distantPast
     /// The song started last, until its first moment of actual playback is announced through
     /// `onSongStarted`.
     @ObservationIgnored private var pendingSongStart: EmbyAudioItem?
@@ -1163,6 +1166,8 @@ final class PlayerController {
         adoptQueuedNextTrackIfAdvanced()
         wantsPlayback = false
         playsWhenRestored = false
+        // Paused during an interruption (by the sleep timer, say): its end doesn't start the music.
+        shouldResumeAfterInterruption = false
         // Nothing follows on by itself while paused; the next track is queued again once playing.
         dequeuePreparedNextItem()
         engine.pause()
@@ -1754,6 +1759,7 @@ final class PlayerController {
             setBuffering(false)
         }
         reportPlaybackProgress()
+        saveQueuePositionIfDue()
         if let itemDuration = engine.currentItem?.duration.seconds,
            itemDuration.isFinite,
            itemDuration > 0 {
@@ -1764,6 +1770,16 @@ final class PlayerController {
         // A reconnect put off by a network or quality change runs once the buffer runs low.
         if runDeferredReconnectIfDue() { return }
         updateNextTrackPreload()
+    }
+
+    /// Playing in the background can go on for hours without a pause or a track change, and end with
+    /// the app being closed or the battery running out. The next launch resumes from this position.
+    private func saveQueuePositionIfDue() {
+        guard engine.timeControlStatus == .playing else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastQueuePositionSave) >= queuePositionSaveInterval else { return }
+        lastQueuePositionSave = now
+        persistQueueSnapshot()
     }
 
     func syncPlaybackStateFromEngine(forceNowPlaying: Bool) {

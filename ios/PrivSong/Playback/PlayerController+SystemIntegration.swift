@@ -299,8 +299,10 @@ extension PlayerController {
 
         switch type {
         case .began:
-            shouldResumeAfterInterruption = isPlaying
+            // `pause()` clears it, so that a pause made during the interruption lasts.
+            let wasPlaying = isPlaying
             pause()
+            shouldResumeAfterInterruption = wasPlaying
         case .ended:
             let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions ?? 0)
             if shouldResumeAfterInterruption, options.contains(.shouldResume) {
@@ -317,7 +319,11 @@ extension PlayerController {
               AVAudioSession.RouteChangeReason(rawValue: rawReason) == .oldDeviceUnavailable else {
             return
         }
+        // Nobody asked for this pause, and a call can move Bluetooth headphones to another route
+        // on its own: what the interruption's end does stays as it was.
+        let resumesAfterInterruption = shouldResumeAfterInterruption
         pause()
+        shouldResumeAfterInterruption = resumesAfterInterruption
     }
 
     func loadArtwork(for song: EmbyAudioItem, session: EmbySession) {
