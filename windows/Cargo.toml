@@ -1,7 +1,7 @@
 [package]
 name = "privsong"
-# The last number is the build, shared with the other platforms: 1.0.20 is 1.0 (20).
-version = "1.0.20"
+# The last number is the build, shared with the other platforms: 1.0.21 is 1.0 (21).
+version = "1.0.21"
 edition = "2024"
 rust-version = "1.95"
 description = "私音 — Emby music client for Windows"

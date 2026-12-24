@@ -1,6 +1,6 @@
 name: Regression tests
 
-# Kept apart from "Build IPA" so the IPA build reports done in about a minute and a half
+# Kept apart from the combined release so the IPA build reports done in about a minute and a half
 # instead of waiting several minutes for the simulators to boot.
 on:
   push:

@@ -37,7 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privsong.app.BuildConfig
-import com.privsong.app.data.CacheKind
+import android.widget.Toast
 import com.privsong.app.data.PlaybackQuality
 import java.text.DateFormat
 import java.util.Date
@@ -77,46 +77,43 @@ fun SettingsScreen(nav: AppNav) {
             session?.let { account ->
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
-                var sizes by remember(account) { mutableStateOf<Pair<Long, Long>?>(null) }
-                var pending by remember(account) { mutableStateOf<CacheKind?>(null) }
+                var bytes by remember(account) { mutableStateOf<Long?>(null) }
+                var confirming by remember(account) { mutableStateOf(false) }
                 var busy by remember(account) { mutableStateOf(false) }
-                var status by remember(account) { mutableStateOf("") }
-                fun update(clear: CacheKind? = null) {
+                fun update(clear: Boolean = false) {
                     if (busy) return
                     busy = true
                     scope.launch {
                         try {
-                            sizes = nav.repo.manageCache(account, clear)
-                            status = if (clear == null) "" else "清理完成"
+                            bytes = nav.repo.manageCache(account, clear)
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            status = "缓存操作失败，请重试"
+                            bytes = null
+                            if (clear) Toast.makeText(context, "清理失败，请稍后重试", Toast.LENGTH_SHORT).show()
                         } finally { busy = false }
                     }
                 }
                 LaunchedEffect(account, library.snapshot.savedAt) { update() }
-                Group("缓存管理") {
-                    for (kind in CacheKind.entries) {
-                        val art = kind == CacheKind.ARTWORK
-                        val label = if (art) "封面缓存（所有账号）" else "资料库快照（当前账号）"
-                        val bytes = if (art) sizes?.first else sizes?.second
-                        InfoRow(label, bytes?.let { Formatter.formatFileSize(context, it) } ?: "—")
-                        if (!busy && bytes != null && bytes > 0L) {
-                            ActionRow(if (art) "清理封面缓存" else "清理资料库快照") { pending = kind }
+                Group("存储空间") {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy && bytes != 0L) { confirming = true }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text("清理缓存", modifier = Modifier.weight(1f))
+                        val detail = when {
+                            busy -> "处理中…"
+                            bytes == 0L -> "0 KB"
+                            else -> bytes?.let { Formatter.formatFileSize(context, it) } ?: "—"
                         }
+                        Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    ActionRow(if (busy) "处理中…" else "刷新缓存大小") { update() }
-                    if (status.isNotEmpty()) Text(status, modifier = Modifier.padding(12.dp))
                 }
-                pending?.let { kind ->
-                    val art = kind == CacheKind.ARTWORK
+                if (confirming) {
                     AlertDialog(
-                        onDismissRequest = { pending = null },
-                        title = { Text(if (art) "清理所有账号的封面缓存？" else "清理当前账号的资料库快照？") },
-                        text = { Text("缓存会按需重新下载。登录、队列、播放记录和有声书进度会保留。") },
-                        confirmButton = { TextButton(onClick = { pending = null; update(kind) }) { Text("清理") } },
-                        dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } },
+                        onDismissRequest = { confirming = false },
+                        title = { Text("清理缓存？") },
+                        text = { Text("封面和资料库缓存会按需重新下载。播放队列、历史记录和有声书进度会保留。") },
+                        confirmButton = { TextButton(onClick = { confirming = false; update(true) }) { Text("清理") } },
+                        dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
                     )
                 }
             }

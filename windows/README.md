@@ -32,20 +32,20 @@ cargo test             # unit tests
 
 `package.ps1` leaves two files in `dist\`: `PrivSong.exe`, the whole app in one file, and, when
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`),
-`PrivSong-windows-1.0-20-setup.exe`. The setup puts the same program in a folder of your choice, by default
+`PrivSong-windows-1.0-21-setup.exe`. The setup puts the same program in a folder of your choice, by default
 `C:\Program Files\PrivSong`, and asks for administrator rights to do so.
 
 Neither file is code-signed, so SmartScreen asks once on a new PC: choose 更多信息, then 仍要运行.
 
 ## Continuous integration
 
-`.github/workflows/windows-build.yml` runs on every push that touches `windows/**`: clippy, unit tests, then
-`package.ps1`. On `main` it publishes the program and the setup to the Releases page under the tag
-`windows-v<version>-<build>`; re-running the same version replaces the files instead of creating a second tag.
+The Windows job of the [combined release](../.github/workflows/release.yml) runs Clippy, unit tests and
+`package.ps1`. Both executables go into the combined Actions archive. On main they share the release
+`v<version>-<build>` with Android and iOS.
 
 ## Version
 
-`version` in `Cargo.toml` carries both numbers: `1.0.20` is `1.0 (20)`. The last number is the build number
+`version` in `Cargo.toml` carries both numbers: `1.0.21` is `1.0 (21)`. The last number is the build number
 shared with iOS and Android, so raise it for every build that gets installed.
 
 ## Keyboard
@@ -90,7 +90,7 @@ other.
 ## What's in this version
 
 - Emby sign-in, with the library cached on disk per account, so a start shows it at once and refreshes it behind
-- Settings → 缓存管理 shows and clears shared disk artwork and the current account’s library snapshot separately
+- Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
 - Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书, each with a page that lists all of it
 - Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书 / 文件夹, 我喜欢的, 最近播放. Song lists sort by column, select with
   Ctrl and Shift, and drag onto a playlist in the sidebar

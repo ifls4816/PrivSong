@@ -353,13 +353,13 @@ class LibraryRepository(
 
     // Serialize with atomic snapshot replacements. The image cache is shared by all accounts.
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
-    suspend fun manageCache(account: EmbySession, clear: CacheKind? = null): Pair<Long, Long> =
+    suspend fun manageCache(account: EmbySession, clear: Boolean): Long =
         snapshotWrites.withLock {
             withContext(Dispatchers.IO) {
                 check(account == _session.value)
                 val covers = checkNotNull(context.imageLoader.diskCache)
                 val size = manageSnapshot(context.filesDir, account.accountId, clear) { covers.clear() }
-                covers.size to size
+                covers.size + size
             }
         }
 

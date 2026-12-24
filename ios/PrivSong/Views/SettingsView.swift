@@ -1,61 +1,57 @@
 import SwiftUI
 
-private struct CacheSettingsSection: View {
+private struct CacheSettingsRow: View {
     @Environment(AppStore.self) private var store
-    @State private var covers: Int64?
-    @State private var library: Int64?
-    @State private var pending: Kind?
+    @State private var bytes: Int64?
+    @State private var confirming = false
     @State private var busy = false
-    @State private var status = ""
+    @State private var failed = false
 
-    private enum Kind: String, Identifiable {
-        case artwork = "所有账号的封面缓存"
-        case snapshot = "当前账号的资料库快照"
-        var id: String { rawValue }
+    private var size: String {
+        guard let bytes else { return busy ? "计算中…" : "—" }
+        if bytes == 0 { return "0 KB" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     var body: some View {
-        Section("缓存管理") {
-            row(.artwork, covers)
-            row(.snapshot, library)
-            Button("刷新缓存大小") { Task { await update() } }
-            if busy { ProgressView() }
-            if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+        Button { confirming = true } label: {
+            SettingsValueRow(
+                title: "清理缓存",
+                value: busy && bytes != nil ? "清理中…" : size,
+                icon: "trash.fill",
+                tint: .gray
+            )
+            .contentShape(Rectangle())
         }
-        .disabled(busy)
-        .task { await update() }
-        .alert(item: $pending) { kind in
-            Alert(title: Text("清理\(kind.rawValue)？"),
-                  message: Text("缓存会按需重新下载。登录、队列、播放记录和有声书进度会保留。"),
-                  primaryButton: .destructive(Text("清理")) { Task { await update(kind) } },
-                  secondaryButton: .cancel(Text("取消")))
-        }
-    }
-
-    private func row(_ kind: Kind, _ bytes: Int64?) -> some View {
-        Button { pending = kind } label: {
-            LabeledContent {
-                Text(bytes.map {
-                    ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-                } ?? "—")
-            } label: {
-                Label(kind.rawValue, systemImage: "trash")
+        .buttonStyle(.plain)
+        .disabled(busy || bytes == 0)
+        .task { await update(clear: false) }
+        .confirmationDialog("清理缓存？", isPresented: $confirming, titleVisibility: .visible) {
+            Button("清理缓存", role: .destructive) {
+                Task { await update(clear: true) }
             }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("封面和资料库缓存会按需重新下载。播放队列、历史记录和有声书进度会保留。")
         }
-        .disabled((bytes ?? 0) == 0)
-        .accessibilityHint("轻点清理")
+        .alert("无法清理缓存", isPresented: $failed) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请稍后重试。")
+        }
     }
 
-    private func update(_ action: Kind? = nil) async {
+    private func update(clear: Bool) async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
-            library = try await store.libraryCacheBytes(clear: action == .snapshot)
-            covers = try await ArtworkDiskCache.diskUsage(clear: action == .artwork)
-            status = action == nil ? "" : "清理完成"
+            let library = try await store.libraryCacheBytes(clear: clear)
+            let covers = try await ArtworkDiskCache.diskUsage(clear: clear)
+            bytes = library + covers
         } catch {
-            status = "缓存操作失败，请重试"
+            bytes = nil
+            failed = clear
         }
     }
 }
@@ -68,14 +64,12 @@ struct SettingsView: View {
         Form {
             Section("资料库") {
                 libraryRows
+                CacheSettingsRow().id(store.session?.account.id)
             }
 
             Section("播放与启动") {
                 playbackRows
             }
-
-            CacheSettingsSection()
-                .id(store.session?.account.id)
 
             Section("云音乐") {
                 NavigationLink {

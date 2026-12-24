@@ -18,22 +18,22 @@ Open `PrivSong.xcodeproj` in Xcode 26 or later, pick an iOS 26.1+ iPhone simulat
 
 ## Continuous integration
 
-Two workflows live at the repository root, both filtered to `ios/**`:
+Two workflows live at the repository root.
 
-- `Build IPA` — `xcodebuild build` for `iphoneos` on the `xcode-27` runner. CI has no signing certificate, so
+- The iOS job of the [combined release](../.github/workflows/release.yml) — `xcodebuild build` for `iphoneos` on the `macos-26` runner. CI has no signing certificate, so
   the IPA is **unsigned** and must be re-signed (Sideloadly / AltStore / SideStore) before installing.
 - `Regression tests` — runs the test suite on iOS 26 and iOS 27 simulators.
 
-Both upload their output as run artifacts: `PrivSong-unsigned.ipa`, the build log, and one
-`test-ios-<major>` bundle per simulator.
+The IPA is included in the combined Actions archive and published alongside Android and Windows on main.
+The build log and each simulator’s `test-ios-<major>` bundle remain separate diagnostics.
 
 ## Version
 
-`MARKETING_VERSION` (`1.0`) and `CURRENT_PROJECT_VERSION` (`20`) live in `PrivSong.xcodeproj/project.pbxproj`;
+`MARKETING_VERSION` (`1.0`) and `CURRENT_PROJECT_VERSION` (`21`) live in `PrivSong.xcodeproj/project.pbxproj`;
 `Info.plist` reads them as `CFBundleShortVersionString` / `CFBundleVersion`.
 
-Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.0 (20)` identifies one build
-on either platform. Releases are tagged `<platform>-v<version>-<build>`, e.g. `ios-v1.0-20`.
+Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.0 (21)` identifies one build
+on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.0-21`.
 
 ## What's in this version
 
@@ -48,7 +48,7 @@ on either platform. Releases are tagged `<platform>-v<version>-<build>`, e.g. `i
 
 - 云音乐 QR sign-in, daily recommendations, personal radar, likes, and login recovery
 - Playlist editing, audiobook resume, synced lyrics, sleep timer and network-specific quality
-- Settings → 缓存管理 shows and clears shared disk artwork and the current account’s library snapshots separately
+- Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
 
 ## Notes
 

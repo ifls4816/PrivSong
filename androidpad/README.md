@@ -29,10 +29,9 @@ a `clean`.
 
 ## Continuous integration
 
-`.github/workflows/android-build.yml` runs on every push that touches `androidpad/**`: unit tests, then
-`assembleRelease`, which also runs `lintVitalRelease`. On `main` it then publishes the APK to the Releases
-page under the tag `android-v<versionName>-<versionCode>`; re-running the same version replaces the asset
-instead of creating a second tag.
+The Android job of the [combined release](../.github/workflows/release.yml) runs unit tests and
+`assembleRelease`, including `lintVitalRelease`. The APK is included in the combined Actions archive
+and published alongside iOS and Windows on main.
 
 Because the release build is signed with the debug key of whichever machine built it, a CI build and a local
 build carry **different signatures** and cannot replace each other — uninstall before switching between them.
@@ -52,16 +51,16 @@ versionCode.
 
 ## Version
 
-`versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.0` and `20`.
+`versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.0` and `21`.
 
-Both are kept in step with the iOS `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`, so `1.0 (20)` identifies one
+Both are kept in step with the iOS `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`, so `1.0 (21)` identifies one
 build on either platform. `versionCode` has to go up for every install — the ROM refuses a same-version
-replace — and the release tag is `android-v<versionName>-<versionCode>`.
+replace — and the release tag is `v<versionName>-<versionCode>`.
 
 ## What's in this version
 
 - Emby sign-in (token kept encrypted with the Android Keystore), library cached on disk per account
-- Settings → 缓存管理 shows and clears shared disk artwork and the current account’s library snapshot separately
+- Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
 - Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书
 - Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书, 我喜欢的; detail pages are two-pane on landscape tablets
 - Audiobooks: resume the book or a chapter, see completed chapters and the last position,

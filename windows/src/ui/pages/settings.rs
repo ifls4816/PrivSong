@@ -1,7 +1,7 @@
 //! Settings, laid out as Windows' own: cards with what they set on the right.
 
 use crate::data::models::PlaybackQuality;
-use crate::data::storage::{self, CacheKind, ThemeChoice};
+use crate::data::storage::{self, ThemeChoice};
 use crate::state::{app, settings, update_settings};
 use crate::ui::dialogs::confirm;
 use crate::ui::icons::{self, icon};
@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 pub struct SettingsPage {
     scroll: ScrollHandle,
-    sizes: Option<[u64; 2]>,
+    cache_bytes: Option<u64>,
     measuring: bool,
     _subscriptions: [Subscription; 4],
 }
@@ -37,12 +37,12 @@ impl SettingsPage {
         if state.netease.read(cx).is_signed_in() && state.netease.read(cx).profile().is_none() {
             state.netease.update(cx, |netease, cx| netease.load_profile(cx));
         }
-        let mut page = Self { scroll: ScrollHandle::new(), sizes: None, measuring: false, _subscriptions: subscriptions };
-        page.manage_cache(None, cx);
+        let mut page = Self { scroll: ScrollHandle::new(), cache_bytes: None, measuring: false, _subscriptions: subscriptions };
+        page.manage_cache(false, cx);
         page
     }
 
-    fn manage_cache(&mut self, clear: Option<CacheKind>, cx: &mut Context<Self>) {
+    fn manage_cache(&mut self, clear: bool, cx: &mut Context<Self>) {
         if self.measuring { return; }
         let Some(file) = app(cx).library.read(cx).session.as_ref().map(crate::state::library::snapshot_file) else { return };
         self.measuring = true;
@@ -51,10 +51,10 @@ impl SettingsPage {
             let result = crate::data::http::run(move || storage::manage_cache(&file, clear)).await;
             let _ = this.update(cx, |this, cx| {
                 this.measuring = false;
-                this.sizes = result.ok();
-                if this.sizes.is_none() {
+                this.cache_bytes = result.ok();
+                if this.cache_bytes.is_none() {
                     crate::state::toast(cx, "缓存操作失败，请重试");
-                } else if clear.is_some() {
+                } else if clear {
                     crate::state::toast(cx, "清理完成");
                 }
                 cx.notify();
@@ -161,23 +161,24 @@ impl Render for SettingsPage {
                 .on_click(|_, _, cx| app(cx).library.clone().update(cx, |library, cx| library.refresh(cx))),
             cx,
         );
-        let cache = |index: usize, kind: CacheKind, id: &'static str, label: &'static str| {
-            let page = cx.weak_entity();
-            let bytes = self.sizes.map(|sizes| sizes[index]);
-            let detail = bytes.map(|n| if n < 1024 { format!("{n} B") } else if n < 1_048_576 {
-                format!("{:.1} KB", n as f64 / 1024.)
-            } else { format!("{:.1} MB", n as f64 / 1_048_576.) });
-            card(icons::FOLDER, label, detail, text_button(id, "清理")
-                .disabled(self.measuring || bytes.unwrap_or(0) == 0)
+        let page = cx.weak_entity();
+        let size = self.cache_bytes.map(|n| if n < 1024 { format!("{n} B") } else if n < 1_048_576 {
+            format!("{:.1} KB", n as f64 / 1024.)
+        } else { format!("{:.1} MB", n as f64 / 1_048_576.) });
+        let cache = card(
+            icons::FOLDER,
+            "封面和资料库缓存",
+            size,
+            text_button("clear-cache", if self.measuring { "处理中…" } else { "清理缓存" })
+                .disabled(self.measuring || self.cache_bytes == Some(0))
                 .on_click(move |_, window, cx| {
                     let page = page.clone();
-                    confirm(format!("清理{label}？"), "缓存会按需重新下载。登录、队列、播放记录和有声书进度会保留。", "清理", window, cx, move |_, cx| {
-                        let _ = page.update(cx, |page, cx| page.manage_cache(Some(kind), cx));
+                    confirm("清理缓存？", "封面和资料库缓存会按需重新下载。播放队列、历史记录和有声书进度会保留。", "清理", window, cx, move |_, cx| {
+                        let _ = page.update(cx, |page, cx| page.manage_cache(true, cx));
                     });
-                }), cx)
-        };
-        let covers = cache(0, CacheKind::Artwork, "clear-covers", "封面缓存（所有账号）");
-        let snapshot = cache(1, CacheKind::Library, "clear-snapshot", "资料库快照（当前账号）");
+                }),
+            cx,
+        );
         let where_from = card(
             icons::HOME,
             "当前网络",
@@ -260,12 +261,7 @@ impl Render for SettingsPage {
                     .child(section("连接"))
                     .child(account)
                     .child(refresh)
-                    .child(section("缓存管理"))
-                    .child(covers)
-                    .child(snapshot)
-                    .child(text_button("measure-cache", if self.measuring { "处理中…" } else { "刷新缓存大小" })
-                        .disabled(self.measuring)
-                        .on_click(cx.listener(|page, _, _, cx| page.manage_cache(None, cx))))
+                    .child(cache)
                     .child(section("播放"))
                     .child(where_from)
                     .child(local_quality)

@@ -171,23 +171,17 @@ pub fn write_json<T: Serialize + Send + 'static>(path: PathBuf, value: T) {
     let _ = WRITER.send(Job::Write(path, contents));
 }
 
-#[derive(Clone, Copy)]
-pub enum CacheKind {
-    Artwork,
-    Library,
-}
-
 /// Only completed cover downloads have a 32-digit hex name. Never follow links.
-fn cache_files(folder: &Path, snapshot: &Path, clear: Option<CacheKind>) -> std::io::Result<[u64; 2]> {
-    let mut sizes = [0, 0];
-    let measured = |file: &Path, remove: bool| -> std::io::Result<u64> {
+fn cache_files(folder: &Path, snapshot: &Path, clear: bool) -> std::io::Result<u64> {
+    let mut bytes = 0;
+    let measured = |file: &Path| -> std::io::Result<u64> {
         let metadata = match file.symlink_metadata() {
             Ok(info) if info.is_file() => info,
             Ok(_) => return Ok(0),
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
             Err(e) => return Err(e),
         };
-        if remove {
+        if clear {
             std::fs::remove_file(file)?;
             Ok(0)
         } else {
@@ -200,15 +194,14 @@ fn cache_files(folder: &Path, snapshot: &Path, clear: Option<CacheKind>) -> std:
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
-                sizes[0] += measured(&entry.path(), matches!(clear, Some(CacheKind::Artwork)))?;
+                bytes += measured(&entry.path())?;
             }
         }
     }
-    sizes[1] = measured(snapshot, matches!(clear, Some(CacheKind::Library)))?;
-    Ok(sizes)
+    Ok(bytes + measured(snapshot)?)
 }
 
-pub fn manage_cache(snapshot: &Path, clear: Option<CacheKind>) -> std::io::Result<[u64; 2]> {
+pub fn manage_cache(snapshot: &Path, clear: bool) -> std::io::Result<u64> {
     flush();
     cache_files(&artwork_dir(), snapshot, clear)
 }
@@ -356,9 +349,10 @@ mod tests {
         for path in keep.iter().chain([&library, &cover]) {
             std::fs::write(path, b"abc").unwrap();
         }
-        assert_eq!(cache_files(&art, &library, None).unwrap(), [3, 3]);
-        assert_eq!(cache_files(&art, &library, Some(CacheKind::Artwork)).unwrap(), [0, 3]);
-        assert_eq!(cache_files(&art, &library, Some(CacheKind::Library)).unwrap(), [0, 0]);
+        assert_eq!(cache_files(&art, &library, false).unwrap(), 6);
+        assert_eq!(cache_files(&art, &library, true).unwrap(), 0);
+        assert!(!cover.exists() && !library.exists());
+        assert_eq!(cache_files(&art, &library, false).unwrap(), 0);
         assert!(keep.iter().all(|path| path.exists()));
         std::fs::remove_dir_all(root).unwrap();
     }

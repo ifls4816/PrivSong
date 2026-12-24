@@ -1,3 +1,4 @@
+param([string]$OutputFile)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 function Read-ProjectFile([string]$relative) {
@@ -27,5 +28,9 @@ foreach ($path in @(
     'windows/src/netease/client.rs'
 )) {
     if (!(Read-ProjectFile $path).Contains($fixture)) { throw "Cloud login test data differs in $path" }
+}
+if ($OutputFile) {
+    if ($appVersion -notmatch '^\d+\.\d+$') { throw "Invalid version $appVersion" }
+    Add-Content -LiteralPath $OutputFile -Value @("version=$appVersion", "build=$appBuild") -Encoding utf8
 }
 Write-Output "Versions agree ($windows). All three native test suites include the same $($cases.Count) cloud login cases."
