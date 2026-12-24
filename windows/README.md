@@ -32,7 +32,7 @@ cargo test             # unit tests
 
 `package.ps1` leaves two files in `dist\`: `PrivSong.exe`, the whole app in one file, and, when
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`),
-`PrivSong-windows-1.0-19-setup.exe`. The setup puts the same program in a folder of your choice, by default
+`PrivSong-windows-1.0-20-setup.exe`. The setup puts the same program in a folder of your choice, by default
 `C:\Program Files\PrivSong`, and asks for administrator rights to do so.
 
 Neither file is code-signed, so SmartScreen asks once on a new PC: choose 更多信息, then 仍要运行.
@@ -45,7 +45,7 @@ Neither file is code-signed, so SmartScreen asks once on a new PC: choose 更多
 
 ## Version
 
-`version` in `Cargo.toml` carries both numbers: `1.0.19` is `1.0 (19)`. The last number is the build number
+`version` in `Cargo.toml` carries both numbers: `1.0.20` is `1.0 (20)`. The last number is the build number
 shared with iOS and Android, so raise it for every build that gets installed.
 
 ## Keyboard
@@ -90,6 +90,7 @@ other.
 ## What's in this version
 
 - Emby sign-in, with the library cached on disk per account, so a start shows it at once and refreshes it behind
+- Settings → 缓存管理 shows and clears shared disk artwork and the current account’s library snapshot separately
 - Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书, each with a page that lists all of it
 - Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书 / 文件夹, 我喜欢的, 最近播放. Song lists sort by column, select with
   Ctrl and Shift, and drag onto a playlist in the sidebar

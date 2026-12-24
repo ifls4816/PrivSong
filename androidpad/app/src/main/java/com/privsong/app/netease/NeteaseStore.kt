@@ -60,6 +60,10 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     private var profileTask: Deferred<NeteaseProfile>? = null
     private var likedIdsJob: Job? = null
 
+    private val _loginNotice = MutableStateFlow<String?>(null)
+    val loginNotice = _loginNotice.asStateFlow()
+    fun dismissLoginNotice() { _loginNotice.value = null }
+
     private val _isSignedIn = MutableStateFlow(credentials?.musicU != null)
     val isSignedIn: StateFlow<Boolean> = _isSignedIn.asStateFlow()
 
@@ -136,6 +140,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     }
 
     private fun resetAccountState() {
+        dismissLoginNotice()
         generation++
         likedIdsJob?.cancel(); likedIdsJob = null
         profileTask?.cancel(); profileTask = null
@@ -214,6 +219,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
                 var songs = withContext(Dispatchers.Default) { songList(loaded, source) }
                 if (gen != generation) return@launch
                 if (source == NeteaseSource.LIKES) {
+                    dismissLoginNotice()
                     songs = applyLikeChanges(songs)
                     _likedIds.value = songs.mapNotNull { it.netease?.songId }.toSet()
                 }
@@ -243,7 +249,8 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
 
     /** The whole 我喜欢的音乐 playlist: the detail carries only the first tracks in full, the rest are looked up by ID. */
     private suspend fun likedSongs(context: NeteaseClient.Context): List<NeteaseSong> {
-        val playlistId = fetchLikedPlaylistId(context) ?: return emptyList()
+        fetchProfile(context)
+        val playlistId = fetchLikedPlaylistId(context) ?: throw NeteaseException.MissingLikes()
         val detail = client.playlistDetail(playlistId, trackCount = LIKED_DETAIL_TRACKS, context = context)
         val ids = detail.trackIds ?: detail.tracks.map { it.id }
         val songs = LinkedHashMap<Long, NeteaseSong>()
@@ -454,7 +461,14 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     private val anonymousContext get() = NeteaseClient.Context(NeteaseCredentials(), device)
 
     private fun handle(error: Throwable) {
-        if (error is NeteaseException.NotSignedIn && _isSignedIn.value) signOut()
+        if (!_isSignedIn.value) return
+        when (error) {
+            is NeteaseException.NotSignedIn -> {
+                signOut()
+                _loginNotice.value = error.message
+            }
+            is NeteaseException.AccountUnavailable, is NeteaseException.MissingLikes -> _loginNotice.value = error.message
+        }
     }
 
     private fun loadCredentials(): NeteaseCredentials? = prefs.getString(KEY_CREDENTIALS, null)

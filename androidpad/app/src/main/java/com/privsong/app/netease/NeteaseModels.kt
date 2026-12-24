@@ -168,6 +168,7 @@ sealed class NeteaseException(message: String) : Exception(message) {
     /** NetEase said the login is no longer valid (code 301 or 401). The only error that signs out. */
     class NotSignedIn : NeteaseException("云音乐登录已失效，请重新扫码登录。")
     /** The account request came back without an account; risk control answers like that too. */
+    class MissingLikes : NeteaseException("未找到「我喜欢的」歌单，请重试或重新扫码登录。")
     class AccountUnavailable : NeteaseException("暂时无法读取云音乐账号信息，请稍后重试。")
     class InvalidResponse : NeteaseException("云音乐返回了无法识别的数据。")
     class Server(val code: Int, detail: String?) :

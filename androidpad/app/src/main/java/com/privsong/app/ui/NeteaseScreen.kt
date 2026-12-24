@@ -33,6 +33,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,7 +75,19 @@ import java.time.ZoneId
 @Composable
 fun NeteaseScreen(nav: AppNav) {
     val signedIn by nav.netease.isSignedIn.collectAsStateWithLifecycle()
+    val notice by nav.netease.loginNotice.collectAsStateWithLifecycle()
     if (signedIn) NeteaseHome(nav) else NeteaseLogin(nav.netease)
+    notice?.let { message ->
+        AlertDialog(
+            onDismissRequest = nav.netease::dismissLoginNotice,
+            title = { Text("云音乐登录提示") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = {
+                if (signedIn) nav.netease.signOut() else nav.netease.dismissLoginNotice()
+            }) { Text("重新登录") } },
+            dismissButton = { TextButton(onClick = nav.netease::dismissLoginNotice) { Text("稍后") } },
+        )
+    }
 }
 
 // ---- Signed in ----
@@ -89,7 +103,7 @@ private fun NeteaseHome(nav: AppNav) {
 
     LaunchedEffect(Unit) {
         store.loadAllIfNeeded()
-        if (profile == null) store.loadProfile()
+        if (store.state(NeteaseSource.LIKES).hasLoaded) store.loadProfile()
     }
 
     val daily = sources[NeteaseSource.DAILY]?.songs.orEmpty()

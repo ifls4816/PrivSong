@@ -153,7 +153,7 @@ class NeteaseClient(private val http: OkHttpClient) {
                 val text = response.body?.string().orEmpty()
                 val body = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
                 val code = body.field("code").int()
-                if (code == 301 || code == 401) throw NeteaseException.NotSignedIn()
+                if (loginExpired(response.code, code)) throw NeteaseException.NotSignedIn()
                 if (!response.isSuccessful && code == null) throw NeteaseException.Server(response.code, null)
                 if (body == null) throw NeteaseException.InvalidResponse()
                 Reply(body, code, cookies(response))
@@ -161,6 +161,8 @@ class NeteaseClient(private val http: OkHttpClient) {
         }
 
     companion object {
+        internal fun loginExpired(status: Int, code: Int?) = status == 401 || code == 301 || code == 401
+
         const val WEB_ORIGIN = "https://music.163.com"
         const val EAPI_ORIGIN = "https://interfacepc.music.163.com"
         /** The official 私人雷达 playlist; NetEase fills it per account. */

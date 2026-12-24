@@ -56,6 +56,10 @@ enum DiskCacheMaintenance {
         }
     }
 
+    static func size(in directory: URL) -> Int64 {
+        files(in: directory).reduce(0) { $0 + $1.size }
+    }
+
     private static func files(in directory: URL) -> [CachedFile] {
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey,

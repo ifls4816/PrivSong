@@ -58,7 +58,9 @@ pub struct Netease {
     matcher: Option<Arc<LibraryMatcher>>,
     matching: Option<Task<()>>,
     /// Changes on sign-in and sign-out, so results for the previous account are dropped.
-    generation: u64,
+    pub(crate) generation: u64,
+    pub(crate) login_notice: Option<(u64, String)>,
+    notice_sent: bool,
     /// The account's user id once known, shared by the requests that need it.
     user_id: Arc<Mutex<Option<i64>>>,
 }
@@ -109,6 +111,8 @@ impl Netease {
             matcher: None,
             matching: None,
             generation: 0,
+            login_notice: None,
+            notice_sent: false,
             user_id: Arc::new(Mutex::new(known)),
         }
     }
@@ -173,6 +177,8 @@ impl Netease {
 
     fn reset_account(&mut self) {
         self.generation += 1;
+        self.login_notice = None;
+        self.notice_sent = false;
         self.saved.profile = None;
         self.sources.clear();
         self.liked_ids = None;
@@ -201,6 +207,12 @@ impl Netease {
                 if this.generation != generation {
                     return;
                 }
+                if !this.notice_sent
+                    && let Err(error @ (NeteaseError::AccountUnavailable | NeteaseError::MissingLikes)) = &result
+                {
+                    this.notice_sent = true;
+                    this.login_notice = Some((generation, error.to_string()));
+                }
                 let ended = matches!(result, Err(NeteaseError::NotSignedIn));
                 done(this, result, cx);
                 if ended {
@@ -215,7 +227,7 @@ impl Netease {
     pub fn expired(&mut self, cx: &mut Context<Self>) {
         if self.is_signed_in() {
             self.sign_out(cx);
-            super::toast(cx, NeteaseError::NotSignedIn.to_string());
+            self.login_notice = Some((self.generation, NeteaseError::NotSignedIn.to_string()));
         }
     }
 
@@ -255,6 +267,9 @@ impl Netease {
         if !self.is_signed_in() || self.source(source).loading {
             return;
         }
+        if source == NeteaseSource::Likes {
+            self.notice_sent = false;
+        }
         // Taken before the request, so a list fetched just before an update isn't kept past it.
         let period = source.refresh_period(now_ms());
         let state = self.sources.entry(source).or_default();
@@ -263,11 +278,17 @@ impl Netease {
         cx.notify();
         self.request(
             cx,
-            move |client, known| client.songs(source, || user_id(known, &client)),
+            move |client, known| client.songs(source, || {
+                let id = client.account()?.user_id;
+                *known.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(id);
+                Ok(id)
+            }),
             move |this, songs, cx| {
                 let failed = match songs {
                     Ok(mut songs) => {
                         if source == NeteaseSource::Likes {
+                            this.login_notice = None;
+                            this.notice_sent = false;
                             songs = this.with_like_changes(songs);
                             this.liked_ids = Some(songs.iter().filter_map(|song| Some(song.netease.as_ref()?.song_id.clone())).collect());
                         }

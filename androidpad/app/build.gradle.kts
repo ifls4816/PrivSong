@@ -17,7 +17,7 @@ android {
         minSdk = 27
         targetSdk = 34
         // Raise for every install: that ROM's installer refuses a replace at the same versionCode.
-        versionCode = 19
+        versionCode = 20
         // Kept in step with the iOS MARKETING_VERSION (ios/PrivSong.xcodeproj), so "1.0" means the
         // same release on both platforms. The build number is platform-local: versionCode here,
         // CURRENT_PROJECT_VERSION on iOS.

@@ -344,6 +344,20 @@ enum ArtworkDiskCache {
         queue.async { try? FileManager.default.removeItem(at: fileURL(for: key)) }
     }
 
+    static func diskUsage(clear: Bool) async throws -> Int64 {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                let root = directoryURL
+                do {
+                    if clear && FileManager.default.fileExists(atPath: root.path) {
+                        try FileManager.default.removeItem(at: root)
+                    }
+                    continuation.resume(returning: DiskCacheMaintenance.size(in: root))
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
     static func clear(scope: String) {
         queue.async {
             try? FileManager.default.removeItem(at: directoryURL.appendingPathComponent(scope, isDirectory: true))

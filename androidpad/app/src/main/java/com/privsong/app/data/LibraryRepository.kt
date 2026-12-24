@@ -1,6 +1,7 @@
 package com.privsong.app.data
 
 import android.content.Context
+import coil.imageLoader
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -350,7 +351,19 @@ class LibraryRepository(
             isRefreshing = keepRefreshing,
         )
 
-    private fun snapshotFile(session: EmbySession) = File(context.filesDir, "library-${session.accountId}.json")
+    // Serialize with atomic snapshot replacements. The image cache is shared by all accounts.
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    suspend fun manageCache(account: EmbySession, clear: CacheKind? = null): Pair<Long, Long> =
+        snapshotWrites.withLock {
+            withContext(Dispatchers.IO) {
+                check(account == _session.value)
+                val covers = checkNotNull(context.imageLoader.diskCache)
+                val size = manageSnapshot(context.filesDir, account.accountId, clear) { covers.clear() }
+                covers.size to size
+            }
+        }
+
+    private fun snapshotFile(session: EmbySession) = libraryFile(context.filesDir, session.accountId)
 
     private suspend fun loadSnapshot(session: EmbySession): Boolean {
         val initialSnapshot = _library.value.snapshot

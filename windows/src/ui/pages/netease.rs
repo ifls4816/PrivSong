@@ -35,7 +35,7 @@ impl NeteasePage {
         if netease.read(cx).is_signed_in() {
             netease.update(cx, |netease, cx| {
                 netease.load_all_if_needed(cx);
-                if netease.profile().is_none() {
+                if netease.profile().is_none() || netease.source(NeteaseSource::Likes).loaded {
                     netease.load_profile(cx);
                 }
             });

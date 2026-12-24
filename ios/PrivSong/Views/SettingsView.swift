@@ -1,5 +1,65 @@
 import SwiftUI
 
+private struct CacheSettingsSection: View {
+    @Environment(AppStore.self) private var store
+    @State private var covers: Int64?
+    @State private var library: Int64?
+    @State private var pending: Kind?
+    @State private var busy = false
+    @State private var status = ""
+
+    private enum Kind: String, Identifiable {
+        case artwork = "所有账号的封面缓存"
+        case snapshot = "当前账号的资料库快照"
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        Section("缓存管理") {
+            row(.artwork, covers)
+            row(.snapshot, library)
+            Button("刷新缓存大小") { Task { await update() } }
+            if busy { ProgressView() }
+            if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+        }
+        .disabled(busy)
+        .task { await update() }
+        .alert(item: $pending) { kind in
+            Alert(title: Text("清理\(kind.rawValue)？"),
+                  message: Text("缓存会按需重新下载。登录、队列、播放记录和有声书进度会保留。"),
+                  primaryButton: .destructive(Text("清理")) { Task { await update(kind) } },
+                  secondaryButton: .cancel(Text("取消")))
+        }
+    }
+
+    private func row(_ kind: Kind, _ bytes: Int64?) -> some View {
+        Button { pending = kind } label: {
+            LabeledContent {
+                Text(bytes.map {
+                    ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                } ?? "—")
+            } label: {
+                Label(kind.rawValue, systemImage: "trash")
+            }
+        }
+        .disabled((bytes ?? 0) == 0)
+        .accessibilityHint("轻点清理")
+    }
+
+    private func update(_ action: Kind? = nil) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            library = try await store.libraryCacheBytes(clear: action == .snapshot)
+            covers = try await ArtworkDiskCache.diskUsage(clear: action == .artwork)
+            status = action == nil ? "" : "清理完成"
+        } catch {
+            status = "缓存操作失败，请重试"
+        }
+    }
+}
+
 /// Shown in a sheet from the gear on the 主页 navigation bar; `SheetPage` draws its title.
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
@@ -13,6 +73,9 @@ struct SettingsView: View {
             Section("播放与启动") {
                 playbackRows
             }
+
+            CacheSettingsSection()
+                .id(store.session?.account.id)
 
             Section("云音乐") {
                 NavigationLink {

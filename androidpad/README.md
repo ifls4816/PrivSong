@@ -52,15 +52,16 @@ versionCode.
 
 ## Version
 
-`versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.0` and `19`.
+`versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.0` and `20`.
 
-Both are kept in step with the iOS `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`, so `1.0 (19)` identifies one
+Both are kept in step with the iOS `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`, so `1.0 (20)` identifies one
 build on either platform. `versionCode` has to go up for every install — the ROM refuses a same-version
 replace — and the release tag is `android-v<versionName>-<versionCode>`.
 
 ## What's in this version
 
 - Emby sign-in (token kept encrypted with the Android Keystore), library cached on disk per account
+- Settings → 缓存管理 shows and clears shared disk artwork and the current account’s library snapshot separately
 - Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书
 - Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书, 我喜欢的; detail pages are two-pane on landscape tablets
 - Audiobooks: resume the book or a chapter, see completed chapters and the last position,

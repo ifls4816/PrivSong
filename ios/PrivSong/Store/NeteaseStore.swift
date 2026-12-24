@@ -44,6 +44,7 @@ final class NeteaseStore {
     }
 
     private(set) var isSignedIn = false
+    var loginNotice: String?
     private(set) var profile: NeteaseProfile?
     private(set) var sources: [NeteaseSource: SourceState] = [:]
     /// Song IDs in the account's "我喜欢的音乐". Nil until loaded.
@@ -182,6 +183,7 @@ final class NeteaseStore {
     }
 
     private func resetAccountState() {
+        loginNotice = nil
         generation = UUID()
         likedIdsTask?.cancel()
         likedIdsTask = nil
@@ -205,6 +207,7 @@ final class NeteaseStore {
     private func expireSession() {
         guard isSignedIn else { return }
         signOut()
+        loginNotice = NeteaseError.notSignedIn.errorDescription
     }
 
     func loadProfile() async {
@@ -282,6 +285,7 @@ final class NeteaseStore {
             }
             guard generation == self.generation else { return }
             if source == .likes {
+                loginNotice = nil
                 songs = reapplyLikeChanges(since: likesSince, to: songs)
                 likedSongIds = Set(songs.compactMap { $0.netease?.songId })
                 likesRequestClock = nil
@@ -320,7 +324,9 @@ final class NeteaseStore {
     /// Every list that hasn't been loaded or is out of date, side by side.
     func loadAllIfNeeded() async {
         guard isSignedIn else { return }
+        let checkProfile = state(for: .likes).hasLoaded && !state(for: .likes).isLoading
         await withDiscardingTaskGroup { group in
+            if checkProfile { group.addTask { await self.loadProfile() } }
             for source in NeteaseSource.allCases {
                 group.addTask { await self.loadIfNeeded(source) }
             }
@@ -365,7 +371,11 @@ final class NeteaseStore {
     /// The whole "我喜欢的音乐" playlist. Its detail only carries the first tracks in full, so
     /// the rest are looked up by ID, a few batches at a time.
     private func likedSongs(context: NeteaseClient.Context) async throws -> [NeteaseSongDTO] {
-        guard let playlistId = try await fetchLikedPlaylistId(context: context) else { return [] }
+        // A cached profile or playlist ID cannot establish whether the session still works.
+        _ = try await fetchProfile(context: context)
+        guard let playlistId = try await fetchLikedPlaylistId(context: context) else {
+            throw NeteaseError.missingLikes
+        }
         let detail = try await client.playlistDetail(
             id: playlistId,
             trackCount: Self.likedDetailTrackCount,
@@ -766,8 +776,12 @@ final class NeteaseStore {
     }
 
     private func handle(_ error: Error) {
-        if let error = error as? NeteaseError, error == .notSignedIn {
-            expireSession()
+        guard let error = error as? NeteaseError else { return }
+        switch error {
+        case .notSignedIn: expireSession()
+        case .accountUnavailable, .missingLikes:
+            if isSignedIn { loginNotice = error.errorDescription }
+        default: break
         }
     }
 

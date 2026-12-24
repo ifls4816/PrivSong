@@ -1,0 +1,31 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+function Read-ProjectFile([string]$relative) {
+    [IO.File]::ReadAllText((Join-Path $root $relative))
+}
+function Read-VersionField([string]$source, [string]$pattern) {
+    $values = @([regex]::Matches($source, $pattern) | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    if ($values.Count -ne 1) { throw "Expected one value for $pattern" }
+    $values[0]
+}
+$ios = Read-ProjectFile 'ios/PrivSong.xcodeproj/project.pbxproj'
+$android = Read-ProjectFile 'androidpad/app/build.gradle.kts'
+$swiftVersion = Read-VersionField $ios 'MARKETING_VERSION = ([\d.]+);'
+$swiftBuild = Read-VersionField $ios 'CURRENT_PROJECT_VERSION = (\d+);'
+$appVersion = Read-VersionField $android '(?m)^\s*versionName = "([\d.]+)"'
+$appBuild = Read-VersionField $android '(?m)^\s*versionCode = (\d+)'
+$windows = Read-VersionField ((Read-ProjectFile 'windows/Cargo.toml') -split '(?m)^\[features\]')[0] '(?m)^version = "([\d.]+)"'
+if ("$swiftVersion.$swiftBuild" -ne $windows -or "$appVersion.$appBuild" -ne $windows) {
+    throw "Versions differ: iOS $swiftVersion.$swiftBuild, Android $appVersion.$appBuild, Windows $windows"
+}
+$fixture = (Read-ProjectFile 'tests/fixtures/cloud-login.json').Trim()
+$cases = ConvertFrom-Json -InputObject $fixture
+if ($cases.Count -lt 1) { throw 'Missing cloud login cases' }
+foreach ($path in @(
+    'ios/PrivSongTests/NeteaseTests.swift',
+    'androidpad/app/src/test/java/com/privsong/app/NeteaseTest.kt',
+    'windows/src/netease/client.rs'
+)) {
+    if (!(Read-ProjectFile $path).Contains($fixture)) { throw "Cloud login test data differs in $path" }
+}
+Write-Output "Versions agree ($windows). All three native test suites include the same $($cases.Count) cloud login cases."

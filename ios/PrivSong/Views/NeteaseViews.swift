@@ -60,6 +60,19 @@ struct NeteaseHomeView: View {
                 }
                 .environment(store)
             }
+            .alert("云音乐登录提示", isPresented: Binding(
+                get: { netease.loginNotice != nil },
+                set: { if !$0 { netease.loginNotice = nil } }
+            )) {
+                Button("重新登录") {
+                    if netease.isSignedIn { netease.signOut() }
+                    path.removeAll()
+                    isShowingAccount = true
+                }
+                Button("稍后", role: .cancel) {}
+            } message: {
+                Text(netease.loginNotice ?? "")
+            }
             .refreshable {
                 await netease.refreshAll()
             }

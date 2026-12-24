@@ -23,24 +23,30 @@ windows/        Windows client (Rust, GPUI)
 The three folders are siblings with nothing shared between them: no script, no generated file and no build
 output crosses over, so any of them can be moved or copied on its own without breaking the others.
 
+## Cross-platform checks
+
+See the [feature matrix](docs/功能对齐表.md), [playback queue cases](docs/播放队列行为规范.md)
+and [account and cache behavior](docs/数据同步规范.md). Run `pwsh -File scripts/check-parity.ps1`
+to check version alignment and the shared cloud login cases. The individual apps still build independently.
+
 ## Version
 
-All platforms carry the same pair of numbers — **1.0 (19)** — so a version means the same thing on each of
+All platforms carry the same pair of numbers — **1.0 (20)** — so a version means the same thing on each of
 them.
 
 | | Marketing version | Build number |
 |---|---|---|
 | iOS | `MARKETING_VERSION` in `ios/PrivSong.xcodeproj/project.pbxproj` | `CURRENT_PROJECT_VERSION` |
 | Android | `versionName` in `androidpad/app/build.gradle.kts` | `versionCode` |
-| Windows | first two numbers of `version` in `windows/Cargo.toml` | the last number: `1.0.19` is 1.0 (19) |
+| Windows | first two numbers of `version` in `windows/Cargo.toml` | the last number: `1.0.20` is 1.0 (20) |
 
 The pairs move together: bump the marketing version for a feature release, and bump the build number for
 every build you actually install. The build number is shared rather than tracked per platform because it only
 ever goes up anyway — the Tmall Genie CC refuses to replace an install at the same `versionCode` — and a
-shared number keeps `1.0 (19)` identifying one build instead of three.
+shared number keeps `1.0 (20)` identifying one build instead of three.
 
-Releases are tagged `<platform>-v<version>-<build>`, for example `android-v1.0-19`,
-`ios-v1.0-19` or `windows-v1.0-19`.
+Releases are tagged `<platform>-v<version>-<build>`, for example `android-v1.0-20`,
+`ios-v1.0-20` or `windows-v1.0-20`.
 
 ## Run
 

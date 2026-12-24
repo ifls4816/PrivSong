@@ -134,7 +134,7 @@ impl Context {
             let owner = long(&playlist["userId"]).or(long(&playlist["creator"]["userId"]));
             long(&playlist["specialType"]) == Some(5) && owner == Some(user_id)
         });
-        let Some(id) = liked.and_then(|playlist| long(&playlist["id"])) else { return Ok(Vec::new()) };
+        let Some(id) = liked.and_then(|playlist| long(&playlist["id"])) else { return Err(NeteaseError::MissingLikes) };
         let (songs, ids) = self.playlist_detail(id, LIKED_DETAIL_TRACKS, NeteaseSource::Likes, false)?;
         let Some(ids) = ids else { return Ok(songs) };
         let mut by_id: HashMap<String, Song> = songs.into_iter().map(|song| (song.id.clone(), song)).collect();
@@ -229,8 +229,10 @@ impl Context {
             .collect();
         let body: Option<Value> = serde_json::from_str(&response.text().map_err(network)?).ok().filter(Value::is_object);
         let code = body.as_ref().and_then(|body| long(&body["code"]));
+        if login_expired(status.as_u16(), code) {
+            return Err(NeteaseError::NotSignedIn);
+        }
         match (body, code) {
-            (_, Some(301 | 401)) => Err(NeteaseError::NotSignedIn),
             (_, None) if !status.is_success() => Err(NeteaseError::Server(status.as_u16() as i64, None)),
             (None, _) => Err(NeteaseError::InvalidResponse),
             (Some(body), code) => Ok(Reply { body, code, cookies }),
@@ -322,9 +324,21 @@ fn cookie_header(cookies: &BTreeMap<String, String>) -> String {
     pairs.join("; ")
 }
 
+fn login_expired(status: u16, code: Option<i64>) -> bool {
+    status == 401 || matches!(code, Some(301 | 401))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_login_contract() {
+        let cases: Vec<(u16, Option<i64>, bool)> = serde_json::from_str("[[200,301,true],[200,401,true],[401,null,true],[301,null,false],[200,200,false],[200,null,false],[403,403,false],[503,null,false]]").unwrap();
+        for (status, code, expected) in cases {
+            assert_eq!(login_expired(status, code), expected);
+        }
+    }
 
     fn context(cookies: &[(&str, &str)]) -> Context {
         let device = NeteaseDevice {

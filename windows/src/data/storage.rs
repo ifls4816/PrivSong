@@ -171,6 +171,48 @@ pub fn write_json<T: Serialize + Send + 'static>(path: PathBuf, value: T) {
     let _ = WRITER.send(Job::Write(path, contents));
 }
 
+#[derive(Clone, Copy)]
+pub enum CacheKind {
+    Artwork,
+    Library,
+}
+
+/// Only completed cover downloads have a 32-digit hex name. Never follow links.
+fn cache_files(folder: &Path, snapshot: &Path, clear: Option<CacheKind>) -> std::io::Result<[u64; 2]> {
+    let mut sizes = [0, 0];
+    let measured = |file: &Path, remove: bool| -> std::io::Result<u64> {
+        let metadata = match file.symlink_metadata() {
+            Ok(info) if info.is_file() => info,
+            Ok(_) => return Ok(0),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        if remove {
+            std::fs::remove_file(file)?;
+            Ok(0)
+        } else {
+            Ok(metadata.len())
+        }
+    };
+    if folder.try_exists()? && folder.symlink_metadata()?.is_dir() {
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                sizes[0] += measured(&entry.path(), matches!(clear, Some(CacheKind::Artwork)))?;
+            }
+        }
+    }
+    sizes[1] = measured(snapshot, matches!(clear, Some(CacheKind::Library)))?;
+    Ok(sizes)
+}
+
+pub fn manage_cache(snapshot: &Path, clear: Option<CacheKind>) -> std::io::Result<[u64; 2]> {
+    flush();
+    cache_files(&artwork_dir(), snapshot, clear)
+}
+
 /// Waits for what was asked for so far to be on disk; called on the way out.
 pub fn flush() {
     let (done, wait) = channel();
@@ -302,6 +344,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_cleanup_leaves_other_accounts_and_playback_alone() {
+        let root = scratch();
+        let art = root.join("artwork");
+        std::fs::create_dir(&art).unwrap();
+        let library = root.join("library-a.json");
+        let cover = art.join("a".repeat(32));
+        let keep = [root.join("library-b.json"), root.join("queue.json"), root.join("progress.json"), art.join("download.tmp")];
+        for path in keep.iter().chain([&library, &cover]) {
+            std::fs::write(path, b"abc").unwrap();
+        }
+        assert_eq!(cache_files(&art, &library, None).unwrap(), [3, 3]);
+        assert_eq!(cache_files(&art, &library, Some(CacheKind::Artwork)).unwrap(), [0, 3]);
+        assert_eq!(cache_files(&art, &library, Some(CacheKind::Library)).unwrap(), [0, 0]);
+        assert!(keep.iter().all(|path| path.exists()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn scratch() -> PathBuf {
         let folder = std::env::temp_dir().join(format!("privsong-{}", uuid::Uuid::new_v4()));

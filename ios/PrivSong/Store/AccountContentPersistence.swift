@@ -389,6 +389,29 @@ struct AccountContentPersistence: Sendable {
         }
     }
 
+    // Only regenerable files. Progress and queue files share this directory.
+    func cacheBytes(clear: Bool) async throws -> Int64 {
+        try await withCheckedThrowingContinuation { continuation in
+            accountPersistenceQueue.async {
+                do {
+                    var bytes: Int64 = 0
+                    let names = [LibrarySnapshotStore.fileName, LibrarySnapshotStore.itemsFileName,
+                                 LibrarySnapshotStore.metadataFileName, InitialHomeContentSnapshotStore.fileName]
+                    for name in names {
+                        let file = directory.appendingPathComponent(name)
+                        guard FileManager.default.fileExists(atPath: file.path) else { continue }
+                        if clear {
+                            try FileManager.default.removeItem(at: file)
+                        } else {
+                            bytes += Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+                        }
+                    }
+                    continuation.resume(returning: bytes)
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
     /// Queued behind any pending write so a late save can't resurrect the files.
     func clear() {
         let library = self.library

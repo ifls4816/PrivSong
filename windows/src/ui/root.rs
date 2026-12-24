@@ -171,6 +171,23 @@ impl Root {
                     this.go(Route::Home, window, cx);
                 }
             }),
+            cx.observe_in(&state.netease, window, |_, cloud, window, cx| {
+                let Some((generation, message)) = cloud.read(cx).login_notice.clone() else { return };
+                let question = Question {
+                    title: "云音乐登录提示".into(),
+                    message: message.into(),
+                    yes: "重新登录".into(),
+                    no: "稍后".into(),
+                };
+                cloud.update(cx, |state, _| state.login_notice = None);
+                ask(question, window, cx, move |_, cx| {
+                    if cloud.read(cx).generation != generation { return; }
+                    if cloud.read(cx).is_signed_in() {
+                        cloud.update(cx, |state, cx| state.sign_out(cx));
+                    }
+                    navigate(Route::Netease(NeteaseSource::Daily), cx);
+                }, |_, _| {});
+            }),
             cx.observe_in(&state.library, window, |this, library, window, cx| {
                 let expired = library.read(cx).expired;
                 if expired && !std::mem::replace(&mut this.expired_shown, expired) {

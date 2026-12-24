@@ -690,6 +690,11 @@ final class AppStore {
         AccountPreferences(defaults: defaults, account: account)
     }
 
+    func libraryCacheBytes(clear: Bool) async throws -> Int64 {
+        guard let account = session?.account else { return 0 }
+        return try await contentPersistence(for: account).cacheBytes(clear: clear)
+    }
+
     private func contentPersistence(for account: EmbyAccountStorage) -> AccountContentPersistence {
         AccountContentPersistence(directory: account.directory(in: dataDirectory))
     }

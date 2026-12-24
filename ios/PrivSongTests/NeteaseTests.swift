@@ -494,6 +494,52 @@ final class NeteaseTests: XCTestCase {
         XCTAssertFalse(store.isSignedIn)
     }
 
+    func testCloudLoginContract() throws {
+        let data = Data("[[200,301,true],[200,401,true],[401,null,true],[301,null,false],[200,200,false],[200,null,false],[403,403,false],[503,null,false]]".utf8)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[Any]])
+        for row in rows {
+            let status = try XCTUnwrap(row[0] as? Int)
+            let expected = try XCTUnwrap(row[2] as? Bool)
+            XCTAssertEqual(NeteaseClient.loginExpired(status: status, code: row[1] as? Int), expected)
+        }
+    }
+
+    @MainActor
+    func testMissingPlaylistIsNotAnEmptyLibrary() async throws {
+        let fixture = StoreFixture { request in
+            switch request.path {
+            case accountPath: return accountReply(request)
+            case playlistsPath: return .json(["code": 200, "playlist": [] as [Int]])
+            default: return .json(["code": 404])
+            }
+        }
+        defer { fixture.tearDown() }
+        let store = fixture.store
+        await store.refresh(.likes)
+        XCTAssertTrue(store.isSignedIn)
+        XCTAssertFalse(store.state(for: .likes).hasLoaded)
+        XCTAssertEqual(store.loginNotice, NeteaseError.missingLikes.errorDescription)
+    }
+
+    func testCacheCleanupPreservesProgressAndQueue() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = AccountContentPersistence(directory: directory)
+        let keep = [AudiobookProgressStore.fileName, "queue.json"]
+        for name in keep + [LibrarySnapshotStore.itemsFileName, InitialHomeContentSnapshotStore.fileName] {
+            try Data([1]).write(to: directory.appendingPathComponent(name))
+        }
+        let before = try await files.cacheBytes(clear: false)
+        XCTAssertEqual(before, 2)
+        _ = try await files.cacheBytes(clear: true)
+        let after = try await files.cacheBytes(clear: false)
+        XCTAssertEqual(after, 0)
+        for name in keep {
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent(name)), Data([1]))
+        }
+    }
+
     // MARK: Helpers
 
     private func context(cookies: [String: String]) -> NeteaseClient.Context {

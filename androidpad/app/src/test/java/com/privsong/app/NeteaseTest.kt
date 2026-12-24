@@ -27,6 +27,13 @@ import org.junit.Test
 
 /** The reference vectors are the iOS app's (PrivSongTests/NeteaseTests.swift), from NeteaseCloudMusicApi 4.34.1. */
 class NeteaseTest {
+    @Test fun cloudLoginContract() {
+        val cases = Json.decodeFromString<List<List<kotlinx.serialization.json.JsonPrimitive?>>>("[[200,301,true],[200,401,true],[401,null,true],[301,null,false],[200,200,false],[200,null,false],[403,403,false],[503,null,false]]")
+        for ((status, code, expected) in cases) {
+            assertEquals(requireNotNull(expected).content.toBooleanStrict(), NeteaseClient.loginExpired(requireNotNull(status).content.toInt(), code?.content?.toInt()))
+        }
+    }
+
     private val weapiText = """{"ids":"[1974443814]","level":"standard","encodeType":"mp3","trialMode":35,"e_r":false,"csrf_token":"abc"}"""
 
     @Test fun weapiMatchesReferenceVector() {

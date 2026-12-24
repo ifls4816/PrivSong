@@ -21,6 +21,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import android.text.format.Formatter
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privsong.app.BuildConfig
+import com.privsong.app.data.CacheKind
 import com.privsong.app.data.PlaybackQuality
 import java.text.DateFormat
 import java.util.Date
@@ -68,6 +73,52 @@ fun SettingsScreen(nav: AppNav) {
                     InfoRow("上次刷新", DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(library.snapshot.savedAt)))
                 }
                 ActionRow(if (library.isRefreshing) "正在刷新资料库…" else "刷新资料库") { nav.repo.refresh() }
+            }
+            session?.let { account ->
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                var sizes by remember(account) { mutableStateOf<Pair<Long, Long>?>(null) }
+                var pending by remember(account) { mutableStateOf<CacheKind?>(null) }
+                var busy by remember(account) { mutableStateOf(false) }
+                var status by remember(account) { mutableStateOf("") }
+                fun update(clear: CacheKind? = null) {
+                    if (busy) return
+                    busy = true
+                    scope.launch {
+                        try {
+                            sizes = nav.repo.manageCache(account, clear)
+                            status = if (clear == null) "" else "清理完成"
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            status = "缓存操作失败，请重试"
+                        } finally { busy = false }
+                    }
+                }
+                LaunchedEffect(account, library.snapshot.savedAt) { update() }
+                Group("缓存管理") {
+                    for (kind in CacheKind.entries) {
+                        val art = kind == CacheKind.ARTWORK
+                        val label = if (art) "封面缓存（所有账号）" else "资料库快照（当前账号）"
+                        val bytes = if (art) sizes?.first else sizes?.second
+                        InfoRow(label, bytes?.let { Formatter.formatFileSize(context, it) } ?: "—")
+                        if (!busy && bytes != null && bytes > 0L) {
+                            ActionRow(if (art) "清理封面缓存" else "清理资料库快照") { pending = kind }
+                        }
+                    }
+                    ActionRow(if (busy) "处理中…" else "刷新缓存大小") { update() }
+                    if (status.isNotEmpty()) Text(status, modifier = Modifier.padding(12.dp))
+                }
+                pending?.let { kind ->
+                    val art = kind == CacheKind.ARTWORK
+                    AlertDialog(
+                        onDismissRequest = { pending = null },
+                        title = { Text(if (art) "清理所有账号的封面缓存？" else "清理当前账号的资料库快照？") },
+                        text = { Text("缓存会按需重新下载。登录、队列、播放记录和有声书进度会保留。") },
+                        confirmButton = { TextButton(onClick = { pending = null; update(kind) }) { Text("清理") } },
+                        dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } },
+                    )
+                }
             }
             Group("播放音质") {
                 PlaybackQuality.entries.forEach { q ->

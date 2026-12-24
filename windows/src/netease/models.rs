@@ -198,6 +198,7 @@ pub enum NeteaseError {
     NotSignedIn,
     /// The account request came back without an account; risk control answers like that too.
     AccountUnavailable,
+    MissingLikes,
     InvalidResponse,
     Server(i64, Option<String>),
     /// The request didn't make it there and back.
@@ -208,6 +209,7 @@ impl std::fmt::Display for NeteaseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotSignedIn => f.write_str("云音乐登录已失效，请重新扫码登录。"),
+            Self::MissingLikes => f.write_str("未找到「我喜欢的」歌单，请重试或重新扫码登录。"),
             Self::AccountUnavailable => f.write_str("暂时无法读取云音乐账号信息，请稍后重试。"),
             Self::InvalidResponse => f.write_str("云音乐返回了无法识别的数据。"),
             Self::Server(code, Some(detail)) if !detail.is_empty() => write!(f, "云音乐返回错误 {code}：{detail}"),

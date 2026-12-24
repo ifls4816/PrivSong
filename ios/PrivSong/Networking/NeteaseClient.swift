@@ -178,6 +178,7 @@ enum NeteaseError: LocalizedError, Equatable {
     /// The account request came back without an account. Risk control and passing glitches
     /// answer like that too, so the login is kept.
     case accountUnavailable
+    case missingLikes
     case invalidResponse
     case server(code: Int, message: String?)
 
@@ -187,6 +188,8 @@ enum NeteaseError: LocalizedError, Equatable {
             return "无法生成云音乐请求。"
         case .notSignedIn:
             return "云音乐登录已失效，请重新扫码登录。"
+        case .missingLikes:
+            return "未找到「我喜欢的」歌单，请重试或重新扫码登录。"
         case .accountUnavailable:
             return "暂时无法读取云音乐账号信息，请稍后重试。"
         case .invalidResponse:
@@ -995,6 +998,10 @@ struct NeteaseClient: Sendable {
         }
     }
 
+    static func loginExpired(status: Int, code: Int?) -> Bool {
+        status == 401 || code == 301 || code == 401
+    }
+
     private func sendRaw(
         _ path: String,
         _ params: [String: NeteaseJSON],
@@ -1006,7 +1013,7 @@ struct NeteaseClient: Sendable {
         guard let response = response as? HTTPURLResponse else { throw NeteaseError.invalidResponse }
         let envelope = try? JSONDecoder().decode(NeteaseEnvelope.self, from: data)
         let code = envelope?.code
-        if code == 301 || code == 401 {
+        if Self.loginExpired(status: response.statusCode, code: code) {
             throw NeteaseError.notSignedIn
         }
         guard (200..<300).contains(response.statusCode) || code != nil else {

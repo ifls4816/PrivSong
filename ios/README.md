@@ -29,11 +29,11 @@ Both upload their output as run artifacts: `PrivSong-unsigned.ipa`, the build lo
 
 ## Version
 
-`MARKETING_VERSION` (`1.0`) and `CURRENT_PROJECT_VERSION` (`19`) live in `PrivSong.xcodeproj/project.pbxproj`;
+`MARKETING_VERSION` (`1.0`) and `CURRENT_PROJECT_VERSION` (`20`) live in `PrivSong.xcodeproj/project.pbxproj`;
 `Info.plist` reads them as `CFBundleShortVersionString` / `CFBundleVersion`.
 
-Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.0 (19)` identifies one build
-on either platform. Releases are tagged `<platform>-v<version>-<build>`, e.g. `ios-v1.0-19`.
+Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.0 (20)` identifies one build
+on either platform. Releases are tagged `<platform>-v<version>-<build>`, e.g. `ios-v1.0-20`.
 
 ## What's in this version
 
@@ -45,6 +45,10 @@ on either platform. Releases are tagged `<platform>-v<version>-<build>`, e.g. `i
 - Streaming playback through Emby audio stream URLs
 - Mini player and full now playing screen
 - Search against the Emby music library
+
+- 云音乐 QR sign-in, daily recommendations, personal radar, likes, and login recovery
+- Playlist editing, audiobook resume, synced lyrics, sleep timer and network-specific quality
+- Settings → 缓存管理 shows and clears shared disk artwork and the current account’s library snapshots separately
 
 ## Notes
 

@@ -77,7 +77,7 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn snapshot_file(session: &EmbySession) -> PathBuf {
+pub(crate) fn snapshot_file(session: &EmbySession) -> PathBuf {
     storage::path(&format!("library-{}.json", session.account_id()))
 }
 
