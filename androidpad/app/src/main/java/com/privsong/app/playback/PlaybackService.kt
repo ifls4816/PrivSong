@@ -52,6 +52,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 
+/** The most songs in a row to give up on before stopping, as in the Windows client. */
+private const val MAX_SKIPS_IN_A_ROW = 10
+
+/**
+ * Whether to go on to the next song after one that none of its streams played, [skippedInARow]
+ * counting that one. Not once the whole queue or ten songs in a row have failed: then the songs
+ * aren't at fault (a login the server no longer accepts fails every one of them), and with repeat
+ * on the queue would otherwise go round for ever.
+ */
+internal fun skipsPastFailure(skippedInARow: Int, queueSize: Int): Boolean =
+    skippedInARow < minOf(queueSize, MAX_SKIPS_IN_A_ROW)
+
 /**
  * Plays the queue in the background with a media notification, the counterpart of the iOS
  * PlayerController + NowPlayingCoordinator + RemoteCommandCoordinator.
@@ -186,6 +198,8 @@ class PlaybackService : MediaSessionService() {
     /** Songs NetEase has no stream for: their error skips straight to the next song. */
     private val neteaseUnavailable = ConcurrentHashMap.newKeySet<String>()
     private val neteaseRetried = HashSet<String>()
+    /** Songs given up on one after another, with nothing playing in between. */
+    private var skippedInARow = 0
 
     /** Runs on ExoPlayer's loading thread, so it may block on the network. */
     private fun resolveNetease(spec: DataSpec): DataSpec {
@@ -223,6 +237,7 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             reportProgress()
             if (isPlaying) {
+                skippedInARow = 0
                 trackAudiobookPlayback()
                 recordMusicPlayback()
             } else {
@@ -294,9 +309,16 @@ class PlaybackService : MediaSessionService() {
                     player.seekTo(player.currentMediaItemIndex, position)
                 }
                 player.pause()
-            } else if (player.hasNextMediaItem()) {
-                player.seekToNextMediaItem()
-                player.prepare()
+            } else {
+                // On past a song that doesn't play, unless song after song has failed. Then it
+                // stays on this one, as at the end of a queue, and play tries it again.
+                skippedInARow++
+                if (player.hasNextMediaItem() && skipsPastFailure(skippedInARow, player.mediaItemCount)) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                } else {
+                    skippedInARow = 0
+                }
             }
         }
     }

@@ -6,6 +6,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -298,8 +299,20 @@ class LibraryRepository(
         // Known songs first: the player re-reads them when the library below is published. This is
         // also what keeps the heart of a song the library doesn't hold.
         register(listOf((song(item.id) ?: item).withFavorite(favorite)))
-        publish(buildState(_library.value.snapshot.withFavorites(mapOf(item.id to favorite)),
-            keepRefreshing = _library.value.isRefreshing))
+        // The server has the change by now, so the lists follow even when the row that asked has
+        // gone. Albums and artists are grouped again off the main thread, as in refresh(); a library
+        // published meanwhile (a refresh ending, another heart) is the one the change goes into.
+        withContext(NonCancellable) {
+            var state: LibraryState
+            do {
+                val snapshot = _library.value.snapshot
+                state = withContext(Dispatchers.Default) {
+                    buildState(snapshot.withFavorites(mapOf(item.id to favorite)))
+                }
+                checkAccount(session)
+            } while (_library.value.snapshot !== snapshot)
+            publish(state.copy(isRefreshing = _library.value.isRefreshing))
+        }
     }
 
     /** Whether the song is a favorite now; a page may still hold the copy it loaded earlier. */

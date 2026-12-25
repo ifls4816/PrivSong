@@ -462,10 +462,14 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
 
     private suspend fun <T> send(request: Request, serializer: kotlinx.serialization.KSerializer<T>): T {
         val text = sendRaw(request)
-        return try {
-            AppJson.decodeFromString(serializer, text)
-        } catch (e: Exception) {
-            throw IOException("无法解析服务器响应：${e.message}", e)
+        // Off the caller's thread: the library asks from the main one, and a page of 200 songs
+        // takes long enough to parse there to hold up drawing.
+        return withContext(Dispatchers.Default) {
+            try {
+                AppJson.decodeFromString(serializer, text)
+            } catch (e: Exception) {
+                throw IOException("无法解析服务器响应：${e.message}", e)
+            }
         }
     }
 
