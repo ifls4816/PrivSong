@@ -68,7 +68,8 @@ jobs:
             exit 1
           fi
           # What the fnOS tests play from. TEST_RUNNER_ is how xcodebuild hands a variable to the tests.
-          node ../tests/media-server/server.mjs --port 5666 &
+          # To a file: node makes a pipe it writes to non-blocking, which tee below, sharing it, fails on.
+          node ../tests/media-server/server.mjs --port 5666 > media-server.log 2>&1 &
           export TEST_RUNNER_PRIVSONG_TEST_SERVER=http://127.0.0.1:5666
           xcodebuild test \
             -project PrivSong.xcodeproj \
@@ -85,6 +86,7 @@ jobs:
           name: test-ios-${{ matrix.ios }}
           path: |
             ios/test.log
+            ios/media-server.log
             ios/PrivSongTests.xcresult
           if-no-files-found: ignore
           retention-days: 7
@@ -140,7 +142,8 @@ jobs:
       - name: Run simulator tests
         run: |
           set -o pipefail
-          node ../tests/media-server/server.mjs --port 5666 &
+          # To a file: node makes a pipe it writes to non-blocking, which tee below, sharing it, fails on.
+          node ../tests/media-server/server.mjs --port 5666 > media-server.log 2>&1 &
           export TEST_RUNNER_PRIVSONG_TEST_SERVER=http://127.0.0.1:5666
           xcodebuild test \
             -project PrivSong.xcodeproj \
@@ -161,6 +164,7 @@ jobs:
           name: test-appletv-${{ matrix.tvos }}
           path: |
             ios/test.log
+            ios/media-server.log
             ios/screenshots
           if-no-files-found: ignore
           retention-days: 7
