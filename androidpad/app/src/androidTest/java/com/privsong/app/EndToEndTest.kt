@@ -113,8 +113,11 @@ class EndToEndTest {
         compose.onNode(hasText("登录") and hasClickAction()).performScrollTo().performClick()
         waitForLibrary()
         URL("$server/__mock__/expire").readText()
-        compose.runOnUiThread { app.repository.refresh() }
-        waitForText("飞牛音乐 登录已过期")
+        // Asked for again until it's taken: the first refresh may still be writing its snapshot.
+        waitUntil("the expired login is said") {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { app.repository.refresh() }
+            compose.onAllNodesWithText("飞牛音乐 登录已过期").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     // ---- Steps ----
