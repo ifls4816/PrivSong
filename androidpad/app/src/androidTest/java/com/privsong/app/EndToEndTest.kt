@@ -216,6 +216,8 @@ class EndToEndTest {
 
     private fun screenshot(name: String) {
         compose.waitForIdle()
+        // Idle comes before the emulator's software renderer has put the frame on the display.
+        Thread.sleep(600)
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
         val directory = File(app.getExternalFilesDir(null), "screens").apply { mkdirs() }
         File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

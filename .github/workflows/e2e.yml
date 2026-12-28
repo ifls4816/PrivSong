@@ -43,7 +43,7 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+      - run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleRelease
       - uses: actions/upload-artifact@v7
         with:
           name: android-e2e-apks
@@ -85,6 +85,7 @@ jobs:
           script: |
             adb shell wm density ${{ matrix.density }}
             bash androidpad/e2e.sh
+            if [ "${{ matrix.shape }}" = phone ]; then bash androidpad/release-smoke.sh; fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -93,6 +94,6 @@ jobs:
             androidpad/build/e2e-screens
             androidpad/e2e.log
             androidpad/e2e-logcat.log
-            androidpad/build-e2e-server.log
+            androidpad/build-*-server.log
           if-no-files-found: ignore
           retention-days: 7
