@@ -5,6 +5,7 @@ import XCTest
 
 /// 飞牛音乐's protocol, and the client against a real server: tests/media-server, when
 /// PRIVSONG_TEST_SERVER has its address (CI starts it).
+@MainActor
 final class FnosTests: XCTestCase {
     /// tests/fixtures/fnos-protocol.json, the same line in every app's tests; scripts/check-parity.ps1
     /// compares them.
@@ -182,7 +183,6 @@ final class FnosTests: XCTestCase {
         XCTAssertEqual(seen.badSignatures, [])
     }
 
-    @MainActor
     func testPlaysOriginalsTranscodesAndRedirects() async throws {
         let server = try server()
         let (client, session) = try await signIn(.fnos, server)
@@ -222,7 +222,6 @@ final class FnosTests: XCTestCase {
         XCTAssertEqual(seen.badSignatures, [])
     }
 
-    @MainActor
     private func wait(_ what: String, timeout: TimeInterval = 40, until condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
