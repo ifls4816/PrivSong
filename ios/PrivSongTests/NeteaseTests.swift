@@ -635,7 +635,8 @@ private func waitUntil(
     file: StaticString = #filePath,
     line: UInt = #line
 ) async throws {
-    for _ in 0..<300 {
+    let deadline = ContinuousClock.now + slowestWait
+    while ContinuousClock.now < deadline {
         if condition() { return }
         try await Task.sleep(for: .milliseconds(10))
     }

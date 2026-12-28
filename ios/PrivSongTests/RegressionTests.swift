@@ -893,7 +893,8 @@ final class RegressionTests: XCTestCase {
         let store = environment.makeStore()
         await store.signIn(server: previous.serverURL.absoluteString, username: "old", password: "test")
         let oldRequest = Task { await store.search("late") }
-        for _ in 0..<100 {
+        let deadline = ContinuousClock.now + slowestWait
+        while ContinuousClock.now < deadline {
             if desktopSearchStarted.withLock({ $0 }) { break }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -928,7 +929,8 @@ final class RegressionTests: XCTestCase {
         await store.signIn(server: account.serverURL.absoluteString, username: account.username, password: "test")
 
         let search = Task { await store.search("slow") }
-        for _ in 0..<100 {
+        let deadline = ContinuousClock.now + slowestWait
+        while ContinuousClock.now < deadline {
             if searchStarted.withLock({ $0 }) { break }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1137,7 +1139,8 @@ final class RegressionTests: XCTestCase {
         // The cached library restores p1; sign-in then starts a full refresh.
         await store.signIn(server: account.serverURL.absoluteString, username: account.username, password: "test")
         XCTAssertEqual(store.playlists.map(\.id), ["p1"])
-        for _ in 0..<100 {
+        let deadline = ContinuousClock.now + slowestWait
+        while ContinuousClock.now < deadline {
             if summariesRequested.withLock({ $0 }) { break }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -2067,13 +2070,18 @@ private final class MockLibraryServer: Sendable {
     }
 }
 
+/// How long a test waits for something that should happen at once: a busy CI simulator can take many
+/// seconds over its first request.
+let slowestWait = Duration.seconds(30)
+
 @MainActor
 private func waitFor(
     _ condition: @MainActor () -> Bool,
     file: StaticString = #filePath,
     line: UInt = #line
 ) async throws {
-    for _ in 0..<300 {
+    let deadline = ContinuousClock.now + slowestWait
+    while ContinuousClock.now < deadline {
         if condition() { return }
         try await Task.sleep(for: .milliseconds(10))
     }
