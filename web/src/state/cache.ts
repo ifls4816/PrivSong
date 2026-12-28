@@ -1,6 +1,6 @@
 import { readLarge, removeLarge } from './storage'
 
-/** Filled by the service worker, build/sw.js. */
+/** Filled by the service worker, plugins/sw.js. */
 const COVERS = 'privsong-covers'
 
 /** Without HTTPS there is no service worker, and the browser looks after the covers by itself. */
