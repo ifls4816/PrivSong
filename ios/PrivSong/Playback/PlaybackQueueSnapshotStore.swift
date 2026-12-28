@@ -9,8 +9,8 @@ struct PlaybackQueueSnapshot: Codable, Sendable {
     /// is written again in the current format by the next save.
     let version: Int
     let savedAt: Date
-    let queue: [EmbyAudioItem]
-    let queueBeforeShuffle: [EmbyAudioItem]?
+    let queue: [AudioItem]
+    let queueBeforeShuffle: [AudioItem]?
     let currentSongID: String?
     let currentQueueIndex: Int?
     let queueRevision: UUID?
@@ -41,13 +41,13 @@ struct PlaybackQueueSnapshotStore: Sendable {
     private struct QueueFile: Codable {
         let version: Int
         /// Versions 2 and 3: every song whole.
-        var queue: [EmbyAudioItem]?
-        var queueBeforeShuffle: [EmbyAudioItem]?
+        var queue: [AudioItem]?
+        var queueBeforeShuffle: [AudioItem]?
         /// Version 4: the songs by ID, in order.
         var songIds: [String]?
         var songIdsBeforeShuffle: [String]?
         /// Version 4: the songs the library snapshot doesn't hold, whole, each once.
-        var items: [EmbyAudioItem]?
+        var items: [AudioItem]?
         let checkpoint: State?
 
         /// Version 2, or a later one with the revision that tells whether the state file goes with it.
@@ -71,7 +71,7 @@ struct PlaybackQueueSnapshotStore: Sendable {
         let repeatMode: RepeatMode
         /// The current song whole: playable at launch before the queue is read, and kept should
         /// the library snapshot no longer have it. Missing from states saved before.
-        var currentSong: EmbyAudioItem?
+        var currentSong: AudioItem?
     }
 
     func load() -> PlaybackQueueSnapshot? {
@@ -119,14 +119,14 @@ struct PlaybackQueueSnapshotStore: Sendable {
         return try? Self.makeDecoder().decode(State.self, from: data)
     }
 
-    private typealias ResolvedSongs = (queue: [EmbyAudioItem], beforeShuffle: [EmbyAudioItem]?, currentIndex: Int?)
+    private typealias ResolvedSongs = (queue: [AudioItem], beforeShuffle: [AudioItem]?, currentIndex: Int?)
 
     /// The songs of a version 4 file: those saved whole, the rest looked up in the library
     /// snapshot. A song the library no longer has is left out, unless it's the current one, which
     /// the state keeps whole. `currentIndex` is the state's index, moved for the songs left out.
     private func resolvedSongs(of file: QueueFile, state: State?) -> ResolvedSongs {
         let songIds = file.songIds ?? []
-        var saved: [String: EmbyAudioItem] = [:]
+        var saved: [String: AudioItem] = [:]
         let savedWhole = (file.items ?? []) + [state?.currentSong, file.checkpoint?.currentSong].compactMap { $0 }
         for item in savedWhole where saved[item.id] == nil {
             saved[item.id] = item
@@ -136,11 +136,11 @@ struct PlaybackQueueSnapshotStore: Sendable {
         let needsLibrary = songIds.contains { saved[$0] == nil }
             || file.songIdsBeforeShuffle?.contains { saved[$0] == nil } == true
         let library = needsLibrary ? libraryItems() : [:]
-        func lookUp(_ id: String) -> EmbyAudioItem? {
+        func lookUp(_ id: String) -> AudioItem? {
             library[id] ?? saved[id]
         }
 
-        var queue: [EmbyAudioItem] = []
+        var queue: [AudioItem] = []
         queue.reserveCapacity(songIds.count)
         var currentIndex: Int?
         for (offset, id) in songIds.enumerated() {
@@ -154,9 +154,9 @@ struct PlaybackQueueSnapshotStore: Sendable {
     }
 
     /// Every item the account's library snapshot holds, by ID.
-    private func libraryItems() -> [String: EmbyAudioItem] {
+    private func libraryItems() -> [String: AudioItem] {
         guard let library = LibrarySnapshotStore(directory: directory).load() else { return [:] }
-        var items: [String: EmbyAudioItem] = [:]
+        var items: [String: AudioItem] = [:]
         let lists = [library.songs, library.audiobookEpisodes, library.mostPlayedSongs ?? []]
             + library.playlists.map(\.songs)
         for list in lists {
@@ -170,13 +170,13 @@ struct PlaybackQueueSnapshotStore: Sendable {
     /// Writes the queue file. Songs `isLibraryItem` says the library snapshot holds are listed by
     /// ID only; the rest are saved whole, each once. Returns whether the file was written.
     func saveQueue(
-        queue: [EmbyAudioItem],
-        queueBeforeShuffle: [EmbyAudioItem]?,
+        queue: [AudioItem],
+        queueBeforeShuffle: [AudioItem]?,
         checkpoint: State,
         isLibraryItem: QueueLibraryFilter? = nil
     ) -> Bool {
         var wholeIds = Set<String>()
-        var items: [EmbyAudioItem] = []
+        var items: [AudioItem] = []
         for song in [queue, queueBeforeShuffle ?? []].joined() {
             // NetEase songs are never in the Emby library.
             if song.netease == nil, isLibraryItem?(song.id) == true { continue }

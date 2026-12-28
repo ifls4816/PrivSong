@@ -42,7 +42,7 @@ final class PlaybackTimeline {
 @MainActor
 @Observable
 final class PlayerController {
-    private(set) var currentSong: EmbyAudioItem?
+    private(set) var currentSong: AudioItem?
     private(set) var isPlaying = false
     private(set) var isSeeking = false
     // Position and duration change on every tick. Views read them from `timeline`, so they're
@@ -72,11 +72,11 @@ final class PlayerController {
 
     /// (item, position, duration, isFinished, isCheckpoint). `isCheckpoint` is true for start,
     /// pause, seek and stop reports, and false for the periodic progress ticks.
-    @ObservationIgnored var onPlaybackPositionChanged: ((EmbyAudioItem, TimeInterval, TimeInterval, Bool, Bool) -> Void)?
+    @ObservationIgnored var onPlaybackPositionChanged: ((AudioItem, TimeInterval, TimeInterval, Bool, Bool) -> Void)?
     /// Called once per play when a song actually begins playing: the first time it reaches the
     /// playing state after it was started (a tap, 下一首/上一首, the queue moving on, the restored
     /// queue resuming). Seeks, resumes and reconnects of the same play don't call it again.
-    @ObservationIgnored var onSongStarted: ((EmbyAudioItem) -> Void)?
+    @ObservationIgnored var onSongStarted: ((AudioItem) -> Void)?
     let timeline = PlaybackTimeline()
 
     /// A queue player, so a prepared next track can wait right behind the current item and follow
@@ -88,7 +88,7 @@ final class PlayerController {
     private let audioSession = AudioSessionCoordinator.shared
     let nowPlaying = NowPlayingCoordinator.shared
     let remoteCommands = RemoteCommandCoordinator.shared
-    let client = EmbyClient()
+    let client = MusicClient()
     private let reportQueue = PlaybackReportQueue()
     private let queueSaver = PlaybackQueueSaver()
     let networkMonitor = PlaybackNetworkMonitor()
@@ -98,7 +98,7 @@ final class PlayerController {
     @ObservationIgnored var lastRemoteCommandAvailability: RemoteCommandAvailability?
     /// Set by the store, which knows which tracks belong to audiobooks (they can be plain
     /// `Audio` items inside an audiobook library). Turns on the skip buttons on the lock screen.
-    @ObservationIgnored var isAudiobookEpisode: ((EmbyAudioItem) -> Bool)?
+    @ObservationIgnored var isAudiobookEpisode: ((AudioItem) -> Bool)?
     /// Set by the store: looks up stream URLs and lyrics for NetEase tracks.
     @ObservationIgnored weak var netease: NeteaseStore?
     /// Set by the store: which items its library snapshot holds, or nil until the whole library
@@ -106,7 +106,7 @@ final class PlayerController {
     @ObservationIgnored var libraryItemFilter: (() -> QueueLibraryFilter?)?
     /// Called when the server turns this session's token down (expired, or signed out on the
     /// server). `interruptedPlayback` is set when that's why a track failed to play.
-    @ObservationIgnored var onSessionUnauthorized: ((_ session: EmbySession, _ interruptedPlayback: Bool) -> Void)?
+    @ObservationIgnored var onSessionUnauthorized: ((_ session: ServerSession, _ interruptedPlayback: Bool) -> Void)?
     /// The check, after every source of a track failed, of whether the server still accepts the token.
     @ObservationIgnored var authorizationCheck: Task<Void, Never>?
     /// NetEase stream URLs expire. One fresh URL per song is fetched before a failure is shown;
@@ -117,7 +117,7 @@ final class PlayerController {
     /// The current NetEase stream is a preview clip, so the clip's length is the track length.
     @ObservationIgnored private var isPlayingNeteaseTrial = false
 
-    @ObservationIgnored private(set) var session: EmbySession?
+    @ObservationIgnored private(set) var session: ServerSession?
     /// The songs in play order, their entries, and the order from before shuffling.
     @ObservationIgnored private var playbackQueue = PlaybackQueue()
     /// The queue is only the current song, read ahead of the saved queue at launch so a play
@@ -178,12 +178,12 @@ final class PlayerController {
     @ObservationIgnored var activeItem: AVPlayerItem?
     @ObservationIgnored private(set) var currentDurationOverride: TimeInterval?
     @ObservationIgnored private(set) var currentPlaySessionId: String?
-    @ObservationIgnored var currentPlaybackReportMethod: EmbyPlaybackReportMethod = .directStream
-    @ObservationIgnored private(set) var currentPlaybackMedia: EmbyAudioItem?
+    @ObservationIgnored var currentPlaybackReportMethod: PlaybackReportMethod = .directStream
+    @ObservationIgnored private(set) var currentPlaybackMedia: AudioItem?
     @ObservationIgnored private(set) var sourceLookupTask: Task<Void, Never>?
     /// File details (bitrate, media sources) of upcoming songs, looked up ahead of time so
     /// starting one doesn't wait for `sourceLookupTask`.
-    @ObservationIgnored private(set) var mediaDetailsCache: [String: EmbyAudioItem] = [:]
+    @ObservationIgnored private(set) var mediaDetailsCache: [String: AudioItem] = [:]
     @ObservationIgnored private var mediaPrefetchTask: Task<Void, Never>?
     /// Which queue entry is being got ready to follow the current track, and how far that got.
     @ObservationIgnored var nextTrackPreload = NextTrackPreload()
@@ -194,7 +194,7 @@ final class PlayerController {
     @ObservationIgnored var queuedNextItem: AVPlayerItem?
     /// The Emby transcode a next-track preparation may have started (opening an HLS stream can
     /// start one), to end on the server should that track not be played.
-    @ObservationIgnored var preparedTranscode: (playSessionId: String, session: EmbySession)?
+    @ObservationIgnored var preparedTranscode: (playSessionId: String, session: ServerSession)?
     /// Drops a prepared next track once it is too old, also while paused, when there are no ticks.
     @ObservationIgnored var nextTrackExpiry: Task<Void, Never>?
     /// The queued item the engine moved on to by itself, while it is made the current track.
@@ -205,7 +205,7 @@ final class PlayerController {
     @ObservationIgnored private var lastQueuePositionSave = Date.distantPast
     /// The song started last, until its first moment of actual playback is announced through
     /// `onSongStarted`.
-    @ObservationIgnored private var pendingSongStart: EmbyAudioItem?
+    @ObservationIgnored private var pendingSongStart: AudioItem?
     @ObservationIgnored var currentArtwork: UIImage?
     /// Duration last sent to Now Playing; periodic ticks only resend when it changes.
     @ObservationIgnored var lastNowPlayingDuration: TimeInterval = -1
@@ -295,7 +295,7 @@ final class PlayerController {
     }
 
     /// Target transcode bitrate for `song` on the current network, or nil to play the original.
-    func transcodeBitrate(for song: EmbyAudioItem) -> Int? {
+    func transcodeBitrate(for song: AudioItem) -> Int? {
         guard song.netease == nil,
               let maxBitrate = qualityPreferences.quality(for: networkKind).bitrate,
               client.shouldTranscode(song, maxBitrate: maxBitrate) else {
@@ -307,7 +307,7 @@ final class PlayerController {
     // MARK: Queue state
 
     /// The songs in play order.
-    var queue: [EmbyAudioItem] {
+    var queue: [AudioItem] {
         playbackQueue.songs
     }
 
@@ -316,7 +316,7 @@ final class PlayerController {
         playbackQueue.entries
     }
 
-    private var queueBeforeShuffle: [EmbyAudioItem]? {
+    private var queueBeforeShuffle: [AudioItem]? {
         get { playbackQueue.songsBeforeShuffle }
         set { playbackQueue.songsBeforeShuffle = newValue }
     }
@@ -351,7 +351,7 @@ final class PlayerController {
 
     // MARK: Commands
 
-    func setSession(_ session: EmbySession?, migratesLegacy: Bool = false, forgetPreviousAccount: Bool = false) {
+    func setSession(_ session: ServerSession?, migratesLegacy: Bool = false, forgetPreviousAccount: Bool = false) {
         guard self.session != session else { return }
         if self.session != nil {
             if forgetPreviousAccount {
@@ -391,7 +391,7 @@ final class PlayerController {
     /// Forgets a song that was deleted from the server: moves on from it if it's the current one
     /// (stopping when nothing follows) and drops it from the queue. A paused song is replaced by
     /// the next one paused too; deleting shouldn't start playback.
-    func removeDeletedSong(_ song: EmbyAudioItem) {
+    func removeDeletedSong(_ song: AudioItem) {
         adoptQueuedNextTrackIfAdvanced()
         guard !holdsForRestoredQueue(.removeDeleted(song)) else { return }
         if currentSong?.id == song.id {
@@ -406,10 +406,10 @@ final class PlayerController {
     }
 
     func play(
-        song: EmbyAudioItem,
-        in songs: [EmbyAudioItem],
+        song: AudioItem,
+        in songs: [AudioItem],
         selectedQueueIndex: Int? = nil,
-        session: EmbySession,
+        session: ServerSession,
         startPosition: TimeInterval = 0,
         durationOverride: TimeInterval? = nil,
         shuffle: Bool? = nil
@@ -556,11 +556,11 @@ final class PlayerController {
         start(song: queue[index], session: session, autoplay: autoplay, queueIndex: index, usesPreparedTrack: true)
     }
 
-    func playNext(_ song: EmbyAudioItem) {
+    func playNext(_ song: AudioItem) {
         insertIntoUpcoming(song, offsetFromCurrent: 1)
     }
 
-    func addToQueueEnd(_ song: EmbyAudioItem) {
+    func addToQueueEnd(_ song: AudioItem) {
         insertIntoUpcoming(song, offsetFromCurrent: nil)
     }
 
@@ -682,7 +682,7 @@ final class PlayerController {
     /// Reads the song's embedded lyrics on demand (when the lyrics panel shows it), instead of
     /// opening another connection to the audio file for every track that plays. A load that
     /// failed (rather than finding no lyrics) runs again the next time the panel opens.
-    func loadLyricsIfNeeded(for song: EmbyAudioItem) {
+    func loadLyricsIfNeeded(for song: AudioItem) {
         guard lyricsSongId != song.id || lyricsNeedRetry, let session else { return }
         if song.netease != nil {
             // Without the NetEase store there's nothing to ask yet: the next open asks again.
@@ -690,8 +690,7 @@ final class PlayerController {
             loadLyrics(songId: song.id, from: source, retriesWithoutSource: true)
             return
         }
-        let source = client.originalAudioStreamURL(for: song, session: session).map { LyricsSource.embedded($0) }
-        loadLyrics(songId: song.id, from: source, retriesWithoutSource: false)
+        loadLyrics(songId: song.id, from: .library(client, song, session), retriesWithoutSource: false)
     }
 
     // MARK: Starting a track
@@ -699,8 +698,8 @@ final class PlayerController {
     /// `continuesPlay` marks a restart of the song already playing (a reconnect, a retry, a fresh
     /// NetEase URL): the same listening, so `onSongStarted` isn't called for it again.
     func start(
-        song: EmbyAudioItem,
-        session: EmbySession,
+        song: AudioItem,
+        session: ServerSession,
         autoplay: Bool,
         startPosition: TimeInterval = 0,
         durationOverride: TimeInterval? = nil,
@@ -837,7 +836,7 @@ final class PlayerController {
         prefetchUpcomingMediaDetails()
     }
 
-    private func openPlayback(media: EmbyAudioItem, session: EmbySession, startPosition: TimeInterval) {
+    private func openPlayback(media: AudioItem, session: ServerSession, startPosition: TimeInterval) {
         currentPlaybackMedia = media
         let playSessionId = UUID().uuidString
         currentPlaySessionId = playSessionId
@@ -864,7 +863,7 @@ final class PlayerController {
         reportPlaybackStarted(position: startPosition)
     }
 
-    func cacheMediaDetails(_ items: [EmbyAudioItem]) {
+    func cacheMediaDetails(_ items: [AudioItem]) {
         // Only the next few songs are needed at a time; start over rather than grow without bound.
         if mediaDetailsCache.count > 100 {
             mediaDetailsCache.removeAll()
@@ -941,7 +940,7 @@ final class PlayerController {
 
     /// NetEase hands out a short-lived stream URL per request, so each start asks for one.
     /// Like the Emby source lookup above, pausing or seeking meanwhile applies once it arrives.
-    private func openNeteasePlayback(song: EmbyAudioItem) {
+    private func openNeteasePlayback(song: AudioItem) {
         engine.pause()
         engine.replaceCurrentItem(with: nil)
         activeItem = nil
@@ -1049,7 +1048,7 @@ final class PlayerController {
         prepared: PreparedNextTrack? = nil
     ) {
         guard let resource else {
-            print("[Player] No playable Emby URL for current item.")
+            print("[Player] No playable URL for current item.")
             handleAllSourcesFailed()
             return
         }
@@ -1058,7 +1057,40 @@ final class PlayerController {
             streamCandidateIndex = candidateIndex
         }
         currentStreamURL = resource
+        if prepared == nil, resource.transcode != nil, let session {
+            openAfterPreparing(resource, startAt: startTime, session: session)
+            return
+        }
+        install(resource, startAt: startTime, prepared: prepared)
+    }
 
+    /// Asks the server for the transcode first. As with the source lookup in `start`, pausing or
+    /// seeking meanwhile applies once it arrives.
+    private func openAfterPreparing(_ resource: AuthenticatedURL, startAt startTime: TimeInterval?, session: ServerSession) {
+        dequeuePreparedNextItem()
+        engine.pause()
+        engine.replaceCurrentItem(with: nil)
+        activeItem = nil
+        sourceLookupTask?.cancel()
+        sourceLookupTask = Task { [weak self, client] in
+            let failure: Error?
+            do {
+                try await client.prepareStream(resource, session: session)
+                failure = nil
+            } catch {
+                failure = error
+            }
+            guard let self, !Task.isCancelled, self.session == session, self.currentStreamURL == resource else { return }
+            self.sourceLookupTask = nil
+            if let failure {
+                self.handleItemFailure(failure)
+            } else {
+                self.install(resource, startAt: startTime == nil ? nil : self.elapsed, prepared: nil)
+            }
+        }
+    }
+
+    private func install(_ resource: AuthenticatedURL, startAt startTime: TimeInterval?, prepared: PreparedNextTrack?) {
         let item: AVPlayerItem
         if let prepared {
             item = installPreparedItem(prepared)
@@ -1377,7 +1409,7 @@ final class PlayerController {
 
     // MARK: Queue edits
 
-    private func replaceQueue(_ songs: [EmbyAudioItem], entries: [PlaybackQueueEntry]? = nil) {
+    private func replaceQueue(_ songs: [AudioItem], entries: [PlaybackQueueEntry]? = nil) {
         // Any queue set here replaces the one song read ahead at launch, and with it the edits
         // that were waiting for the saved queue.
         restoredQueueIsProvisional = false
@@ -1406,7 +1438,7 @@ final class PlayerController {
     /// Sets the queue after an edit. Never reached while the queue is only the song read ahead at
     /// launch: every edit waits for the saved queue (`holdsForRestoredQueue`), or has nothing
     /// queued to act on.
-    private func applyActiveQueue(_ songs: [EmbyAudioItem], entries: [PlaybackQueueEntry]? = nil) {
+    private func applyActiveQueue(_ songs: [AudioItem], entries: [PlaybackQueueEntry]? = nil) {
         let reference = currentSong ?? restoredSong
         let activeIndex = currentQueueIndex ?? restoredQueueIndex
         let index = playbackQueue.applyEdit(
@@ -1422,7 +1454,7 @@ final class PlayerController {
         dropStalePreparedNextTrack()
     }
 
-    private func updateQueueReference(to reference: EmbyAudioItem?) {
+    private func updateQueueReference(to reference: AudioItem?) {
         let index = playbackQueue.index(of: reference, near: currentQueueIndex ?? restoredQueueIndex)
         if currentSong != nil {
             currentQueueIndex = index
@@ -1431,7 +1463,7 @@ final class PlayerController {
         }
     }
 
-    private func insertIntoUpcoming(_ song: EmbyAudioItem, offsetFromCurrent: Int?) {
+    private func insertIntoUpcoming(_ song: AudioItem, offsetFromCurrent: Int?) {
         adoptQueuedNextTrackIfAdvanced()
         guard song.id != currentSong?.id else { return }
         guard song.id != restoredSong?.id else { return }
@@ -1464,7 +1496,7 @@ final class PlayerController {
     /// its current song is playable at once (from the lock screen, headphones or CarPlay right
     /// after launch) while the queue, and the library snapshot its songs are looked up in, are
     /// still being read.
-    private func restorePlaybackQueueSnapshot(store: PlaybackQueueSnapshotStore, account: EmbyAccountStorage?) {
+    private func restorePlaybackQueueSnapshot(store: PlaybackQueueSnapshotStore, account: AccountStorage?) {
         let generation = queueSessionGeneration
         queueRestoreTask?.cancel()
         queueRestoreTask = Task { [weak self] in
@@ -1606,7 +1638,7 @@ final class PlayerController {
     }
 
     /// The song the restored queue was on when the app last ran, before anything has played.
-    var restoredSong: EmbyAudioItem? {
+    var restoredSong: AudioItem? {
         guard currentSong == nil, let restoredQueueIndex else { return nil }
         return queue[restoredQueueIndex]
     }
@@ -1854,7 +1886,7 @@ final class PlayerController {
         lastPlaybackProgressReport = Date()
         lastPlaybackPositionNotification = lastPlaybackProgressReport
         notifyPlaybackPosition(position: clampedPosition, isFinished: false, isCheckpoint: true)
-        // NetEase tracks aren't in the Emby library, so there's nothing to report to it.
+        // NetEase tracks aren't in the server's library, so there's nothing to report to it.
         guard item.netease == nil else { return }
 
         reportQueue.enqueue(PlaybackReport(
@@ -1963,9 +1995,9 @@ final class PlayerController {
 /// the saved queue is in place (`PlayerController.editsAwaitingRestoredQueue`).
 private enum QueueEditAwaitingRestore {
     /// 下一首播放 (`offsetFromCurrent` 1) or 添加到队尾 (nil).
-    case insert(EmbyAudioItem, offsetFromCurrent: Int?)
+    case insert(AudioItem, offsetFromCurrent: Int?)
     /// The song was deleted from the server.
-    case removeDeleted(EmbyAudioItem)
+    case removeDeleted(AudioItem)
 }
 
 private extension TimeInterval {

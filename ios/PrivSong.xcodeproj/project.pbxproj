@@ -52,6 +52,9 @@
 		1A000001000000000000002F /* NextTrackPreload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000012F /* NextTrackPreload.swift */; };
 		1A0000010000000000000030 /* DeferredReconnect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000130 /* DeferredReconnect.swift */; };
 		1A0000010000000000000031 /* DiskCacheMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000131 /* DiskCacheMaintenance.swift */; };
+		1A0000010000000000000033 /* MusicSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000133 /* MusicSource.swift */; };
+		1A0000010000000000000034 /* FnosClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000134 /* FnosClient.swift */; };
+		1A0000010000000000000035 /* FnosTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000135 /* FnosTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -115,6 +118,9 @@
 		1A000001000000000000012F /* NextTrackPreload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextTrackPreload.swift; sourceTree = "<group>"; };
 		1A0000010000000000000130 /* DeferredReconnect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeferredReconnect.swift; sourceTree = "<group>"; };
 		1A0000010000000000000131 /* DiskCacheMaintenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskCacheMaintenance.swift; sourceTree = "<group>"; };
+		1A0000010000000000000133 /* MusicSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSource.swift; sourceTree = "<group>"; };
+		1A0000010000000000000134 /* FnosClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FnosClient.swift; sourceTree = "<group>"; };
+		1A0000010000000000000135 /* FnosTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FnosTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -167,6 +173,8 @@
 			isa = PBXGroup;
 			children = (
 				1A0000010000000000000103 /* EmbyClient.swift */,
+				1A0000010000000000000133 /* MusicSource.swift */,
+				1A0000010000000000000134 /* FnosClient.swift */,
 				1A000001000000000000011C /* NeteaseClient.swift */,
 			);
 			path = Networking;
@@ -251,6 +259,7 @@
 				1A000001000000000000011A /* RegressionTests.swift */,
 				1A000001000000000000011F /* NeteaseTests.swift */,
 				1A0000010000000000000132 /* PlaybackPartsTests.swift */,
+				1A0000010000000000000135 /* FnosTests.swift */,
 			);
 			path = PrivSongTests;
 			sourceTree = "<group>";
@@ -363,6 +372,8 @@
 				1A0000010000000000000001 /* PrivSongApp.swift in Sources */,
 				1A0000010000000000000002 /* EmbyModels.swift in Sources */,
 				1A0000010000000000000003 /* EmbyClient.swift in Sources */,
+				1A0000010000000000000033 /* MusicSource.swift in Sources */,
+				1A0000010000000000000034 /* FnosClient.swift in Sources */,
 				1A0000010000000000000004 /* PlayerController.swift in Sources */,
 				1A0000010000000000000010 /* AudioSessionCoordinator.swift in Sources */,
 				1A0000010000000000000011 /* NowPlayingCoordinator.swift in Sources */,
@@ -410,6 +421,7 @@
 				1A0000010000000000000018 /* RegressionTests.swift in Sources */,
 				1A000001000000000000001C /* NeteaseTests.swift in Sources */,
 				1A0000010000000000000032 /* PlaybackPartsTests.swift in Sources */,
+				1A0000010000000000000035 /* FnosTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

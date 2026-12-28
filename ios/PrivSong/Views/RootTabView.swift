@@ -44,7 +44,7 @@ struct RootTabView: View {
                     .transition(.identity)
                 }
             }
-            .alert("Emby 登录已过期", isPresented: sessionExpiredBinding) {
+            .alert("\(store.session?.kind.title ?? "") 登录已过期", isPresented: sessionExpiredBinding) {
                 Button("重新登录") {
                     store.beginReauthentication()
                 }
@@ -158,16 +158,16 @@ struct RootTabView: View {
         }
     }
 
-    private func openAlbum(for song: EmbyAudioItem) -> Bool {
+    private func openAlbum(for song: AudioItem) -> Bool {
         if openAudiobook(for: song) { return true }
-        // Album and artist pages list the Emby library, which has no NetEase songs.
+        // Album and artist pages list the server's library, which has no NetEase songs.
         guard song.netease == nil,
               song.album?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return false }
         openFromPlayer(.album(song.albumGroupId))
         return true
     }
 
-    private func openArtist(for song: EmbyAudioItem) -> Bool {
+    private func openArtist(for song: AudioItem) -> Bool {
         if openAudiobook(for: song) { return true }
         guard song.netease == nil else { return false }
         let artist = song.artists?.first?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,7 +179,7 @@ struct RootTabView: View {
     }
 
     /// Album and artist pages list music only; an episode's page is its book.
-    private func openAudiobook(for song: EmbyAudioItem) -> Bool {
+    private func openAudiobook(for song: AudioItem) -> Bool {
         guard let id = store.audiobookID(for: song) else { return false }
         openFromPlayer(.audiobook(id))
         return true

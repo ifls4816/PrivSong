@@ -12,27 +12,27 @@ struct SongRow: View {
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
 
-    let song: EmbyAudioItem
+    let song: AudioItem
     let imageURL: AuthenticatedURL?
-    var songs: [EmbyAudioItem]?
+    var songs: [AudioItem]?
     var selectedQueueIndex: Int?
-    /// A NetEase VIP song the Emby library doesn't have (see `NeteaseSongList`): shown dimmed and
+    /// A NetEase VIP song the library doesn't have (see `NeteaseSongList`): shown dimmed and
     /// can't be played.
     var isUnavailable = false
-    /// A library song playing in place of a NetEase VIP song: tagged 「Emby」.
-    var showsEmbyTag = false
+    /// A library song playing in place of a NetEase VIP song: tagged 「资料库」.
+    var showsLibraryTag = false
     /// The list's delete dialog and menu haptics, shared by all its rows (see `SongRowActions`).
     let actions: SongRowActions
 
     private var extraTags: [String] {
-        showsEmbyTag ? ["Emby"] : []
+        showsLibraryTag ? ["资料库"] : []
     }
 
     var body: some View {
         if isUnavailable {
             SongRowContent(song: song, imageURL: imageURL)
                 .opacity(0.38)
-                .accessibilityHint("Emby 资料库里没有这首歌，无法播放")
+                .accessibilityHint("资料库里没有这首歌，无法播放")
         } else {
             playableRow
         }
@@ -64,7 +64,7 @@ struct SongRow: View {
         }
     }
 
-    private func play(_ song: EmbyAudioItem) {
+    private func play(_ song: AudioItem) {
         store.play(song: song, in: songs ?? store.songs, selectedQueueIndex: selectedQueueIndex)
     }
 }
@@ -73,7 +73,7 @@ struct SongRow: View {
 /// toggling a favorite then doesn't redraw every row on screen.
 private struct SongRowMenu: View {
     @Environment(AppStore.self) private var store
-    let song: EmbyAudioItem
+    let song: AudioItem
     let actions: SongRowActions
 
     var body: some View {
@@ -99,8 +99,8 @@ private struct SongRowMenu: View {
             Label(isFavorite ? "取消喜欢" : "喜欢", systemImage: isFavorite ? "star.slash" : "star")
         }
 
-        // NetEase songs aren't files on the Emby server.
-        if song.netease == nil {
+        // NetEase songs aren't files on the server.
+        if song.netease == nil, store.session?.kind.deletesSongFiles == true {
             Divider()
 
             Button(role: .destructive) {
@@ -121,14 +121,14 @@ private struct SongRowMenu: View {
 final class SongRowActions {
     /// The song the delete dialog asks about. Kept once the dialog closes, so its title doesn't
     /// blank out while it goes.
-    private(set) var songPendingDelete: EmbyAudioItem?
+    private(set) var songPendingDelete: AudioItem?
     var isConfirmingDelete = false
     var deleteErrorMessage: String?
     /// Bumped by the menu's actions, to play their haptics once the menu has closed.
     private(set) var queuedCount = 0
     private(set) var favoriteToggleCount = 0
 
-    func confirmDelete(_ song: EmbyAudioItem) {
+    func confirmDelete(_ song: AudioItem) {
         songPendingDelete = song
         isConfirmingDelete = true
     }
@@ -180,7 +180,7 @@ private struct SongRowActionsPresenter: ViewModifier {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将在 Emby 服务器上删除这首歌的音频文件，无法恢复。")
+                Text("将在服务器上删除这首歌的音频文件，无法恢复。")
             }
             .alert("删除失败", isPresented: deleteErrorBinding) {
                 Button("好", role: .cancel) {}
@@ -189,7 +189,7 @@ private struct SongRowActionsPresenter: ViewModifier {
             }
     }
 
-    private func delete(_ song: EmbyAudioItem) async {
+    private func delete(_ song: AudioItem) async {
         do {
             try await store.deleteSong(song)
         } catch {
@@ -201,7 +201,7 @@ private struct SongRowActionsPresenter: ViewModifier {
 /// A song's row: cover, title and artist, the time with the quality tag under it. Also the rows
 /// of the folder page's multi-select list.
 struct SongRowContent: View {
-    let song: EmbyAudioItem
+    let song: AudioItem
     let imageURL: AuthenticatedURL?
     /// Shown after the song's own status tags, in the same style.
     var extraTags: [String] = []
@@ -284,7 +284,7 @@ struct SongRowDivider: View {
     }
 }
 
-/// A song's status tags (VIP, Emby) in a row after the artist.
+/// A song's status tags (VIP, 资料库) in a row after the artist.
 private struct SongTagRow: View {
     let tags: [String]
 
@@ -380,14 +380,14 @@ private struct NowPlayingBars: View {
 struct SongListView: View {
     @Environment(AppStore.self) private var store
     let title: String
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
     /// Whether an empty list explains the library's state; off for lists that are empty by
     /// choice, like 我喜欢的.
     let showsEmptyStatus: Bool
 
     @State private var pager: ListPager
 
-    init(title: String, songs: [EmbyAudioItem], showsEmptyStatus: Bool = true, pageSize: Int = 80) {
+    init(title: String, songs: [AudioItem], showsEmptyStatus: Bool = true, pageSize: Int = 80) {
         self.title = title
         self.songs = songs
         self.showsEmptyStatus = showsEmptyStatus
@@ -635,7 +635,7 @@ private struct MusicCollectionDetailView: View {
     /// Artist pages show their artwork round, like the artist rows.
     var isArtworkCircular = false
     let artworkURL: AuthenticatedURL?
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
 
     @State private var pager = ListPager(pageSize: 32)
 
@@ -719,7 +719,7 @@ private struct MusicCollectionDetailView: View {
 
 struct SongListPlaybackControls: View {
     @Environment(AppStore.self) private var store
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
 
     var body: some View {
         CollectionPlaybackButtons(
@@ -773,7 +773,7 @@ private struct CollectionPlaybackButtons: View {
 
 private struct AudiobookEpisodeRow: View {
     @Environment(AppStore.self) private var store
-    let episode: EmbyAudioItem
+    let episode: AudioItem
     let episodeNumber: Int
     let audiobook: Audiobook
     let isCurrent: Bool
@@ -830,25 +830,25 @@ private struct AudiobookEpisodeRow: View {
 
 struct SongRowsCard: View {
     @Environment(AppStore.self) private var store
-    let songs: [EmbyAudioItem]
-    var playbackSongs: [EmbyAudioItem]?
+    let songs: [AudioItem]
+    var playbackSongs: [AudioItem]?
     var limit: Int?
     /// Rows shown dimmed that can't be played (see `SongRow.isUnavailable`).
     var unavailableSongIds: Set<String> = []
-    /// Rows tagged 「EMBY」 (see `SongRow.showsEmbyTag`).
-    var embySourceSongIds: Set<String> = []
+    /// Rows tagged 「资料库」 (see `SongRow.showsLibraryTag`).
+    var librarySourceSongIds: Set<String> = []
     var onSongAppear: ((Int) -> Void)?
     /// The rows' delete dialog and menu haptics, held once for the whole card.
     @State private var rowActions = SongRowActions()
 
-    private var visibleSongs: [EmbyAudioItem] {
+    private var visibleSongs: [AudioItem] {
         if let limit {
             return Array(songs.prefix(limit))
         }
         return songs
     }
 
-    private var playbackQueue: [EmbyAudioItem] {
+    private var playbackQueue: [AudioItem] {
         playbackSongs ?? songs
     }
 
@@ -867,7 +867,7 @@ struct SongRowsCard: View {
                     songs: queue,
                     selectedQueueIndex: entry.index,
                     isUnavailable: unavailableSongIds.contains(entry.song.id),
-                    showsEmbyTag: embySourceSongIds.contains(entry.song.id),
+                    showsLibraryTag: librarySourceSongIds.contains(entry.song.id),
                     actions: rowActions
                 )
                     .onAppear {
@@ -894,9 +894,9 @@ struct SongListEntry: Identifiable {
     let id: String
     /// The song's place in the list.
     let index: Int
-    let song: EmbyAudioItem
+    let song: AudioItem
 
-    static func entries(for songs: [EmbyAudioItem]) -> [SongListEntry] {
+    static func entries(for songs: [AudioItem]) -> [SongListEntry] {
         var occurrences: [String: Int] = [:]
         return songs.enumerated().map { index, song in
             let earlier = occurrences[song.id, default: 0]

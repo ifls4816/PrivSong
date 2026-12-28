@@ -7,11 +7,11 @@ struct LyricLine: Identifiable, Hashable, Sendable {
     let text: String
 }
 
-/// Where a song's lyrics come from: NetEase serves them as LRC text of their own, and an Emby song
-/// carries them in its file's tags. Both are read the same way from there on.
+/// Where a song's lyrics come from: NetEase serves them as LRC text of their own, and a library
+/// song's come from its server when it keeps any, else from its file's tags.
 enum LyricsSource {
-    case netease(NeteaseStore, EmbyAudioItem)
-    case embedded(AuthenticatedURL)
+    case netease(NeteaseStore, AudioItem)
+    case library(any MusicSource, AudioItem, ServerSession)
 
     /// The song's lyrics: empty when it has none, nil when they couldn't be read (as opposed to
     /// finding none), so the lyrics panel reads them again the next time it opens.
@@ -23,7 +23,10 @@ enum LyricsSource {
             // lookup answers nil both on failure and for a song without lyrics, so nil is asked
             // again on the next open.
             return await store.lyrics(for: song).map { LRCParser.parse($0) }
-        case .embedded(let resource):
+        case .library(let client, let song, let session):
+            // Should asking fail, the file may still have them.
+            if let served = try? await client.fetchLyrics(for: song, session: session) { return served }
+            guard let resource = client.originalAudioStreamURL(for: song, session: session) else { return [] }
             return await Self.readEmbeddedLyrics(from: resource)
         }
     }

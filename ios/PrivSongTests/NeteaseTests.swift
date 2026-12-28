@@ -139,7 +139,7 @@ final class NeteaseTests: XCTestCase {
 
     func testSongDecodingHandlesCurrentAndLegacyFormats() throws {
         let current = try decodeSong(#"{"id":1974443814,"name":" 晴天 ","ar":[{"name":"周杰伦"},{"name":null}],"al":{"name":"叶惠美","picUrl":"https://p1.music.126.net/x.jpg"},"dt":269000,"fee":1}"#)
-        let item = EmbyAudioItem(netease: current, source: .daily)
+        let item = AudioItem(netease: current, source: .daily)
         XCTAssertEqual(item.id, "netease:1974443814")
         XCTAssertEqual(item.name, "晴天")
         XCTAssertEqual(item.artists, ["周杰伦"])
@@ -151,7 +151,7 @@ final class NeteaseTests: XCTestCase {
 
         // Older responses use the old field names, with the ID as a string here.
         let legacy = try decodeSong(#"{"id":"33894312","name":"情非得已","artists":[{"name":"庾澄庆"}],"album":{"name":"","picUrl":"http://p2.music.126.net/y.jpg"},"duration":267000,"privilege":{"fee":8}}"#)
-        let legacyItem = EmbyAudioItem(netease: legacy, source: .radar)
+        let legacyItem = AudioItem(netease: legacy, source: .radar)
         XCTAssertEqual(legacyItem.id, "netease:33894312")
         XCTAssertEqual(legacyItem.artistLine, "庾澄庆")
         XCTAssertNil(legacyItem.album)
@@ -165,18 +165,18 @@ final class NeteaseTests: XCTestCase {
         XCTAssertEqual(NeteaseStreamLevel.preferred, .exhigh)
 
         let vip = try decodeSong(#"{"id":1,"name":"s","fee":1,"l":{"br":128000},"m":{"br":192000},"h":{"br":320000}}"#)
-        XCTAssertEqual(EmbyAudioItem(netease: vip, source: .daily).audioInfoTags, ["mp3 320k", "VIP"])
+        XCTAssertEqual(AudioItem(netease: vip, source: .daily).audioInfoTags, ["mp3 320k", "VIP"])
 
         // Songs kept only at lower bitrates are streamed at their best one.
         let noHigh = try decodeSong(#"{"id":2,"name":"s","fee":8,"l":{"br":128000},"m":{"br":192000},"h":null}"#)
-        XCTAssertEqual(EmbyAudioItem(netease: noHigh, source: .likes).audioInfoTags, ["mp3 192k"])
+        XCTAssertEqual(AudioItem(netease: noHigh, source: .likes).audioInfoTags, ["mp3 192k"])
         let old = try decodeSong(#"{"id":3,"name":"s","l":{"br":96000}}"#)
-        XCTAssertEqual(EmbyAudioItem(netease: old, source: .likes).audioInfoTags, ["mp3 96k"])
+        XCTAssertEqual(AudioItem(netease: old, source: .likes).audioInfoTags, ["mp3 96k"])
         let unknown = try decodeSong(#"{"id":4,"name":"s","fee":1}"#)
-        XCTAssertEqual(EmbyAudioItem(netease: unknown, source: .likes).audioInfoTags, ["VIP"])
+        XCTAssertEqual(AudioItem(netease: unknown, source: .likes).audioInfoTags, ["VIP"])
 
         // Moving the song to another entry point keeps its tag.
-        let moved = EmbyAudioItem(netease: vip, source: .daily).withNeteaseSource(.likes)
+        let moved = AudioItem(netease: vip, source: .daily).withNeteaseSource(.likes)
         XCTAssertEqual(moved.audioInfoTags, ["mp3 320k", "VIP"])
     }
 
@@ -188,7 +188,7 @@ final class NeteaseTests: XCTestCase {
             #"{"Id":"a4","Name":"Hello World","Type":"Audio","AlbumArtist":"Adele"}"#,
             #"{"Id":"a5","Name":"說好的幸福呢","Type":"Audio","Artists":["周杰倫"]}"#,
             #"{"Id":"a6","Name":"Hello","Type":"Audio","Artists":["Adele"]}"#
-        ].map { try JSONDecoder().decode(EmbyAudioItem.self, from: Data($0.utf8)) }
+        ].map { try JSONDecoder().decode(AudioItem.self, from: Data($0.utf8)) }
         let likes = try [
             #"{"id":1,"name":"晴天","ar":[{"name":"周杰伦"}],"fee":1}"#,
             #"{"id":2,"name":"七里香 (Live)","ar":[{"name":"周杰伦"}],"fee":1}"#,
@@ -198,7 +198,7 @@ final class NeteaseTests: XCTestCase {
             #"{"id":6,"name":"晴天","ar":[{"name":"周杰伦"}],"fee":1}"#,
             #"{"id":7,"name":"说好的幸福呢","ar":[{"name":"周杰伦"}],"fee":1}"#,
             #"{"id":8,"name":"Hello","ar":[{"name":"Lionel Richie"}],"fee":1}"#
-        ].map { EmbyAudioItem(netease: try decodeSong($0), source: .likes) }
+        ].map { AudioItem(netease: try decodeSong($0), source: .likes) }
 
         let matcher = NeteaseLibraryMatcher(library: library)
         let list = matcher.resolve(likes)
@@ -240,9 +240,9 @@ final class NeteaseTests: XCTestCase {
 
     func testNeteaseItemSurvivesQueueSnapshotRoundTrip() throws {
         let song = try decodeSong(#"{"id":42,"name":"Song","ar":[{"name":"Artist"}],"al":{"name":"Album","picUrl":"https://p1.music.126.net/c.jpg"},"dt":180000,"fee":1}"#)
-        let item = EmbyAudioItem(netease: song, source: .radar)
+        let item = AudioItem(netease: song, source: .radar)
         let data = try JSONEncoder().encode([item])
-        let restored = try JSONDecoder().decode([EmbyAudioItem].self, from: data)
+        let restored = try JSONDecoder().decode([AudioItem].self, from: data)
         XCTAssertEqual(restored, [item])
         XCTAssertEqual(restored.first?.netease?.source, .radar)
         for source in NeteaseSource.allCases {
@@ -250,7 +250,7 @@ final class NeteaseTests: XCTestCase {
         }
 
         // Emby items don't carry the field.
-        let emby = try JSONDecoder().decode(EmbyAudioItem.self, from: Data(#"{"Id":"abc","Name":"Emby","Type":"Audio"}"#.utf8))
+        let emby = try JSONDecoder().decode(AudioItem.self, from: Data(#"{"Id":"abc","Name":"Emby","Type":"Audio"}"#.utf8))
         XCTAssertNil(emby.netease)
 
         let moved = item.withNeteaseSource(.likes)
@@ -441,7 +441,7 @@ final class NeteaseTests: XCTestCase {
         }
         defer { fixture.tearDown() }
         let store = fixture.store
-        store.playsVIPLikesFromEmby = true
+        store.playsVIPLikesFromLibrary = true
         await store.refresh(.likes)
         // Until the library is matched, VIP songs can't be played.
         XCTAssertEqual(store.songList(for: .likes).unavailableIds, ["netease:1"])
@@ -465,7 +465,7 @@ final class NeteaseTests: XCTestCase {
         XCTAssertEqual(store.songList(for: .likes).unavailableIds, ["netease:1"])
 
         // With the switch off, 我喜欢的 is shown as NetEase sent it.
-        store.playsVIPLikesFromEmby = false
+        store.playsVIPLikesFromLibrary = false
         XCTAssertEqual(store.songList(for: .likes).songs.map(\.id), ["netease:1", "netease:2"])
         XCTAssertTrue(store.songList(for: .likes).unavailableIds.isEmpty)
     }
@@ -560,13 +560,13 @@ final class NeteaseTests: XCTestCase {
     }
 
     /// A NetEase song as 每日推荐 lists it.
-    private func neteaseSong(_ id: Int) throws -> EmbyAudioItem {
-        EmbyAudioItem(netease: try decodeSong("{\"id\":\(id),\"name\":\"s\(id)\"}"), source: .daily)
+    private func neteaseSong(_ id: Int) throws -> AudioItem {
+        AudioItem(netease: try decodeSong("{\"id\":\(id),\"name\":\"s\(id)\"}"), source: .daily)
     }
 
-    private func librarySong(id: String, name: String, artist: String) throws -> EmbyAudioItem {
+    private func librarySong(id: String, name: String, artist: String) throws -> AudioItem {
         let json = try JSONSerialization.data(withJSONObject: ["Id": id, "Name": name, "Type": "Audio", "Artists": [artist]])
-        return try JSONDecoder().decode(EmbyAudioItem.self, from: json)
+        return try JSONDecoder().decode(AudioItem.self, from: json)
     }
 
     private var loginCode: NeteaseStore.LoginQRCode {

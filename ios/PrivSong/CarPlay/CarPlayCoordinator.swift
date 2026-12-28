@@ -194,7 +194,7 @@ final class CarPlayCoordinator: NSObject {
 
     private func rootStatusSections() -> [CPListSection]? {
         if store.session == nil {
-            return [statusSection(title: "未连接 Emby", detail: "请先在 iPhone 上连接资料库", imageName: "antenna.radiowaves.left.and.right.slash")]
+            return [statusSection(title: "未连接服务器", detail: "请先在 iPhone 上连接资料库", imageName: "antenna.radiowaves.left.and.right.slash")]
         }
         if !store.hasLoadedInitialContent && store.isLoadingContent {
             return [statusSection(title: "正在加载资料库", detail: "请稍候", imageName: "arrow.clockwise")]
@@ -605,7 +605,7 @@ final class CarPlayCoordinator: NSObject {
         pushList(title: audiobook.title, sections: sections)
     }
 
-    private func pushSongCollection(title: String, songs: [EmbyAudioItem]) {
+    private func pushSongCollection(title: String, songs: [AudioItem]) {
         guard !songs.isEmpty else {
             pushStatusTemplate(title: title, message: "暂无歌曲", imageName: "music.note")
             return
@@ -646,7 +646,7 @@ final class CarPlayCoordinator: NSObject {
         return available - 1
     }
 
-    private func songPlaybackButtons(songs: [EmbyAudioItem]) -> [CPGridButton] {
+    private func songPlaybackButtons(songs: [AudioItem]) -> [CPGridButton] {
         let accountID = store.session?.account.id
         return [
             CPGridButton(
@@ -777,14 +777,14 @@ final class CarPlayCoordinator: NSObject {
         return item
     }
 
-    private func episodeTitle(for episode: EmbyAudioItem, index: Int) -> String {
+    private func episodeTitle(for episode: AudioItem, index: Int) -> String {
         if let number = episode.indexNumber, number > 0 {
             return "第 \(number) 集 \(episode.name)"
         }
         return "第 \(index + 1) 集 \(episode.name)"
     }
 
-    private func episodeDetailText(for episode: EmbyAudioItem) -> String {
+    private func episodeDetailText(for episode: AudioItem) -> String {
         var parts: [String] = []
         if episode.duration > 0 {
             parts.append(episode.duration.musicDurationText)

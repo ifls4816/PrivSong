@@ -19,7 +19,7 @@ enum RepeatMode: String, Codable, Sendable {
 
 struct PlaybackQueueEntry: Identifiable {
     let id: UUID
-    let song: EmbyAudioItem
+    let song: AudioItem
 }
 
 /// The play queue as a value: the songs in play order, an entry per place whose ID lets SwiftUI
@@ -30,13 +30,13 @@ struct PlaybackQueue {
     /// A new revision means a queue file to write. Only another order of songs is one: the same
     /// list set again (another tap in a whole-library list) leaves the saved file alone.
     var revision = UUID()
-    private(set) var songs: [EmbyAudioItem] = [] {
+    private(set) var songs: [AudioItem] = [] {
         didSet {
             if !Self.haveSameSongIDs(songs, oldValue) { revision = UUID() }
         }
     }
     private(set) var entries: [PlaybackQueueEntry] = []
-    var songsBeforeShuffle: [EmbyAudioItem]? = nil {
+    var songsBeforeShuffle: [AudioItem]? = nil {
         didSet {
             if !Self.haveSameSongIDs(songsBeforeShuffle, oldValue) { revision = UUID() }
         }
@@ -65,7 +65,7 @@ struct PlaybackQueue {
     }
 
     /// Where `song` is in the queue: still at `previousIndex` when it's there, else its first place.
-    func index(of song: EmbyAudioItem?, near previousIndex: Int?) -> Int? {
+    func index(of song: AudioItem?, near previousIndex: Int?) -> Int? {
         song.flatMap { song in
             if let previousIndex, songs.indices.contains(previousIndex), songs[previousIndex].id == song.id {
                 return previousIndex
@@ -83,7 +83,7 @@ struct PlaybackQueue {
     // MARK: Setting and editing
 
     /// `songs` in a random order, with `current` (when there is one) moved to the front.
-    static func shuffled(_ songs: [EmbyAudioItem], keeping current: EmbyAudioItem?) -> [EmbyAudioItem] {
+    static func shuffled(_ songs: [AudioItem], keeping current: AudioItem?) -> [AudioItem] {
         var shuffled = songs.shuffled()
         guard let current else { return shuffled }
         if let index = shuffled.firstIndex(where: { $0.id == current.id }) {
@@ -95,7 +95,7 @@ struct PlaybackQueue {
 
     /// Sets the songs. `newEntries`, when given, are their entries as they are; otherwise each song
     /// keeps the entry ID it had, so a row that stays isn't rebuilt.
-    mutating func replace(with newSongs: [EmbyAudioItem], entries newEntries: [PlaybackQueueEntry]? = nil) {
+    mutating func replace(with newSongs: [AudioItem], entries newEntries: [PlaybackQueueEntry]? = nil) {
         if let newEntries {
             songs = newSongs
             entries = newEntries
@@ -121,10 +121,10 @@ struct PlaybackQueue {
     /// song that was at `activeIndex`: its entry wherever the edit moved it, else `reference` found
     /// again. While shuffled (`isShuffled`), the order from before shuffling follows the edit.
     mutating func applyEdit(
-        _ newSongs: [EmbyAudioItem],
+        _ newSongs: [AudioItem],
         entries newEntries: [PlaybackQueueEntry]? = nil,
         activeIndex: Int?,
-        reference: EmbyAudioItem?,
+        reference: AudioItem?,
         isShuffled: Bool
     ) -> Int? {
         if isShuffled {
@@ -141,7 +141,7 @@ struct PlaybackQueue {
     /// The entries with `song` as a new entry `offsetFromCurrent` places after the one at
     /// `currentIndex`, or at the end without an offset. An entry of the same song already queued is
     /// taken out first. Nil when the current entry can't be found.
-    func inserting(_ song: EmbyAudioItem, offsetFromCurrent: Int?, after currentIndex: Int) -> [PlaybackQueueEntry]? {
+    func inserting(_ song: AudioItem, offsetFromCurrent: Int?, after currentIndex: Int) -> [PlaybackQueueEntry]? {
         guard entries.indices.contains(currentIndex) else { return nil }
         var edited = entries
         let currentID = edited[currentIndex].id
@@ -167,7 +167,7 @@ struct PlaybackQueue {
     }
 
     /// Whether two queues list the same songs in the same order. Nil (no queue) only matches nil.
-    static func haveSameSongIDs(_ lhs: [EmbyAudioItem]?, _ rhs: [EmbyAudioItem]?) -> Bool {
+    static func haveSameSongIDs(_ lhs: [AudioItem]?, _ rhs: [AudioItem]?) -> Bool {
         switch (lhs, rhs) {
         case (nil, nil):
             return true
@@ -180,7 +180,7 @@ struct PlaybackQueue {
 
     /// Keeps the order from before shuffling in step with the shuffled queue: songs taken out of
     /// the queue leave it, and songs added join its end.
-    private mutating func reconcileSongsBeforeShuffle(with activeSongs: [EmbyAudioItem]) {
+    private mutating func reconcileSongsBeforeShuffle(with activeSongs: [AudioItem]) {
         guard var originalQueue = songsBeforeShuffle else { return }
 
         let activeIds = Set(activeSongs.map(\.id))

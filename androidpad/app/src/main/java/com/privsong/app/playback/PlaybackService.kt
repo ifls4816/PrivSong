@@ -261,6 +261,8 @@ class PlaybackService : MediaSessionService() {
             if (player.isPlaying) {
                 trackAudiobookPlayback()
                 recordMusicPlayback()
+                // Running on from the last song, nothing else says that this one is heard.
+                reportProgress()
             }
             saveQueue()
         }

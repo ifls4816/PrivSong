@@ -113,9 +113,9 @@ struct NextTrackPreload: Equatable, Sendable {
 /// A next track opened ahead by `PlayerController`: what `start` would look up and open for it.
 struct PreparedNextTrack {
     let target: NextTrackPreload.Target
-    let song: EmbyAudioItem
+    let song: AudioItem
     /// The song with its file details, which decided the transcode (the song itself for NetEase).
-    let media: EmbyAudioItem
+    let media: AudioItem
     /// The stream that was opened: the first of `candidates`.
     let resource: AuthenticatedURL
     /// `resource`, loaded far enough to know it plays.

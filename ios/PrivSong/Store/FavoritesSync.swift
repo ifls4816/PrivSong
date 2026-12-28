@@ -12,17 +12,17 @@ import Observation
 final class FavoritesSync {
     /// What a tap changed, to confirm with `finish(_:)` or undo with `rollback(_:library:)`.
     struct Change {
-        let song: EmbyAudioItem
+        let song: AudioItem
         let isFavorite: Bool
-        let previousServerSong: EmbyAudioItem?
+        let previousServerSong: AudioItem?
     }
 
     private(set) var ids: Set<String> = []
     /// Favourite songs as the server listed them (or as tapped), for those outside the library.
-    private(set) var serverSongs: [EmbyAudioItem] = []
+    private(set) var serverSongs: [AudioItem] = []
     /// The favourite songs to list. Stored rather than computed: the home page reads it on every
     /// render, and working it out scans the whole library.
-    private(set) var songs: [EmbyAudioItem] = []
+    private(set) var songs: [AudioItem] = []
     /// Taps the server hasn't answered yet.
     @ObservationIgnored private(set) var pendingIds: Set<String> = []
     /// Bumped by every tap, so a server list requested before it is dropped.
@@ -37,7 +37,7 @@ final class FavoritesSync {
     // MARK: Taps
 
     /// Marks or unmarks `song` at once.
-    func begin(toggling song: EmbyAudioItem, library: [EmbyAudioItem]) -> Change {
+    func begin(toggling song: AudioItem, library: [AudioItem]) -> Change {
         revision += 1
         let change = Change(
             song: song,
@@ -55,7 +55,7 @@ final class FavoritesSync {
     }
 
     /// The server refused the change: puts the song back as it was.
-    func rollback(_ change: Change, library: [EmbyAudioItem]) {
+    func rollback(_ change: Change, library: [AudioItem]) {
         pendingIds.remove(change.song.id)
         apply(
             change.song,
@@ -66,10 +66,10 @@ final class FavoritesSync {
     }
 
     private func apply(
-        _ song: EmbyAudioItem,
+        _ song: AudioItem,
         isFavorite: Bool,
-        serverSong: EmbyAudioItem,
-        library: [EmbyAudioItem]
+        serverSong: AudioItem,
+        library: [AudioItem]
     ) {
         if isFavorite {
             ids.insert(song.id)
@@ -90,8 +90,8 @@ final class FavoritesSync {
     /// music library's songs): one of those missing from `fetched` was unfavourited elsewhere and
     /// is dropped, while an ID outside it is kept. Pending taps keep their own state.
     func applyServerFavorites(
-        _ fetched: [EmbyAudioItem],
-        library: [EmbyAudioItem],
+        _ fetched: [AudioItem],
+        library: [AudioItem],
         deletedIds: Set<String>,
         isInFetchedScope: (String) -> Bool
     ) {
@@ -110,7 +110,7 @@ final class FavoritesSync {
     }
 
     /// Drops a song deleted from the server.
-    func remove(_ id: String, library: [EmbyAudioItem]) {
+    func remove(_ id: String, library: [AudioItem]) {
         serverSongs.removeAll { $0.id == id }
         if ids.remove(id) != nil {
             onChange?(ids)
@@ -121,7 +121,7 @@ final class FavoritesSync {
     // MARK: State
 
     /// The IDs saved on this device for the account.
-    func restore(_ savedIds: Set<String>, library: [EmbyAudioItem]) {
+    func restore(_ savedIds: Set<String>, library: [AudioItem]) {
         ids = savedIds
         rebuildSongs(library: library)
     }
@@ -140,9 +140,9 @@ final class FavoritesSync {
     }
 
     /// Rebuilds `songs`: the library's favourites in library order, then the server's others.
-    func rebuildSongs(library: [EmbyAudioItem]) {
+    func rebuildSongs(library: [AudioItem]) {
         var seen = Set<String>()
-        var merged: [EmbyAudioItem] = []
+        var merged: [AudioItem] = []
 
         for song in library where ids.contains(song.id) && !song.isAudiobookAudio {
             guard seen.insert(song.id).inserted else { continue }

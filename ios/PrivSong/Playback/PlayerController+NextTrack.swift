@@ -197,9 +197,9 @@ extension PlayerController {
     /// network and quality (Emby) or its stream URL (NetEase), then the first of them far enough
     /// to know it plays. Nil when that doesn't work out.
     private func makePreparedNextTrack(
-        song: EmbyAudioItem,
+        song: AudioItem,
         target: NextTrackPreload.Target,
-        session: EmbySession
+        session: ServerSession
     ) async -> PreparedNextTrack? {
         if song.netease != nil {
             guard let netease,
@@ -253,22 +253,17 @@ extension PlayerController {
         guard let resource = ordered.first else { return nil }
         let localServer = target.route.localServerURL
         let isLocal = localServer.map { StreamSources.serverKey(resource.url) == StreamSources.serverKey($0) } ?? false
-        if EmbyClient.isTranscodeURL(resource.url) {
+        if resource.isTranscode {
             // Ended on the server that runs it should the track not be played.
             var server = session
             if isLocal, let localServer {
-                server = EmbySession(
-                    serverURL: localServer,
-                    userId: session.userId,
-                    username: session.username,
-                    accessToken: session.accessToken,
-                    serverId: session.serverId
-                )
+                server = session.at(localServer)
             }
             preparedTranscode = (playSessionId, server)
         }
         let asset: AVURLAsset?
         do {
+            try await client.prepareStream(resource, session: session)
             asset = try await Self.loadPlayableAsset(resource)
         } catch {
             // The server stopped answering at its local address: later tracks go through its
@@ -317,7 +312,7 @@ extension PlayerController {
 
     /// Hands over the prepared next track for starting the entry at `queueIndex`: only when it
     /// was prepared for that entry under the current modes and network, and is still fresh.
-    func takePreparedNextTrack(for song: EmbyAudioItem, queueIndex: Int?) -> PreparedNextTrack? {
+    func takePreparedNextTrack(for song: AudioItem, queueIndex: Int?) -> PreparedNextTrack? {
         guard let prepared = preparedNextTrack,
               let queueIndex,
               let target = preloadTarget(at: queueIndex),

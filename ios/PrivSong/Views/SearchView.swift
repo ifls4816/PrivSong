@@ -325,7 +325,7 @@ struct SearchView: View {
     }
 
     /// Shown with only its title while the first results for a term load, so 搜索中 has a place.
-    private func songSection(_ songs: [EmbyAudioItem], isLimited: Bool, isSearching: Bool) -> some View {
+    private func songSection(_ songs: [AudioItem], isLimited: Bool, isSearching: Bool) -> some View {
         let shown = isLimited ? Array(songs.prefix(SearchLayout.songLimit)) : songs
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -358,7 +358,7 @@ struct SearchView: View {
     /// The result whose name is closest to the term (see `MatchRank`). Ties go to the artist,
     /// then the album: they come from the library at once, so the card doesn't change to a song
     /// as one of the same rank arrives from the server.
-    private func bestMatch(artists: [MusicArtist], albums: [MusicAlbum], songs: [EmbyAudioItem]) -> BestMatch? {
+    private func bestMatch(artists: [MusicArtist], albums: [MusicAlbum], songs: [AudioItem]) -> BestMatch? {
         let term = self.term
         var best: (rank: Int, match: BestMatch)?
 
@@ -589,7 +589,7 @@ private struct LocalSearchMatches: Sendable {
 
     init() {}
 
-    init(term: String, artists allArtists: [MusicArtist], albums allAlbums: [MusicAlbum], songs: [EmbyAudioItem]) {
+    init(term: String, artists allArtists: [MusicArtist], albums allAlbums: [MusicAlbum], songs: [AudioItem]) {
         artists = Self.ranked(allArtists) { MatchRank.of($0.name, for: term) }
         // Albums by a matching artist are listed too, after those whose own title matches.
         albums = Self.ranked(allAlbums) { album in
@@ -620,7 +620,7 @@ private struct LocalSearchMatches: Sendable {
         of term: String,
         artists: [MusicArtist],
         albums: [MusicAlbum],
-        songs: [EmbyAudioItem]
+        songs: [AudioItem]
     ) -> [TermCompletion] {
         var found: [TermCompletion] = []
         var seen = Set<String>()
@@ -658,7 +658,7 @@ private struct LocalSearchMatches: Sendable {
 private enum BestMatch: Identifiable {
     case artist(MusicArtist)
     case album(MusicAlbum)
-    case song(EmbyAudioItem)
+    case song(AudioItem)
 
     /// Prefixed with the kind, since an artist's and an album's ids may coincide.
     var id: String {
@@ -738,7 +738,7 @@ private enum BrowseCategory: Hashable, CaseIterable, Identifiable {
     }
 
     @MainActor
-    func songs(in store: AppStore) -> [EmbyAudioItem] {
+    func songs(in store: AppStore) -> [AudioItem] {
         switch self {
         case .recentlyAdded:
             return store.recentlyAddedSongs
@@ -830,7 +830,7 @@ private struct ResultCard<Content: View>: View {
 private struct BestMatchCard: View {
     @Environment(AppStore.self) private var store
     let match: BestMatch
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
 
     var body: some View {
         switch match {
@@ -860,7 +860,7 @@ private struct BestMatchCard: View {
         }
     }
 
-    private func imageURL(for song: EmbyAudioItem?) -> AuthenticatedURL? {
+    private func imageURL(for song: AudioItem?) -> AuthenticatedURL? {
         song.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) }
     }
 

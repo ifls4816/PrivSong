@@ -10,7 +10,7 @@ struct ListenNowView: View {
     /// the store's list at once; shown live, the list reshuffled under the finger with every
     /// tap. It catches up each time the page appears, comes back to the foreground or is
     /// pulled to refresh.
-    @State private var recentlyPlayedShown: [EmbyAudioItem] = []
+    @State private var recentlyPlayedShown: [AudioItem] = []
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -445,7 +445,7 @@ private struct PlaylistManagement: ViewModifier {
                 }
                 Button("取消", role: .cancel) {}
             } message: { playlist in
-                Text("确定要删除「\(playlist.name)」吗？删除后将从 Emby 服务器移除该歌单。")
+                Text("确定要删除「\(playlist.name)」吗？删除后将从服务器移除该歌单。")
             }
             .alert("歌单编辑失败", isPresented: $isShowingError) {
                 Button("好", role: .cancel) {}
@@ -635,7 +635,7 @@ private struct LibrarySongListPage: View {
 /// rows under the finger.
 private struct RecentlyPlayedListView: View {
     @Environment(AppStore.self) private var store
-    @State private var songs: [EmbyAudioItem]?
+    @State private var songs: [AudioItem]?
 
     var body: some View {
         SongListView(
@@ -1008,7 +1008,7 @@ private struct DailyRecommendationListView: View {
 private struct DiscoverHero: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
 
     /// How far the page's content rises over the hero's foot.
     static let contentOverlap: CGFloat = 28

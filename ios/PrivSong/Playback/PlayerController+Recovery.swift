@@ -335,7 +335,7 @@ extension PlayerController {
         handleItemFailure(error)
     }
 
-    private func handleItemFailure(_ error: Error?) {
+    func handleItemFailure(_ error: Error?) {
         let message = error?.localizedDescription ?? "unknown error"
         print("[Player] AVPlayerItem failed: \(message)")
 
@@ -384,7 +384,7 @@ extension PlayerController {
     }
 
     /// Remembers that `resource` failed for `song`, so reconnects skip it.
-    private func markCandidateFailed(_ resource: AuthenticatedURL, for song: EmbyAudioItem) {
+    private func markCandidateFailed(_ resource: AuthenticatedURL, for song: AudioItem) {
         failedStreamSources.insert(resource, for: song.id)
     }
 

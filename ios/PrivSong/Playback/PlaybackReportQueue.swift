@@ -1,6 +1,6 @@
 import Foundation
 
-/// One Emby playback report, captured when it was made.
+/// One playback report, captured when it was made.
 struct PlaybackReport: Sendable {
     enum Kind: Sendable {
         case started
@@ -9,21 +9,21 @@ struct PlaybackReport: Sendable {
     }
 
     let kind: Kind
-    let item: EmbyAudioItem
-    let session: EmbySession
+    let item: AudioItem
+    let session: ServerSession
     let playSessionId: String
-    let playMethod: EmbyPlaybackReportMethod
+    let playMethod: PlaybackReportMethod
     let position: TimeInterval
     let isPaused: Bool
 }
 
-/// Sends Emby playback reports one at a time, in the order they were made. As separate tasks
+/// Sends playback reports one at a time, in the order they were made. As separate tasks
 /// they could arrive out of order (a progress report after the stop), and cancelling one in
 /// flight lost it. Queued reports are never dropped, except that a progress report still
 /// waiting is replaced by a newer one of the same play session.
 @MainActor
 final class PlaybackReportQueue {
-    /// Delivers one report to the server. Emby's session reports, unless a test hands in its own.
+    /// Delivers one report to the server. The server's own reports, unless a test hands in its own.
     typealias Deliver = @Sendable (PlaybackReport) async throws -> Void
 
     private let deliver: Deliver
@@ -31,11 +31,11 @@ final class PlaybackReportQueue {
     private var isSending = false
     /// A report the server turned down for its session's token (expired or revoked). Those used
     /// to be dropped without a word.
-    var onUnauthorized: ((EmbySession) -> Void)?
+    var onUnauthorized: ((ServerSession) -> Void)?
 
     init(deliver: Deliver? = nil) {
         self.deliver = deliver ?? { report in
-            try await PlaybackReportQueue.sendToEmby(report)
+            try await MusicClient().send(report)
         }
     }
 
@@ -62,43 +62,11 @@ final class PlaybackReportQueue {
     private func send(_ report: PlaybackReport) async {
         do {
             try await deliver(report)
-        } catch EmbyError.unauthorized {
-            print("[Player] Emby turned down the playback report \(report.kind): the session's token isn't accepted")
+        } catch ServerError.unauthorized {
+            print("[Player] The server turned down the playback report \(report.kind): the session's token isn't accepted")
             onUnauthorized?(report.session)
         } catch {
-            print("[Player] Failed to report Emby playback \(report.kind): \(error.localizedDescription)")
-        }
-    }
-
-    private nonisolated static func sendToEmby(_ report: PlaybackReport) async throws {
-        let client = EmbyClient()
-        switch report.kind {
-        case .started:
-            try await client.reportPlaybackStarted(
-                item: report.item,
-                session: report.session,
-                playSessionId: report.playSessionId,
-                playMethod: report.playMethod,
-                position: report.position,
-                isPaused: report.isPaused
-            )
-        case .progress:
-            try await client.reportPlaybackProgress(
-                item: report.item,
-                session: report.session,
-                playSessionId: report.playSessionId,
-                playMethod: report.playMethod,
-                position: report.position,
-                isPaused: report.isPaused
-            )
-        case .stopped:
-            try await client.reportPlaybackStopped(
-                item: report.item,
-                session: report.session,
-                playSessionId: report.playSessionId,
-                playMethod: report.playMethod,
-                position: report.position
-            )
+            print("[Player] Failed to report playback \(report.kind): \(error.localizedDescription)")
         }
     }
 }

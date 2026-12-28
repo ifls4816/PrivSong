@@ -330,8 +330,8 @@ final class PlaybackPartsTests: XCTestCase {
 
     @MainActor
     func testReportTurnedDownForTheTokenTellsTheStore() async throws {
-        let queue = PlaybackReportQueue(deliver: { _ in throw EmbyError.unauthorized })
-        var refused: [EmbySession] = []
+        let queue = PlaybackReportQueue(deliver: { _ in throw ServerError.unauthorized })
+        var refused: [ServerSession] = []
         queue.onUnauthorized = { refused.append($0) }
         queue.enqueue(PlaybackReport(
             kind: .progress, item: try song("track"), session: account, playSessionId: "p1",
@@ -343,21 +343,21 @@ final class PlaybackPartsTests: XCTestCase {
 
     // MARK: Helpers
 
-    private let account = EmbySession(
+    private let account = ServerSession(
         serverURL: URL(string: "https://music.example.test/")!,
         userId: "user", username: "user", accessToken: "token"
     )
     private let localAddress = URL(string: "http://192.168.1.5:8096/")!
 
-    private func song(_ id: String) throws -> EmbyAudioItem {
+    private func song(_ id: String) throws -> AudioItem {
         try JSONDecoder().decode(
-            EmbyAudioItem.self,
+            AudioItem.self,
             from: JSONSerialization.data(withJSONObject: ["Id": id, "Name": id, "Type": "Audio"])
         )
     }
 
     private func streamCandidates(
-        for item: EmbyAudioItem,
+        for item: AudioItem,
         playSessionId: String,
         transcodeBitrate: Int?
     ) -> [AuthenticatedURL] {

@@ -1,18 +1,22 @@
 import CryptoKit
 import Foundation
 
-struct EmbySession: Codable, Equatable, Sendable {
+struct ServerSession: Codable, Equatable, Sendable {
     let serverURL: URL
     let userId: String
     let username: String
     let accessToken: String
-    /// The Emby server's own Id (`/System/Info/Public`), when it's known. It keys the account, so
+    /// The server's own Id (Emby's `/System/Info/Public`, fnOS's `sys/config`), when it's known. It keys the account, so
     /// the same server reached at another address (IP, domain, port) is still the same account.
     let serverId: String?
+    let kind: ServerKind
 
-    let account: EmbyAccountStorage
+    let account: AccountStorage
 
-    init(serverURL: URL, userId: String, username: String, accessToken: String, serverId: String? = nil) {
+    init(
+        serverURL: URL, userId: String, username: String, accessToken: String, serverId: String? = nil, kind: ServerKind = .emby
+    ) {
+        self.kind = kind
         self.serverURL = serverURL
         self.userId = userId
         self.username = username
@@ -20,11 +24,11 @@ struct EmbySession: Codable, Equatable, Sendable {
         let trimmedServerId = serverId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let knownServerId = trimmedServerId?.isEmpty == false ? trimmedServerId : nil
         self.serverId = knownServerId
-        self.account = EmbyAccountStorage(serverURL: serverURL, userId: userId, serverId: knownServerId)
+        self.account = AccountStorage(serverURL: serverURL, userId: userId, serverId: knownServerId)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case serverURL, userId, username, accessToken, serverId
+        case serverURL, userId, username, accessToken, serverId, kind
     }
 
     init(from decoder: Decoder) throws {
@@ -34,29 +38,37 @@ struct EmbySession: Codable, Equatable, Sendable {
             userId: values.decode(String.self, forKey: .userId),
             username: values.decode(String.self, forKey: .username),
             accessToken: values.decode(String.self, forKey: .accessToken),
-            serverId: values.decodeIfPresent(String.self, forKey: .serverId)
+            serverId: values.decodeIfPresent(String.self, forKey: .serverId),
+            // Sessions saved before there was a choice are Emby's.
+            kind: values.decodeIfPresent(ServerKind.self, forKey: .kind) ?? .emby
         )
     }
 
+    /// The same session at another address of its server.
+    func at(_ url: URL) -> ServerSession {
+        ServerSession(serverURL: url, userId: userId, username: username, accessToken: accessToken, serverId: serverId, kind: kind)
+    }
+
     /// The same session with the server's Id, which moves it to the account keyed by that Id.
-    func withServerId(_ serverId: String?) -> EmbySession {
-        EmbySession(
+    func withServerId(_ serverId: String?) -> ServerSession {
+        ServerSession(
             serverURL: serverURL,
             userId: userId,
             username: username,
             accessToken: accessToken,
-            serverId: serverId ?? self.serverId
+            serverId: serverId ?? self.serverId,
+            kind: kind
         )
     }
 
     /// The account as keyed before server Ids were used: by address and user. What this device
     /// kept under it moves to `account` once the server's Id is known.
-    var addressAccount: EmbyAccountStorage {
-        EmbyAccountStorage(serverURL: serverURL, userId: userId)
+    var addressAccount: AccountStorage {
+        AccountStorage(serverURL: serverURL, userId: userId)
     }
 }
 
-struct EmbyAccountStorage: Equatable, Sendable {
+struct AccountStorage: Equatable, Sendable {
     let id: String
 
     /// Keyed by the server's Id and the user when the Id is known; otherwise by the address and
@@ -100,7 +112,7 @@ struct EmbyAccountStorage: Equatable, Sendable {
     }
 
     /// Moves files kept in `root` before storage was per account into this account's folder there.
-    func migrateLegacyFiles(_ names: [String], root: URL = EmbyAccountStorage.legacyDirectory) {
+    func migrateLegacyFiles(_ names: [String], root: URL = AccountStorage.legacyDirectory) {
         Self.moveFiles(names, from: root, to: directory(in: root))
     }
 
@@ -116,7 +128,7 @@ struct EmbyAccountStorage: Equatable, Sendable {
                 try manager.createDirectory(at: destination, withIntermediateDirectories: true)
                 try manager.moveItem(at: sourceFile, to: destinationFile)
             } catch {
-                print("[EmbyAccountStorage] Failed to migrate \(name): \(error.localizedDescription)")
+                print("[AccountStorage] Failed to migrate \(name): \(error.localizedDescription)")
             }
         }
     }
@@ -134,9 +146,22 @@ struct EmbyAccountStorage: Equatable, Sendable {
             try manager.moveItem(at: source, to: destination)
             return true
         } catch {
-            print("[EmbyAccountStorage] Failed to move account folder: \(error.localizedDescription)")
+            print("[AccountStorage] Failed to move account folder: \(error.localizedDescription)")
             return false
         }
+    }
+}
+
+/// A transcode the server has to be asked for before its stream can be opened.
+struct StreamTranscode: Hashable, Sendable {
+    let songId: String
+    let codec: String
+    let kbps: Int
+    /// The play it belongs to; it ends with that.
+    let playSessionId: String
+
+    func hasSameOutput(as other: StreamTranscode) -> Bool {
+        songId == other.songId && codec == other.codec && kbps == other.kbps
     }
 }
 
@@ -144,12 +169,19 @@ struct AuthenticatedURL: Hashable, Sendable {
     let url: URL
     let httpHeaders: [String: String]
     let artworkCacheScope: String?
+    let transcode: StreamTranscode?
 
-    init(url: URL, httpHeaders: [String: String] = [:], artworkCacheScope: String? = nil) {
+    init(
+        url: URL, httpHeaders: [String: String] = [:], artworkCacheScope: String? = nil, transcode: StreamTranscode? = nil
+    ) {
         self.url = url
         self.httpHeaders = httpHeaders
         self.artworkCacheScope = artworkCacheScope
+        self.transcode = transcode
     }
+
+    /// Whether this is a transcoding stream, as opposed to the original file.
+    var isTranscode: Bool { transcode != nil || url.lastPathComponent == "universal" }
 
     var isFileURL: Bool {
         url.isFileURL
@@ -160,6 +192,8 @@ struct AuthenticatedURL: Hashable, Sendable {
         for (field, value) in httpHeaders {
             request.setValue(value, forHTTPHeaderField: field)
         }
+        // A cookie given here is the whole of it; the shared cookie storage stays out.
+        if httpHeaders["Cookie"] != nil { request.httpShouldHandleCookies = false }
         return request
     }
 }
@@ -209,7 +243,7 @@ enum OnlinePlaybackQuality: String, CaseIterable, Codable, Identifiable, Hashabl
     }
 }
 
-/// Where the Emby server is being reached from, which picks the streaming quality.
+/// Where the server is being reached from, which picks the streaming quality.
 enum PlaybackNetworkKind: Equatable, Sendable {
     /// Wi-Fi or Ethernet with the server answering at its own local address: songs stream from
     /// that address, not over the internet.
@@ -257,7 +291,7 @@ struct EmbyUser: Decodable {
 }
 
 struct EmbyItemsResponse: Decodable {
-    let items: [EmbyAudioItem]
+    let items: [AudioItem]
     let totalRecordCount: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -389,7 +423,7 @@ struct MusicFolder: Identifiable, Hashable {
     let name: String
 }
 
-struct EmbyAudioItem: Identifiable, Codable, Hashable {
+struct AudioItem: Identifiable, Codable, Hashable {
     let id: String
     let name: String
     let album: String?
@@ -413,8 +447,10 @@ struct EmbyAudioItem: Identifiable, Codable, Hashable {
     let imageTags: [String: String]?
     let dateCreated: Date?
     let userData: EmbyUserData?
-    /// Set for songs from NetEase Cloud Music instead of the Emby library.
+    /// Set for songs from NetEase Cloud Music instead of the library.
     var netease: NeteaseTrack?
+    /// True for a track of a whole-disc file: the file itself would play the whole disc.
+    var isCue: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
@@ -441,6 +477,7 @@ struct EmbyAudioItem: Identifiable, Codable, Hashable {
         case dateCreated = "DateCreated"
         case userData = "UserData"
         case netease = "PrivSongNetease"
+        case isCue = "PrivSongCue"
     }
 
     init(from decoder: Decoder) throws {
@@ -470,6 +507,7 @@ struct EmbyAudioItem: Identifiable, Codable, Hashable {
         userData = try container.decodeIfPresent(EmbyUserData.self, forKey: .userData)
         // Only in this app's own snapshots; an entry it can't read just becomes a plain item.
         netease = (try? container.decodeIfPresent(NeteaseTrack.self, forKey: .netease)) ?? nil
+        isCue = (try? container.decodeIfPresent(Bool.self, forKey: .isCue)) ?? nil
     }
 
     var artistLine: String {
@@ -691,6 +729,14 @@ struct EmbyUserData: Codable, Hashable {
         isFavorite = try container.decodeIfPresent(Bool.self, forKey: .isFavorite)
     }
 
+    init(isFavorite: Bool, lastPlayedDate: Date?) {
+        playCount = nil
+        self.lastPlayedDate = lastPlayedDate
+        playbackPositionTicks = nil
+        played = nil
+        self.isFavorite = isFavorite
+    }
+
     var playbackPosition: TimeInterval {
         guard let playbackPositionTicks else { return 0 }
         return TimeInterval(playbackPositionTicks) / 10_000_000
@@ -701,9 +747,9 @@ struct MusicAlbum: Identifiable, Hashable {
     let id: String
     let title: String
     let artist: String
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
 
-    var representativeSong: EmbyAudioItem? { songs.first }
+    var representativeSong: AudioItem? { songs.first }
     var yearText: String {
         songs.compactMap(\.productionYear).min().map(String.init) ?? ""
     }
@@ -712,18 +758,18 @@ struct MusicAlbum: Identifiable, Hashable {
 struct MusicArtist: Identifiable, Hashable {
     let id: String
     let name: String
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
 
-    var representativeSong: EmbyAudioItem? { songs.first }
+    var representativeSong: AudioItem? { songs.first }
 }
 
 struct Audiobook: Identifiable, Codable, Hashable {
     let id: String
     let title: String
     let author: String
-    let episodes: [EmbyAudioItem]
+    let episodes: [AudioItem]
 
-    var representativeEpisode: EmbyAudioItem? { episodes.first }
+    var representativeEpisode: AudioItem? { episodes.first }
     var episodeCount: Int { episodes.count }
 }
 
@@ -785,14 +831,14 @@ struct MusicPlaylist: Identifiable, Codable, Hashable {
     let id: String
     let name: String
     let description: String
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
     let songCount: Int?
 
     init(
         id: String,
         name: String,
         description: String,
-        songs: [EmbyAudioItem],
+        songs: [AudioItem],
         songCount: Int? = nil
     ) {
         self.id = id
@@ -816,9 +862,9 @@ struct MusicPlaylist: Identifiable, Codable, Hashable {
     }
 }
 
-extension Array where Element == EmbyAudioItem {
-    /// The same songs in the same order, ignoring `userData` (see `EmbyAudioItem.hasSameMetadata(as:)`).
-    func hasSameMetadata(as other: [EmbyAudioItem]) -> Bool {
+extension Array where Element == AudioItem {
+    /// The same songs in the same order, ignoring `userData` (see `AudioItem.hasSameMetadata(as:)`).
+    func hasSameMetadata(as other: [AudioItem]) -> Bool {
         count == other.count && zip(self, other).allSatisfy { $0.hasSameMetadata(as: $1) }
     }
 
@@ -845,7 +891,7 @@ extension Array where Element == EmbyAudioItem {
     }
 
     var musicArtists: [MusicArtist] {
-        let pairs = flatMap { song -> [(String, EmbyAudioItem)] in
+        let pairs = flatMap { song -> [(String, AudioItem)] in
             let artists = song.artists?.isEmpty == false ? song.artists! : [song.albumArtist ?? "Unknown Artist"]
             return artists.map { ($0, song) }
         }
@@ -888,7 +934,7 @@ extension Array where Element == EmbyAudioItem {
     }
 
     /// Disc number, then track number, then name — the order tracks appear on the album.
-    private static func trackOrderSort(_ left: EmbyAudioItem, _ right: EmbyAudioItem) -> Bool {
+    private static func trackOrderSort(_ left: AudioItem, _ right: AudioItem) -> Bool {
         let leftParentIndex = left.parentIndexNumber ?? Int.max
         let rightParentIndex = right.parentIndexNumber ?? Int.max
         if leftParentIndex != rightParentIndex {
@@ -907,7 +953,7 @@ extension Array where Element == EmbyAudioItem {
     }
 }
 
-extension EmbyAudioItem {
+extension AudioItem {
     var albumTitle: String {
         firstNonEmpty(album) ?? "Unknown Album"
     }
@@ -932,7 +978,7 @@ extension EmbyAudioItem {
     /// Compares every other stored property; keep it in step when adding one. `dateCreated` is
     /// compared to the second: Emby sends seven fractional digits, which a snapshot can't keep
     /// exactly (and older snapshots didn't keep at all).
-    func hasSameMetadata(as other: EmbyAudioItem) -> Bool {
+    func hasSameMetadata(as other: AudioItem) -> Bool {
         // Separate conditions rather than one `&&` chain, which is slow to type-check.
         guard id == other.id, name == other.name, album == other.album, albumId == other.albumId,
               albumPrimaryImageTag == other.albumPrimaryImageTag, artists == other.artists,
@@ -961,7 +1007,7 @@ extension EmbyAudioItem {
     }
 }
 
-private extension EmbyAudioItem {
+private extension AudioItem {
     var audiobookGroupId: String {
         firstNonEmpty(albumId, album, parentId, primaryImageItemId) ?? id
     }

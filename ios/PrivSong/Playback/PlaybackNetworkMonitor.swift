@@ -46,7 +46,7 @@ struct NetworkIdentity: Sendable {
     }
 }
 
-/// Follows the network the app is on and where the Emby server is on it: offline or online,
+/// Follows the network the app is on and where the server is on it: offline or online,
 /// cellular or Wi-Fi, and on Wi-Fi whether the server answers at its own local address (局域网) or
 /// only through the internet (外网 Wi-Fi). That picks the address songs stream from and their
 /// quality. `PlayerController` rebuilds the stream on the changes this reports.
@@ -63,10 +63,10 @@ final class PlaybackNetworkMonitor {
     /// update on the same one.
     @ObservationIgnored private var identity: NetworkIdentity?
     /// The signed-in account, whose server the local check looks for.
-    @ObservationIgnored private var session: EmbySession?
+    @ObservationIgnored private var session: ServerSession?
     @ObservationIgnored private var localServerDetection: Task<Void, Never>?
     private let pathMonitor = NWPathMonitor()
-    private let client = EmbyClient()
+    private let client = MusicClient()
 
     /// The network went away. Nothing can be checked or reconnected until one is back, and its
     /// return counts as a change.
@@ -94,7 +94,7 @@ final class PlaybackNetworkMonitor {
     }
 
     /// Signed in to another account, or signed out: its server hasn't been found on this network.
-    func switchAccount(to session: EmbySession?) {
+    func switchAccount(to session: ServerSession?) {
         self.session = session
         localServerURL = nil
         if kind == .localNetwork {

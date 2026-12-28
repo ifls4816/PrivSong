@@ -46,7 +46,7 @@ final class AudiobookProgressTracker {
     // MARK: Reading
 
     /// The progress that counts for `episode`: live, then recorded here, then the server's.
-    func mergedProgress(for episode: EmbyAudioItem) -> AudiobookPlaybackProgress? {
+    func mergedProgress(for episode: AudioItem) -> AudiobookPlaybackProgress? {
         if let live, live.episodeId == episode.id {
             return live.progress
         }
@@ -57,7 +57,7 @@ final class AudiobookProgressTracker {
     }
 
     /// The server's play state of `episode`, dated `updatedAt`; nil when it was never started.
-    nonisolated static func serverProgress(for episode: EmbyAudioItem, updatedAt: Date) -> AudiobookPlaybackProgress? {
+    nonisolated static func serverProgress(for episode: AudioItem, updatedAt: Date) -> AudiobookPlaybackProgress? {
         let position = episode.userData?.playbackPosition ?? 0
         let played = episode.userData?.played == true
         guard position > 1 || played else { return nil }
@@ -73,7 +73,7 @@ final class AudiobookProgressTracker {
     /// one after the last finished, else the first.
     func resumeTarget(
         for audiobook: Audiobook
-    ) -> (episode: EmbyAudioItem, position: TimeInterval, duration: TimeInterval?)? {
+    ) -> (episode: AudioItem, position: TimeInterval, duration: TimeInterval?)? {
         let episodes = audiobook.episodes
         guard let first = episodes.first else { return nil }
         guard let place = place(in: audiobook) else { return (first, 0, nil) }
@@ -117,7 +117,7 @@ final class AudiobookProgressTracker {
     }
 
     /// Where `episode` resumes: 0 when it's finished, barely started, or nearly over.
-    func resumePosition(for episode: EmbyAudioItem) -> TimeInterval {
+    func resumePosition(for episode: AudioItem) -> TimeInterval {
         guard let recorded = mergedProgress(for: episode), !recorded.isFinished else { return 0 }
         let duration = max(recorded.duration, episode.duration)
         guard recorded.position > Self.minimumResumePosition else { return 0 }
@@ -129,14 +129,14 @@ final class AudiobookProgressTracker {
     }
 
     /// The episode's length as last recorded, when it's longer than the library says.
-    func resumeDuration(for episode: EmbyAudioItem) -> TimeInterval? {
+    func resumeDuration(for episode: AudioItem) -> TimeInterval? {
         guard let recorded = mergedProgress(for: episode), !recorded.isFinished else { return nil }
         let duration = max(recorded.duration, episode.duration)
         return duration > recorded.position ? duration : nil
     }
 
     /// 「已听完」 or 「上次 m:ss」 under an episode; nil when it was barely started.
-    func progressText(for episode: EmbyAudioItem) -> String? {
+    func progressText(for episode: AudioItem) -> String? {
         guard let recorded = mergedProgress(for: episode) else { return nil }
         if recorded.isFinished {
             return "已听完"
@@ -151,7 +151,7 @@ final class AudiobookProgressTracker {
     /// seek, stop), when the episode finishes, on an episode change, and otherwise at most every
     /// `publishInterval`.
     func record(
-        episode item: EmbyAudioItem,
+        episode item: AudioItem,
         position: TimeInterval,
         duration: TimeInterval,
         isFinished: Bool,
@@ -203,7 +203,7 @@ final class AudiobookProgressTracker {
     /// take it; with `updatesExisting`, a newer or finished server state also replaces what was
     /// recorded, except for `currentEpisodeId`, which is playing here.
     func mergeServerProgress(
-        from episodes: [EmbyAudioItem],
+        from episodes: [AudioItem],
         updatesExisting: Bool,
         currentEpisodeId: String?
     ) {

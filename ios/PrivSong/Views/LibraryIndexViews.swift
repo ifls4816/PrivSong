@@ -299,7 +299,7 @@ private struct MusicFolderSongSelectionView: View {
     @Environment(AppStore.self) private var store
     let folder: MusicFolder
 
-    @State private var songs: [EmbyAudioItem] = []
+    @State private var songs: [AudioItem] = []
     @State private var selectedSongIds: Set<String> = []
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -310,7 +310,7 @@ private struct MusicFolderSongSelectionView: View {
     /// back on screen. Pull to refresh and 重新加载 still do.
     @State private var hasLoaded = false
 
-    private var selectedSongs: [EmbyAudioItem] {
+    private var selectedSongs: [AudioItem] {
         songs.filter { selectedSongIds.contains($0.id) }
     }
 
@@ -427,7 +427,7 @@ private struct RealtimePlaylistWriterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppStore.self) private var store
 
-    let selectedSongs: [EmbyAudioItem]
+    let selectedSongs: [AudioItem]
     let onCompleted: (String) -> Void
 
     @State private var writeMode: RealtimePlaylistWriteMode = .existing

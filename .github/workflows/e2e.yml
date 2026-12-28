@@ -80,10 +80,10 @@ jobs:
           target: ${{ matrix.target }}
           arch: ${{ matrix.arch }}
           ram-size: 3072M
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -skin ${{ matrix.size }}
           disable-animations: true
           script: |
-            adb shell wm size ${{ matrix.size }} && adb shell wm density ${{ matrix.density }}
+            adb shell wm density ${{ matrix.density }}
             bash androidpad/e2e.sh
       - uses: actions/upload-artifact@v7
         if: always()

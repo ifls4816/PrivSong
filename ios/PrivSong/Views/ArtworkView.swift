@@ -129,14 +129,14 @@ enum ArtworkDecoder {
         }.value
     }
 
-    /// The size the URL asks the server for: Emby's `maxWidth`/`maxHeight`, or NetEase's
+    /// The size the URL asks the server for: Emby's `maxWidth`/`maxHeight`, fnOS's `size`, or NetEase's
     /// `param=<width>y<height>`.
     private static func maxPixelSize(from url: URL) -> Int {
         let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let sizeValues = queryItems.flatMap { item -> [Int] in
             guard let value = item.value else { return [] }
             switch item.name.lowercased() {
-            case "maxwidth", "maxheight":
+            case "maxwidth", "maxheight", "size":
                 return Int(value).map { [$0] } ?? []
             case "param":
                 return value.split(separator: "y").compactMap { Int($0) }
@@ -274,7 +274,7 @@ final class ArtworkLoader {
 
         guard !Task.isCancelled else { return nil }
         do {
-            let (data, response) = try await session.data(for: resource.request)
+            let (data, response) = try await session.data(for: resource.request, delegate: SameServerCookies.shared)
             guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
                   !Task.isCancelled,
                   let image = await ArtworkDecoder.image(from: data, url: key.url),
@@ -296,7 +296,7 @@ final class ArtworkLoader {
             return exact
         }
         // `param` is NetEase's size, as in `param=160y160`.
-        let sizeKeys = Set(["maxheight", "maxwidth", "quality", "param"])
+        let sizeKeys = Set(["maxheight", "maxwidth", "quality", "param", "size"])
         components.queryItems = components.queryItems?.filter { !sizeKeys.contains($0.name.lowercased()) }
         let normalized = "\(key.scope ?? "")\n\(components.string ?? key.url.absoluteString)" as NSString
         normalizedKeys.setObject(normalized, forKey: exact)

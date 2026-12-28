@@ -76,11 +76,11 @@ struct KeychainError: LocalizedError, Equatable {
     }
 }
 
-// MARK: - Emby session
+// MARK: - Session
 
-/// The signed-in Emby session, kept between launches: the address, user and server Id in
+/// The signed-in session, kept between launches: the address, user and server Id in
 /// UserDefaults, the access token in the Keychain.
-struct EmbySessionVault {
+struct SessionVault {
     private static let sessionKey = "EmbySession"
     private static let tokenService = "PrivSong.EmbySession"
     /// `[address account ID: server Id]`, the server Ids seen so far.
@@ -88,28 +88,28 @@ struct EmbySessionVault {
 
     let defaults: UserDefaults
 
-    func save(_ session: EmbySession) {
+    func save(_ session: ServerSession) {
         do {
             try tokenItem(serverURL: session.serverURL, userId: session.userId)
                 .write(Data(session.accessToken.utf8))
-            let metadata = try JSONEncoder().encode(StoredEmbySession(session: session))
+            let metadata = try JSONEncoder().encode(StoredSession(session: session))
             defaults.set(metadata, forKey: Self.sessionKey)
         } catch {
             defaults.removeObject(forKey: Self.sessionKey)
-            print("[AppStore] Failed to persist Emby session securely: \(error.localizedDescription)")
+            print("[AppStore] Failed to persist session securely: \(error.localizedDescription)")
         }
     }
 
     /// The saved session, or nil when there's none or its token is gone.
-    func restore() -> EmbySession? {
+    func restore() -> ServerSession? {
         guard let data = defaults.data(forKey: Self.sessionKey) else { return nil }
         let decoder = JSONDecoder()
         // The earliest versions saved the whole session, token included, in UserDefaults.
-        if let legacySession = try? decoder.decode(EmbySession.self, from: data) {
+        if let legacySession = try? decoder.decode(ServerSession.self, from: data) {
             save(legacySession)
             return legacySession
         }
-        guard let metadata = try? decoder.decode(StoredEmbySession.self, from: data) else { return nil }
+        guard let metadata = try? decoder.decode(StoredSession.self, from: data) else { return nil }
         do {
             guard let tokenData = try tokenItem(serverURL: metadata.serverURL, userId: metadata.userId).read() else {
                 defaults.removeObject(forKey: Self.sessionKey)
@@ -124,29 +124,29 @@ struct EmbySessionVault {
             }
             return metadata.session(accessToken: token)
         } catch {
-            print("[AppStore] Failed to restore Emby session token: \(error.localizedDescription)")
+            print("[AppStore] Failed to restore session token: \(error.localizedDescription)")
             return nil
         }
     }
 
     /// Saves the server Id learned after launch with the saved session, so the next launch keys
     /// the account by it. Leaves a different saved session alone.
-    func saveServerId(of session: EmbySession) {
+    func saveServerId(of session: ServerSession) {
         guard let data = defaults.data(forKey: Self.sessionKey),
-              let stored = try? JSONDecoder().decode(StoredEmbySession.self, from: data),
+              let stored = try? JSONDecoder().decode(StoredSession.self, from: data),
               stored.serverURL == session.serverURL, stored.userId == session.userId,
-              let updated = try? JSONEncoder().encode(StoredEmbySession(session: session)) else { return }
+              let updated = try? JSONEncoder().encode(StoredSession(session: session)) else { return }
         defaults.set(updated, forKey: Self.sessionKey)
     }
 
     /// The server Id last seen for an address and user, for a sign-in when the server doesn't
     /// answer the Id request: without it, a passing failure would switch to the address-keyed
     /// account and hide the account's data.
-    func knownServerId(for addressAccount: EmbyAccountStorage) -> String? {
+    func knownServerId(for addressAccount: AccountStorage) -> String? {
         (defaults.dictionary(forKey: Self.serverIdsKey) as? [String: String])?[addressAccount.id]
     }
 
-    func rememberServerId(_ serverId: String, for addressAccount: EmbyAccountStorage) {
+    func rememberServerId(_ serverId: String, for addressAccount: AccountStorage) {
         var known = defaults.dictionary(forKey: Self.serverIdsKey) as? [String: String] ?? [:]
         guard known[addressAccount.id] != serverId else { return }
         known[addressAccount.id] = serverId
@@ -158,7 +158,7 @@ struct EmbySessionVault {
         do {
             try KeychainItem.deleteAll(service: Self.tokenService)
         } catch {
-            print("[AppStore] Failed to clear Emby session token: \(error.localizedDescription)")
+            print("[AppStore] Failed to clear session token: \(error.localizedDescription)")
         }
     }
 
@@ -168,35 +168,39 @@ struct EmbySessionVault {
     }
 }
 
-/// `EmbySession` as saved in UserDefaults: everything but the token.
-private struct StoredEmbySession: Codable {
+/// `ServerSession` as saved in UserDefaults: everything but the token.
+private struct StoredSession: Codable {
     let serverURL: URL
     let userId: String
     let username: String
     /// Missing in sessions saved before accounts were keyed by server Id.
     let serverId: String?
+    /// Missing in sessions saved before there was a choice: those are Emby's.
+    let kind: ServerKind?
 
-    init(session: EmbySession) {
+    init(session: ServerSession) {
         serverURL = session.serverURL
         userId = session.userId
         username = session.username
         serverId = session.serverId
+        kind = session.kind
     }
 
-    func session(accessToken: String) -> EmbySession {
-        EmbySession(
+    func session(accessToken: String) -> ServerSession {
+        ServerSession(
             serverURL: serverURL,
             userId: userId,
             username: username,
             accessToken: accessToken,
-            serverId: serverId
+            serverId: serverId,
+            kind: kind ?? .emby
         )
     }
 }
 
 // MARK: - Per-account settings
 
-/// What this device keeps per Emby account in UserDefaults, under "<name>.<account ID>" keys.
+/// What this device keeps per account in UserDefaults, under "<name>.<account ID>" keys.
 struct AccountPreferences {
     enum Key: String, CaseIterable {
         case favoriteSongIds = "FavoriteSongIds"
@@ -207,7 +211,7 @@ struct AccountPreferences {
     }
 
     let defaults: UserDefaults
-    let account: EmbyAccountStorage
+    let account: AccountStorage
 
     func strings(_ key: Key) -> [String] {
         defaults.stringArray(forKey: name(key)) ?? []
@@ -230,7 +234,7 @@ struct AccountPreferences {
 
     /// Moves `previous`'s values here, keeping any this account has itself: for when the
     /// account's key changes.
-    func adopt(from previous: EmbyAccountStorage) {
+    func adopt(from previous: AccountStorage) {
         guard previous != account else { return }
         let old = AccountPreferences(defaults: defaults, account: previous)
         for key in Key.allCases where !hasValue(key) {

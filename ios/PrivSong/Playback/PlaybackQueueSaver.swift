@@ -44,8 +44,8 @@ final class PlaybackQueueSaver {
     func schedule(
         revision: UUID,
         state: PlaybackQueueSnapshotStore.State,
-        queue: [EmbyAudioItem],
-        queueBeforeShuffle: [EmbyAudioItem]?,
+        queue: [AudioItem],
+        queueBeforeShuffle: [AudioItem]?,
         libraryFilter: QueueLibraryFilter?
     ) {
         guard let store else { return }
@@ -124,7 +124,7 @@ final class PlaybackQueueSaver {
     /// it kept before accounts had folders of their own.
     static func loadState(
         from store: PlaybackQueueSnapshotStore,
-        migrating account: EmbyAccountStorage?
+        migrating account: AccountStorage?
     ) async -> PlaybackQueueSnapshotStore.State? {
         await withCheckedContinuation { continuation in
             queuePersistenceQueue.async {

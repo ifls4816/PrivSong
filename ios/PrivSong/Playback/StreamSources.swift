@@ -2,15 +2,14 @@ import AVFoundation
 import Foundation
 
 /// How a track's stream sources are told apart and failed over. The sources come from
-/// `EmbyClient.playbackURLCandidates`, best first: the server's local address before its public
+/// `MusicSource.playbackURLCandidates`, best first: the server's local address before its public
 /// one, and at each the transcode (when the quality asks for one), then the original file, then its
 /// download. Here: which server a URL talks to, whether a failure means that server couldn't be
 /// reached at all, and which source a failure moves on to.
 enum StreamSources {
     /// How a stream is served, for Emby's session reports.
-    static func playbackReportMethod(for resource: AuthenticatedURL?) -> EmbyPlaybackReportMethod {
-        guard let resource, EmbyClient.isTranscodeURL(resource.url) else { return .directStream }
-        return .transcode
+    static func playbackReportMethod(for resource: AuthenticatedURL?) -> PlaybackReportMethod {
+        resource?.isTranscode == true ? .transcode : .directStream
     }
 
     /// Scheme, host and port: which server a URL talks to.
@@ -111,7 +110,17 @@ struct FailedStreamSources {
 extension AuthenticatedURL {
     var avAssetOptions: [String: Any]? {
         guard !httpHeaders.isEmpty else { return nil }
-        return ["AVURLAssetHTTPHeaderFieldsKey": httpHeaders]
+        // A cookie goes to its own host only, segments and all; as a plain header it would follow
+        // a redirect to a cloud drive.
+        var headers = httpHeaders
+        guard let cookie = headers.removeValue(forKey: "Cookie"), let host = url.host() else {
+            return ["AVURLAssetHTTPHeaderFieldsKey": headers]
+        }
+        let parts = cookie.split(separator: "=", maxSplits: 1).map(String.init)
+        let cookies = parts.count == 2
+            ? [HTTPCookie(properties: [.name: parts[0], .value: parts[1], .domain: host, .path: "/"])].compactMap { $0 }
+            : []
+        return [AVURLAssetHTTPCookiesKey: cookies, "AVURLAssetHTTPHeaderFieldsKey": headers]
     }
 
     /// Options for the asset that is actually played. Precise timing makes seeks in

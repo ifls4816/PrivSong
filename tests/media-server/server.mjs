@@ -23,7 +23,12 @@ export async function startServer({ port = 0, host = '127.0.0.1', maxPageSize } 
     res.writeHead(404).end()
   })
   cdnPort = await listen(cdn, port ? port + 1 : 0, host)
-  const fnos = createFnos({ state: () => state, cdnOrigin: () => `http://${requestHost}:${cdnPort}`, maxPageSize })
+  const fnos = createFnos({
+    state: () => state,
+    // Another host name where there is one: cookies don't tell ports apart.
+    cdnOrigin: () => `http://${requestHost === '127.0.0.1' ? 'localhost' : requestHost}:${cdnPort}`,
+    maxPageSize,
+  })
   const emby = createEmby({ state: () => state })
   const server = createServer(async (req, res) => {
     try {

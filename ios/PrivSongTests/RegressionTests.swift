@@ -592,7 +592,7 @@ final class RegressionTests: XCTestCase {
         do {
             try await client.replacePlaylistSongs(playlistId: "playlist", songs: replacement, session: session())
             XCTFail("The second delete request should fail")
-        } catch EmbyError.playlistReplacementFailed(_, let restored) {
+        } catch ServerError.playlistReplacementFailed(_, let restored) {
             XCTAssertTrue(restored)
         }
         XCTAssertEqual(playlist.songIDs, original)
@@ -700,8 +700,8 @@ final class RegressionTests: XCTestCase {
     func testQueueSavedWithEverySongWholeStillLoadsAndIsSavedAgainByID() throws {
         struct Version3QueueFile: Encodable {
             let version: Int
-            let queue: [EmbyAudioItem]
-            let queueBeforeShuffle: [EmbyAudioItem]?
+            let queue: [AudioItem]
+            let queueBeforeShuffle: [AudioItem]?
             let checkpoint: PlaybackQueueSnapshotStore.State
         }
         let directory = try temporaryDirectory()
@@ -756,7 +756,7 @@ final class RegressionTests: XCTestCase {
         do {
             _ = try await client.fetchItems(itemIds: ["a"], session: account)
             XCTFail("A 401 should fail the request")
-        } catch EmbyError.unauthorized {
+        } catch ServerError.unauthorized {
         } catch {
             XCTFail("Expected unauthorized, got \(error)")
         }
@@ -767,7 +767,7 @@ final class RegressionTests: XCTestCase {
         do {
             _ = try await client.authenticate(server: account.serverURL.absoluteString, username: "u", password: "p")
             XCTFail("A 401 should fail sign-in")
-        } catch EmbyError.invalidCredentials {
+        } catch ServerError.invalidCredentials {
         } catch {
             XCTFail("Expected invalid credentials, got \(error)")
         }
@@ -778,7 +778,7 @@ final class RegressionTests: XCTestCase {
         do {
             _ = try await client.fetchItems(itemIds: ["a"], session: account)
             XCTFail("A 403 should fail the request")
-        } catch EmbyError.server(let statusCode) {
+        } catch ServerError.server(let statusCode) {
             XCTAssertEqual(statusCode, 403)
         } catch {
             XCTFail("Expected a server error, got \(error)")
@@ -820,7 +820,7 @@ final class RegressionTests: XCTestCase {
         XCTAssertTrue(store.isSessionExpired)
         XCTAssertTrue(store.isSessionExpiredPromptPresented)
         XCTAssertEqual(store.songs.map(\.id), ["saved"])
-        XCTAssertEqual(store.errorMessage, EmbyError.unauthorized.errorDescription)
+        XCTAssertEqual(store.errorMessage, ServerError.unauthorized.errorDescription)
 
         // Put off, it isn't asked again for the next background failure, but is for a failed play.
         let expired = try XCTUnwrap(store.session)
@@ -1070,9 +1070,9 @@ final class RegressionTests: XCTestCase {
         struct Version2Snapshot: Encodable {
             let version: Int
             let savedAt: Date
-            let songs: [EmbyAudioItem]
+            let songs: [AudioItem]
             let playlists: [MusicPlaylist]
-            let audiobookEpisodes: [EmbyAudioItem]
+            let audiobookEpisodes: [AudioItem]
         }
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1276,14 +1276,14 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(crawledFolders(in: requested.withLock { $0 }), ["untagged", "album"])
     }
 
-    private func song(_ id: String) throws -> EmbyAudioItem {
+    private func song(_ id: String) throws -> AudioItem {
         let json = try JSONSerialization.data(withJSONObject: ["Id": id, "Name": id, "Type": "Audio"])
-        return try JSONDecoder().decode(EmbyAudioItem.self, from: json)
+        return try JSONDecoder().decode(AudioItem.self, from: json)
     }
 
-    private func session() -> EmbySession {
+    private func session() -> ServerSession {
         let id = UUID().uuidString.lowercased()
-        return EmbySession(
+        return ServerSession(
             serverURL: URL(string: "https://\(id).example.test/")!,
             userId: id, username: id, accessToken: "test-token"
         )
@@ -1291,8 +1291,8 @@ final class RegressionTests: XCTestCase {
 
     /// The saved queue as it's read back at launch, with the state it was saved with.
     private func queueSnapshot(
-        of queue: [EmbyAudioItem],
-        beforeShuffle: [EmbyAudioItem]? = nil,
+        of queue: [AudioItem],
+        beforeShuffle: [AudioItem]? = nil,
         state: PlaybackQueueSnapshotStore.State
     ) -> PlaybackQueueSnapshot {
         PlaybackQueueSnapshot(
@@ -1777,7 +1777,7 @@ final class StoreStateTests: XCTestCase {
         server.update { $0.serverId = "server-1" }
         let next = environment.makeStore()
         await next.signIn(server: account.serverURL.absoluteString, username: account.username, password: "test")
-        let identified = EmbyAccountStorage(serverURL: account.serverURL, userId: account.userId, serverId: "server-1")
+        let identified = AccountStorage(serverURL: account.serverURL, userId: account.userId, serverId: "server-1")
         XCTAssertEqual(next.session?.account, identified)
         XCTAssertEqual(next.recentSongIds, ["s1"])
         XCTAssertEqual(next.recentSearches, ["kept"])
@@ -1815,7 +1815,7 @@ final class StoreStateTests: XCTestCase {
         // Audiobook episodes and NetEase songs stay out of it.
         store.registerPlayback(song: try decodedItem(["Id": "episode", "Name": "Episode", "Type": "AudioBook"]))
         let neteaseTrack = try JSONDecoder().decode(NeteaseSongDTO.self, from: Data(#"{"id":7,"name":"云"}"#.utf8))
-        store.registerPlayback(song: EmbyAudioItem(netease: neteaseTrack, source: .daily))
+        store.registerPlayback(song: AudioItem(netease: neteaseTrack, source: .daily))
         XCTAssertEqual(store.recentSongIds, ["s1", "s2"])
 
         // Kept for the account.
@@ -1946,7 +1946,7 @@ private final class StoreTestEnvironment {
 
     /// Signs in (a new store, like a launch, unless `existing` is given) and waits for the full
     /// library refresh sign-in starts, so the library has settled.
-    func signIn(_ account: EmbySession, using existing: AppStore? = nil) async -> AppStore {
+    func signIn(_ account: ServerSession, using existing: AppStore? = nil) async -> AppStore {
         let store = existing ?? makeStore()
         await store.signIn(server: account.serverURL.absoluteString, username: account.username, password: "test")
         await store.refreshLibrary()
@@ -2083,17 +2083,17 @@ private func waitFor(
 /// The queue entry the next-track preload tests prepare by default.
 private let preloadEntryID = UUID()
 
-private func decodedItem(_ fields: [String: Any]) throws -> EmbyAudioItem {
-    try JSONDecoder().decode(EmbyAudioItem.self, from: JSONSerialization.data(withJSONObject: fields))
+private func decodedItem(_ fields: [String: Any]) throws -> AudioItem {
+    try JSONDecoder().decode(AudioItem.self, from: JSONSerialization.data(withJSONObject: fields))
 }
 
-private func testSong(_ id: String) throws -> EmbyAudioItem {
+private func testSong(_ id: String) throws -> AudioItem {
     try decodedItem(audioItem(id))
 }
 
-private func testSession() -> EmbySession {
+private func testSession() -> ServerSession {
     let id = UUID().uuidString.lowercased()
-    return EmbySession(
+    return ServerSession(
         serverURL: URL(string: "https://\(id).example.test/")!,
         userId: id, username: id, accessToken: "test-token"
     )

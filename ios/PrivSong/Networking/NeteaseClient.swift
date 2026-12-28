@@ -36,7 +36,7 @@ enum NeteaseSource: String, Codable, CaseIterable, Identifiable, Hashable, Senda
     }
 }
 
-/// The NetEase part of a track. Stored on `EmbyAudioItem` so NetEase songs travel through the
+/// The NetEase part of a track. Stored on `AudioItem` so NetEase songs travel through the
 /// same queue, rows and persistence as library songs.
 struct NeteaseTrack: Codable, Hashable, Sendable {
     let songId: String
@@ -58,7 +58,7 @@ struct NeteaseTrack: Codable, Hashable, Sendable {
     }
 }
 
-extension EmbyAudioItem {
+extension AudioItem {
     static let neteaseIDPrefix = "netease:"
 
     /// A NetEase song as a queue item. The `netease:` prefix keeps its ID apart from Emby IDs.

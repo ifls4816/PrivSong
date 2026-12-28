@@ -112,7 +112,9 @@ class FnosCookie(private val current: () -> ServerSession?) : Interceptor {
         val request = chain.request()
         val session = request.tag(ServerSession::class.java) ?: current()
         if (session == null || session.kind != ServerKind.FNOS || !session.isServerOf(request.url)) return chain.proceed(request)
-        val token = URLEncoder.encode(session.accessToken, "UTF-8").replace("+", "%20")
+        // As JavaScript's encodeURIComponent has it: fnOS's own page writes the cookie with that.
+        val token = URLEncoder.encode(session.accessToken, "UTF-8").replace("+", "%20").replace("%21", "!")
+            .replace("%27", "'").replace("%28", "(").replace("%29", ")").replace("%7E", "~")
         return chain.proceed(request.newBuilder().header("Cookie", "music-token=$token").build())
     }
 
@@ -431,7 +433,8 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
         session: ServerSession, event: PlaybackEvent, item: AudioItem, playSessionId: String, transcoding: Boolean,
         positionMs: Long, isPaused: Boolean,
     ) {
-        if (event == PlaybackEvent.STOPPED || isPaused || reportedPlay == playSessionId) return
+        // STARTED comes as a song is opened, which it may turn out not to survive.
+        if (event != PlaybackEvent.PROGRESS || isPaused || reportedPlay == playSessionId) return
         reportedPlay = playSessionId
         send(session, "event/report") {
             put("events", buildJsonArray {

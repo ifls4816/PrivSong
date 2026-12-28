@@ -25,16 +25,16 @@ enum StartPage: String, CaseIterable, Identifiable {
 /// The Emby side of the app: the session, the library and everything derived from it, and the
 /// settings. Focused helpers keep the parts that stand on their own: `AccountContentPersistence`
 /// the cached library, `FavoritesSync` the favourites, `AudiobookProgressTracker` where audiobooks
-/// were left, `EmbySessionVault` and `AccountPreferences` the session and per-account settings.
+/// were left, `SessionVault` and `AccountPreferences` the session and per-account settings.
 /// This type ties them to the session and forwards to them, so views see one API.
 @MainActor
 @Observable
 final class AppStore {
-    private(set) var session: EmbySession?
+    private(set) var session: ServerSession?
     /// Set through `applySongs(_:)` so derived data (albums, artists, index sections) is
     /// computed off the main thread and published together with the songs.
-    private(set) var songs: [EmbyAudioItem] = []
-    var searchResults: [EmbyAudioItem] = []
+    private(set) var songs: [AudioItem] = []
+    var searchResults: [AudioItem] = []
     private var isConnecting = false
     private var isRefreshingLibrary = false
     var isLoading: Bool { isConnecting || isRefreshingLibrary }
@@ -61,7 +61,7 @@ final class AppStore {
     /// out on the server. The cached library stays browsable; nothing that asks the server works
     /// until the user signs in again. Cleared by any sign-in or sign-out.
     private(set) var isSessionExpired = false
-    /// Shows 「Emby 登录已过期」 with 「重新登录」.
+    /// Shows 「登录已过期」 with 「重新登录」.
     var isSessionExpiredPromptPresented = false
     /// 「重新登录」 was chosen: sign-in shows over the app, with the account's server and user
     /// filled in, until a sign-in succeeds or it's cancelled.
@@ -70,8 +70,8 @@ final class AppStore {
     /// The library's state in a short sentence, for 设置 and empty pages.
     var libraryStatus: String { libraryStatusState.text }
     var favoriteSongIds: Set<String> { favorites.ids }
-    var favoriteSongs: [EmbyAudioItem] { favorites.songs }
-    var serverFavoriteSongs: [EmbyAudioItem] { favorites.serverSongs }
+    var favoriteSongs: [AudioItem] { favorites.songs }
+    var serverFavoriteSongs: [AudioItem] { favorites.serverSongs }
     /// Songs deleted from the server this session. Detail screens hold their own copies of song
     /// lists, so lists filter these out to drop a deleted row everywhere at once.
     private(set) var deletedSongIds: Set<String> = [] {
@@ -114,20 +114,20 @@ final class AppStore {
     private(set) var playlists: [MusicPlaylist] = []
     @ObservationIgnored private var generatedPlaylists: [MusicPlaylist] = []
     /// Set through `applyAudiobookEpisodes(_:)` so grouping and indexing run off the main thread.
-    private(set) var audiobookEpisodes: [EmbyAudioItem] = []
+    private(set) var audiobookEpisodes: [AudioItem] = []
     private(set) var audiobooks: [Audiobook] = []
     private(set) var audiobookSections: [IndexedSection<Audiobook>] = []
     var audiobookProgress: [String: AudiobookPlaybackProgress] { audiobookTracker.progress }
-    private(set) var recentSongs: [EmbyAudioItem] = []
+    private(set) var recentSongs: [AudioItem] = []
     /// The songs actually played, newest first; `recentSongs` falls back to library songs when
     /// nothing has been played yet.
-    private(set) var recentlyPlayedSongs: [EmbyAudioItem] = []
-    private(set) var dailyRecommendedSongs: [EmbyAudioItem] = []
-    private(set) var recentlyAddedSongs: [EmbyAudioItem] = []
-    private(set) var mostPlayedSongs: [EmbyAudioItem] = []
+    private(set) var recentlyPlayedSongs: [AudioItem] = []
+    private(set) var dailyRecommendedSongs: [AudioItem] = []
+    private(set) var recentlyAddedSongs: [AudioItem] = []
+    private(set) var mostPlayedSongs: [AudioItem] = []
 
     @ObservationIgnored private var activePlaylistCreates: Set<String> = []
-    private let client: EmbyClient
+    private let client: any MusicSource
     /// The NetEase Cloud Music account and lists; independent of the Emby session.
     let netease: NeteaseStore
     private let favorites: FavoritesSync
@@ -138,7 +138,7 @@ final class AppStore {
     private let dataDirectory: URL
     /// For the server's public info, which keys the account (`EmbyServerIdentity`).
     private let serverInfoSession: URLSession
-    private let sessionVault: EmbySessionVault
+    private let sessionVault: SessionVault
     private let legacyAccountKey = "LegacyEmbyAccount"
     private let cellularOnlineQualityKey = "CellularOnlinePlaybackQuality"
     /// The single Wi-Fi setting of earlier versions, chosen for streaming at home, now the 局域网 one.
@@ -159,7 +159,7 @@ final class AppStore {
     @ObservationIgnored var now: () -> Date = { Date() }
     @ObservationIgnored private var activeSearchToken: UUID?
     /// Matches the term against the library off the main actor; cancelled by a newer search.
-    @ObservationIgnored private var searchFilterTask: Task<[EmbyAudioItem], Never>?
+    @ObservationIgnored private var searchFilterTask: Task<[AudioItem], Never>?
     @ObservationIgnored private var sessionGeneration = UUID()
     @ObservationIgnored private var signInAttempt: UUID?
     @ObservationIgnored private var libraryRefreshTask: Task<Void, Never>?
@@ -168,11 +168,11 @@ final class AppStore {
     @ObservationIgnored private var libraryCacheSavedAt: Date?
     @ObservationIgnored private var dailyRecommendationDay: Int?
     @ObservationIgnored private var audiobookEpisodeBookIds: [String: String] = [:]
-    @ObservationIgnored private var songsById: [String: EmbyAudioItem] = [:]
+    @ObservationIgnored private var songsById: [String: AudioItem] = [:]
     @ObservationIgnored private var derivedDataGeneration = 0
     /// The library derivation in flight; a newer library or a session change cancels it.
     @ObservationIgnored private var libraryDerivationTask: Task<LibraryUpdate?, Never>?
-    @ObservationIgnored private var dailyRecommendationTask: Task<[EmbyAudioItem], Never>?
+    @ObservationIgnored private var dailyRecommendationTask: Task<[AudioItem], Never>?
     /// Changes whenever the songs' metadata does (not on play counts alone); see
     /// `NeteaseStore.updateLibrary`.
     private(set) var libraryVersion = 0
@@ -228,7 +228,7 @@ final class AppStore {
 
     /// The song played last, shown in the mini player before anything plays. Only a song that
     /// was really played: with no play history there's none, rather than an arbitrary library song.
-    var lastPlayedSong: EmbyAudioItem? {
+    var lastPlayedSong: AudioItem? {
         recentlyPlayedSongs.first
     }
 
@@ -258,8 +258,8 @@ final class AppStore {
     }
 
     func play(
-        song: EmbyAudioItem,
-        in songs: [EmbyAudioItem],
+        song: AudioItem,
+        in songs: [AudioItem],
         selectedQueueIndex: Int? = nil,
         startPosition: TimeInterval = 0,
         durationOverride: TimeInterval? = nil,
@@ -295,7 +295,7 @@ final class AppStore {
         play(song: firstEpisode, in: audiobook.episodes, startPosition: 0, shuffle: false)
     }
 
-    func playAudiobookEpisode(_ episode: EmbyAudioItem, in audiobook: Audiobook) {
+    func playAudiobookEpisode(_ episode: AudioItem, in audiobook: Audiobook) {
         play(
             song: episode,
             in: audiobook.episodes,
@@ -305,19 +305,19 @@ final class AppStore {
         )
     }
 
-    func playNext(_ song: EmbyAudioItem) {
+    func playNext(_ song: AudioItem) {
         player?.playNext(song)
     }
 
-    func addToQueueEnd(_ song: EmbyAudioItem) {
+    func addToQueueEnd(_ song: AudioItem) {
         player?.addToQueueEnd(song)
     }
 
     init(
-        client: EmbyClient = EmbyClient(),
+        client: any MusicSource = MusicClient(),
         restoresSession: Bool = true,
         defaults: UserDefaults = .standard,
-        dataDirectory: URL = EmbyAccountStorage.legacyDirectory,
+        dataDirectory: URL = AccountStorage.legacyDirectory,
         serverInfoSession: URLSession = .shared,
         netease: NeteaseStore? = nil
     ) {
@@ -328,7 +328,7 @@ final class AppStore {
         self.netease = netease ?? NeteaseStore(defaults: defaults)
         favorites = FavoritesSync()
         audiobookTracker = AudiobookProgressTracker()
-        sessionVault = EmbySessionVault(defaults: defaults)
+        sessionVault = SessionVault(defaults: defaults)
         favorites.onChange = { [weak self] ids in
             self?.persistFavoriteSongIds(ids)
         }
@@ -345,7 +345,7 @@ final class AppStore {
 
     // MARK: Session
 
-    func signIn(server: String, username: String, password: String) async {
+    func signIn(kind: ServerKind = .emby, server: String, username: String, password: String) async {
         let attempt = UUID()
         signInAttempt = attempt
         isConnecting = true
@@ -357,16 +357,18 @@ final class AppStore {
             }
         }
         do {
-            let authenticated = try await client.authenticate(server: server, username: username, password: password)
+            let authenticated = try await client.authenticate(kind: kind, server: server, username: username, password: password)
             guard signInAttempt == attempt, !Task.isCancelled else { return }
             // Keyed by the server's own Id, so the same server at another address signs in to
             // the same account. Should the server not tell it now, the Id seen before for this
             // address stands in; with neither, the address keys the account as before.
             let addressAccount = authenticated.addressAccount
-            let fetchedServerId = await EmbyServerIdentity.fetchServerId(
-                at: authenticated.serverURL,
-                session: serverInfoSession
-            )
+            let fetchedServerId: String?
+            if kind == .emby {
+                fetchedServerId = await EmbyServerIdentity.fetchServerId(at: authenticated.serverURL, session: serverInfoSession)
+            } else {
+                fetchedServerId = authenticated.serverId
+            }
             guard signInAttempt == attempt, !Task.isCancelled else { return }
             if let fetchedServerId {
                 sessionVault.rememberServerId(fetchedServerId, for: addressAccount)
@@ -395,15 +397,15 @@ final class AppStore {
         } catch is CancellationError {
         } catch {
             guard signInAttempt == attempt else { return }
-            let message = await Self.connectionError(error, server: server)
+            let message = await Self.connectionError(error, kind: kind, server: server)
             guard signInAttempt == attempt else { return }
             errorMessage = message
         }
     }
 
-    private static func connectionError(_ error: Error, server: String) async -> String {
+    private static func connectionError(_ error: Error, kind: ServerKind, server: String) async -> String {
         guard let urlError = error as? URLError,
-              let url = try? EmbyClient.normalizedServerURL(server), let host = url.host,
+              let url = try? kind.normalizedServerURL(server), let host = url.host,
               isLocalHost(host) else {
             return error.localizedDescription
         }
@@ -412,7 +414,7 @@ final class AppStore {
             if await EmbyClient.localNetworkAccessDenied(for: url) {
                 return "本地网络访问被拒绝。请在系统设置中允许私音访问本地网络后重试。"
             }
-            return "无法连接到局域网 Emby。请检查服务器是否运行、地址是否正确，以及设备是否在同一网络。"
+            return "无法连接到局域网服务器。请检查服务器是否运行、地址是否正确，以及设备是否在同一网络。"
         default:
             return error.localizedDescription
         }
@@ -434,7 +436,7 @@ final class AppStore {
     /// The settings half of moving an account from its address-based key to its server-Id key:
     /// the "<name>.<account id>" values and the legacy-data owner move at once. Returns the
     /// account folders to move, or nil when the key didn't change.
-    private func adoptAddressKeyedSettings(of session: EmbySession) -> (from: URL, to: URL)? {
+    private func adoptAddressKeyedSettings(of session: ServerSession) -> (from: URL, to: URL)? {
         let previous = session.addressAccount
         let account = session.account
         guard previous != account else { return nil }
@@ -450,7 +452,7 @@ final class AppStore {
     private func moveAccountFolder(from source: URL, to destination: URL) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             accountPersistenceQueue.async {
-                _ = EmbyAccountStorage.moveFolder(from: source, to: destination)
+                _ = AccountStorage.moveFolder(from: source, to: destination)
                 continuation.resume()
             }
         }
@@ -459,7 +461,7 @@ final class AppStore {
     /// For a session saved before accounts were keyed by server Id: looks the Id up and saves it
     /// with the session, so the next launch moves the account to that key. Moving it now would
     /// pull the folder from under the library cache and the play queue in use.
-    private func learnServerId(of session: EmbySession) {
+    private func learnServerId(of session: ServerSession) {
         let urlSession = serverInfoSession
         Task { [weak self] in
             guard let serverId = await EmbyServerIdentity.fetchServerId(at: session.serverURL, session: urlSession),
@@ -484,7 +486,7 @@ final class AppStore {
         URLCache.shared.removeAllCachedResponses()
     }
 
-    private func activateSession(_ newSession: EmbySession?, forgetPreviousAccount: Bool = false) {
+    private func activateSession(_ newSession: ServerSession?, forgetPreviousAccount: Bool = false) {
         let previousAccount = session?.account
         let accountChanged = newSession?.account != previousAccount
         // The stop callback checkpoints progress against the old session.
@@ -557,7 +559,7 @@ final class AppStore {
     /// The server turned `session`'s token down. Marks the session expired, keeping the cached
     /// library, and asks to sign in again: the first time, and again when `prompts` (a play that
     /// failed for it). A report for a session since replaced is ignored.
-    func reportSessionExpired(_ session: EmbySession, prompts: Bool = false) {
+    func reportSessionExpired(_ session: ServerSession, prompts: Bool = false) {
         guard self.session == session else { return }
         let wasExpired = isSessionExpired
         isSessionExpired = true
@@ -568,8 +570,8 @@ final class AppStore {
 
     /// A request for `session` failed; when the token was what the server turned down, the
     /// session is marked expired.
-    private func noteIfUnauthorized(_ error: Error, session: EmbySession) {
-        guard case EmbyError.unauthorized = error else { return }
+    private func noteIfUnauthorized(_ error: Error, session: ServerSession) {
+        guard case ServerError.unauthorized = error else { return }
         reportSessionExpired(session)
     }
 
@@ -585,7 +587,7 @@ final class AppStore {
         isReauthenticating = false
     }
 
-    private func persist(_ session: EmbySession) {
+    private func persist(_ session: ServerSession) {
         sessionVault.save(session)
     }
 
@@ -603,13 +605,13 @@ final class AppStore {
         if let folders = adoptAddressKeyedSettings(of: restored) {
             // Before the player or the library reads the folder; writes still queued go first.
             accountPersistenceQueue.sync {
-                _ = EmbyAccountStorage.moveFolder(from: folders.from, to: folders.to)
+                _ = AccountStorage.moveFolder(from: folders.from, to: folders.to)
             }
         }
         activateSession(restored)
         let generation = sessionGeneration
         isRestoringCachedContent = true
-        if restored.serverId == nil {
+        if restored.serverId == nil, restored.kind == .emby {
             learnServerId(of: restored)
         }
         Task {
@@ -631,7 +633,7 @@ final class AppStore {
         }
     }
 
-    private func restoreAccountContent(for session: EmbySession, generation: UUID) async {
+    private func restoreAccountContent(for session: ServerSession, generation: UUID) async {
         guard sessionGeneration == generation, !Task.isCancelled else { return }
         isRestoringCachedContent = true
         defer {
@@ -682,11 +684,11 @@ final class AppStore {
         libraryStatusState = .libraryLoaded(songs: songs.count, audiobooks: audiobooks.count, fromCache: fromCache)
     }
 
-    private func ownsLegacyData(_ account: EmbyAccountStorage) -> Bool {
+    private func ownsLegacyData(_ account: AccountStorage) -> Bool {
         defaults.string(forKey: legacyAccountKey) == account.id
     }
 
-    private func accountPreferences(_ account: EmbyAccountStorage) -> AccountPreferences {
+    private func accountPreferences(_ account: AccountStorage) -> AccountPreferences {
         AccountPreferences(defaults: defaults, account: account)
     }
 
@@ -695,13 +697,13 @@ final class AppStore {
         return try await contentPersistence(for: account).cacheBytes(clear: clear)
     }
 
-    private func contentPersistence(for account: EmbyAccountStorage) -> AccountContentPersistence {
+    private func contentPersistence(for account: AccountStorage) -> AccountContentPersistence {
         AccountContentPersistence(directory: account.directory(in: dataDirectory))
     }
 
     // MARK: Home content and library
 
-    private func loadInitialHomeContent(session: EmbySession, generation: UUID) async {
+    private func loadInitialHomeContent(session: ServerSession, generation: UUID) async {
         do {
             let content = try await client.fetchInitialHomeContent(session: session)
             guard sessionGeneration == generation, !Task.isCancelled else { return }
@@ -721,7 +723,7 @@ final class AppStore {
     @discardableResult
     private func applyInitialHomeContent(
         _ content: InitialHomeContent,
-        session: EmbySession,
+        session: ServerSession,
         generation: UUID,
         savesSnapshot: Bool = true
     ) async -> Bool {
@@ -750,7 +752,7 @@ final class AppStore {
         return true
     }
 
-    private func firstNonEmptySongList(_ candidates: [EmbyAudioItem]...) -> [EmbyAudioItem] {
+    private func firstNonEmptySongList(_ candidates: [AudioItem]...) -> [AudioItem] {
         candidates.first { !$0.isEmpty } ?? []
     }
 
@@ -801,7 +803,7 @@ final class AppStore {
         Task { await refreshLibrary() }
     }
 
-    private func fetchAndApplyFullLibrary(session: EmbySession, generation: UUID) async throws {
+    private func fetchAndApplyFullLibrary(session: ServerSession, generation: UUID) async throws {
         // Right after the home content was fetched (sign-in, or a launch without cache), its
         // playlists, audiobooks, most-played list and favorites are current. Reuse them rather
         // than downloading all of it a second time.
@@ -816,9 +818,9 @@ final class AppStore {
         let cachedMostPlayed = mostPlayedSongs
         async let playlistsRequest: [MusicPlaylist]? = reusesHomeContent ? cachedPlaylists
             : (try? await api.fetchPlaylistSummaries(session: session))
-        async let audiobookRequest: [EmbyAudioItem]? = reusesHomeContent ? cachedEpisodes
+        async let audiobookRequest: [AudioItem]? = reusesHomeContent ? cachedEpisodes
             : (try? await api.fetchAudiobookEpisodes(session: session))
-        async let mostPlayedRequest: [EmbyAudioItem]? = reusesHomeContent ? cachedMostPlayed
+        async let mostPlayedRequest: [AudioItem]? = reusesHomeContent ? cachedMostPlayed
             : (try? await api.fetchMostPlayedSongs(session: session, limit: 50))
 
         let loadedSongs = try await songsRequest
@@ -860,7 +862,7 @@ final class AppStore {
     /// `revision` was taken; the edit is newer than this list.
     private func applyPlaylistSummaries(
         _ summaries: [MusicPlaylist],
-        session: EmbySession,
+        session: ServerSession,
         generation: UUID,
         revision: Int
     ) async throws -> Bool {
@@ -877,9 +879,9 @@ final class AppStore {
             idsNeedingCovers.filter { shelfIDs.contains($0) },
             idsNeedingCovers.filter { !shelfIDs.contains($0) }
         ]
-        var covers: [String: [EmbyAudioItem]] = [:]
+        var covers: [String: [AudioItem]] = [:]
         for ids in groups where !ids.isEmpty {
-            let loaded = await client.fetchPlaylistCoverSongs(playlistIds: ids, session: session)
+            let loaded = await client.fetchPlaylistCoverSongs(playlistIds: ids, session: session, limit: 4)
             try checkSession(generation)
             guard playlistRevision == revision else { return false }
             covers.merge(loaded) { _, latest in latest }
@@ -890,13 +892,13 @@ final class AppStore {
 
     private func mergedPlaylists(
         _ summaries: [MusicPlaylist],
-        covers: [String: [EmbyAudioItem]]
+        covers: [String: [AudioItem]]
     ) -> [MusicPlaylist] {
         let existingById = Dictionary(playlists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return summaries.map { summary -> MusicPlaylist in
             // These tracks are provisional. Opening the playlist fetches the latest entries. Until
             // then an unopened playlist holds only its covers, kept while its song count stands.
-            let songs: [EmbyAudioItem]
+            let songs: [AudioItem]
             if let existing = existingById[summary.id],
                !existing.songs.isEmpty,
                let count = summary.songCount,
@@ -917,7 +919,7 @@ final class AppStore {
         }
     }
 
-    private func refreshMostPlayedSongsFromServer(session: EmbySession, generation: UUID) async {
+    private func refreshMostPlayedSongsFromServer(session: ServerSession, generation: UUID) async {
         do {
             let fresh = try await client.fetchMostPlayedSongs(session: session, limit: 50)
             try checkSession(generation)
@@ -939,7 +941,7 @@ final class AppStore {
     /// Returns false when a newer library (or a sign-out) superseded this one while it was being
     /// processed; callers must then stop applying the rest of their now-stale content.
     @discardableResult
-    private func applySongs(_ newSongs: [EmbyAudioItem]) async -> Bool {
+    private func applySongs(_ newSongs: [AudioItem]) async -> Bool {
         guard !newSongs.isEmpty else {
             clearSongs()
             return true
@@ -1026,7 +1028,7 @@ final class AppStore {
     /// Replaces the audiobook episodes; grouping into books and pinyin indexing run off the
     /// main thread. Returns false when superseded by a newer call while processing.
     @discardableResult
-    private func applyAudiobookEpisodes(_ episodes: [EmbyAudioItem]) async -> Bool {
+    private func applyAudiobookEpisodes(_ episodes: [AudioItem]) async -> Bool {
         guard !episodes.isEmpty else {
             clearAudiobooks()
             return true
@@ -1089,7 +1091,7 @@ final class AppStore {
 
     // MARK: Playlists
 
-    func loadPlaylistSongsIfNeeded(playlistId: String) async throws -> [EmbyAudioItem] {
+    func loadPlaylistSongsIfNeeded(playlistId: String) async throws -> [AudioItem] {
         guard let session,
               let index = playlists.firstIndex(where: { $0.id == playlistId }) else {
             return []
@@ -1102,7 +1104,7 @@ final class AppStore {
 
         let generation = sessionGeneration
         let revision = playlistRevision
-        let loaded: [EmbyAudioItem]
+        let loaded: [AudioItem]
         do {
             loaded = try await client.fetchPlaylistSongs(playlistId: playlistId, session: session)
         } catch {
@@ -1139,7 +1141,7 @@ final class AppStore {
         return try await client.fetchMusicFolders(session: session)
     }
 
-    func fetchRealtimeFolderSongs(folderId: String) async throws -> [EmbyAudioItem] {
+    func fetchRealtimeFolderSongs(folderId: String) async throws -> [AudioItem] {
         guard let session else { return [] }
         return try await client.fetchFolderSongs(folderId: folderId, session: session)
     }
@@ -1149,15 +1151,15 @@ final class AppStore {
         return try await client.fetchPlaylistSummaries(session: session)
     }
 
-    func createRealtimePlaylist(name: String, songs: [EmbyAudioItem]) async throws -> MusicPlaylist {
-        guard let session else { throw EmbyError.invalidResponse }
+    func createRealtimePlaylist(name: String, songs: [AudioItem]) async throws -> MusicPlaylist {
+        guard let session else { throw ServerError.invalidResponse }
         let generation = sessionGeneration
         let storageKey = accountPreferences(session.account).name(.unfinishedPlaylistWrites)
         // Identify the same ordered selection even if the sheet or app was closed between attempts.
         let selection = try JSONEncoder().encode([name] + songs.map(\.id))
         let key = Data(SHA256.hash(data: selection)).base64EncodedString()
         let operation = storageKey + key
-        guard activePlaylistCreates.insert(operation).inserted else { throw EmbyError.playlistBusy }
+        guard activePlaylistCreates.insert(operation).inserted else { throw ServerError.playlistBusy }
         defer { activePlaylistCreates.remove(operation) }
         func pendingWrites() -> [String: String] {
             defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
@@ -1167,12 +1169,12 @@ final class AppStore {
             playlist = try await client.createPlaylist(
                 name: name, songs: songs, resumingId: pendingWrites()[key], session: session
             )
-        } catch EmbyError.incompletePlaylist(let id, let reason) {
+        } catch ServerError.incompletePlaylist(let id, let reason) {
             guard sessionGeneration == generation else { throw CancellationError() }
             var pending = pendingWrites()
             pending[key] = id
             defaults.set(pending, forKey: storageKey)
-            throw EmbyError.incompletePlaylist(id: id, reason: reason)
+            throw ServerError.incompletePlaylist(id: id, reason: reason)
         }
         try checkSession(generation)
         var pending = pendingWrites()
@@ -1185,12 +1187,12 @@ final class AppStore {
         return playlist
     }
 
-    func replaceRealtimePlaylist(playlistId: String, songs: [EmbyAudioItem]) async throws {
-        guard let session else { throw EmbyError.invalidResponse }
+    func replaceRealtimePlaylist(playlistId: String, songs: [AudioItem]) async throws {
+        guard let session else { throw ServerError.invalidResponse }
         let generation = sessionGeneration
         do {
             try await client.replacePlaylistSongs(playlistId: playlistId, songs: songs, session: session)
-        } catch let error as EmbyError {
+        } catch let error as ServerError {
             try checkSession(generation)
             if case .playlistReplacementFailed(_, false) = error {
                 _ = try? await loadPlaylistSongsIfNeeded(playlistId: playlistId)
@@ -1209,7 +1211,7 @@ final class AppStore {
     }
 
     func deletePlaylist(playlistId: String) async throws {
-        guard let session else { throw EmbyError.invalidResponse }
+        guard let session else { throw ServerError.invalidResponse }
         let generation = sessionGeneration
         try await client.deletePlaylist(playlistId: playlistId, session: session)
         try checkSession(generation)
@@ -1223,7 +1225,7 @@ final class AppStore {
     }
 
     func renamePlaylist(playlistId: String, name: String) async throws {
-        guard let session else { throw EmbyError.invalidResponse }
+        guard let session else { throw ServerError.invalidResponse }
         let generation = sessionGeneration
         try await client.renamePlaylist(playlistId: playlistId, name: name, session: session)
         try checkSession(generation)
@@ -1278,10 +1280,10 @@ final class AppStore {
 
     // MARK: Songs
 
-    /// Deletes the song on the Emby server — its audio file is removed from disk — and then
+    /// Deletes the song on the server — its audio file is removed from disk — and then
     /// drops it from everything held locally. Irreversible.
-    func deleteSong(_ song: EmbyAudioItem) async throws {
-        guard let session else { throw EmbyError.invalidResponse }
+    func deleteSong(_ song: AudioItem) async throws {
+        guard let session else { throw ServerError.invalidResponse }
         let generation = sessionGeneration
         try await client.deleteSong(itemId: song.id, session: session)
         try checkSession(generation)
@@ -1324,7 +1326,7 @@ final class AppStore {
         if sessionGeneration == generation { saveLibrarySnapshot() }
     }
 
-    func imageURL(for song: EmbyAudioItem, size: Int = 600) -> AuthenticatedURL? {
+    func imageURL(for song: AudioItem, size: Int = 600) -> AuthenticatedURL? {
         guard let session else { return nil }
         return client.imageURL(for: song, session: session, size: size)
     }
@@ -1332,7 +1334,7 @@ final class AppStore {
     /// Puts a song that started playing at the top of 最近播放; the player calls this for every
     /// song that starts. Audiobook episodes and NetEase songs aren't recorded: 最近播放 lists
     /// library songs, and episodes would crowd them out of its places.
-    func registerPlayback(song: EmbyAudioItem) {
+    func registerPlayback(song: AudioItem) {
         guard song.netease == nil, !isAudiobookEpisode(song), let account = session?.account else { return }
         var ids = recentSongIds.filter { $0 != song.id && audiobookEpisodeBookIds[$0] == nil }
         ids.insert(song.id, at: 0)
@@ -1342,11 +1344,11 @@ final class AppStore {
     }
 
     /// The book `item` is an episode of, if it is one.
-    func audiobookID(for item: EmbyAudioItem) -> Audiobook.ID? {
+    func audiobookID(for item: AudioItem) -> Audiobook.ID? {
         audiobookEpisodeBookIds[item.id]
     }
 
-    private func isAudiobookEpisode(_ item: EmbyAudioItem) -> Bool {
+    private func isAudiobookEpisode(_ item: AudioItem) -> Bool {
         item.isAudiobookAudio || audiobookEpisodeBookIds[item.id] != nil
     }
 
@@ -1364,14 +1366,14 @@ final class AppStore {
 
     // MARK: Favorites
 
-    func isFavorite(_ song: EmbyAudioItem) -> Bool {
+    func isFavorite(_ song: AudioItem) -> Bool {
         if song.netease != nil {
             return netease.isLiked(song)
         }
         return favorites.ids.contains(song.id)
     }
 
-    func toggleFavorite(_ song: EmbyAudioItem) {
+    func toggleFavorite(_ song: AudioItem) {
         // A NetEase song's like goes to its "我喜欢的音乐" on NetEase.
         if song.netease != nil {
             favoriteErrorMessage = nil
@@ -1406,7 +1408,7 @@ final class AppStore {
         }
     }
 
-    private func refreshFavoritesFromServer(session: EmbySession, generation: UUID) async {
+    private func refreshFavoritesFromServer(session: ServerSession, generation: UUID) async {
         let revision = favorites.revision
         do {
             let fetched = try await client.fetchFavoriteSongs(session: session)
@@ -1527,7 +1529,7 @@ final class AppStore {
         accountPreferences(account).set(terms, for: .recentSearches)
     }
 
-    private func storedRecentSearches(for account: EmbyAccountStorage) -> [String] {
+    private func storedRecentSearches(for account: AccountStorage) -> [String] {
         Array(accountPreferences(account).strings(.recentSearches).prefix(recentSearchLimit))
     }
 
@@ -1549,7 +1551,7 @@ final class AppStore {
         return "\(audiobook.episodeCount) 集"
     }
 
-    func audiobookProgressText(for episode: EmbyAudioItem) -> String? {
+    func audiobookProgressText(for episode: AudioItem) -> String? {
         audiobookTracker.progressText(for: episode)
     }
 
@@ -1560,7 +1562,7 @@ final class AppStore {
         guard !episodeIds.isEmpty else { return }
 
         do {
-            let refreshedEpisodes = try await client.fetchItems(itemIds: episodeIds, session: session)
+            let refreshedEpisodes = try await client.fetchItems(itemIds: episodeIds, session: session, includesMediaSources: false)
             try checkSession(generation)
             audiobookTracker.mergeServerProgress(
                 from: refreshedEpisodes,
@@ -1574,7 +1576,7 @@ final class AppStore {
     }
 
     private func recordAudiobookPlayback(
-        item: EmbyAudioItem,
+        item: AudioItem,
         position: TimeInterval,
         duration: TimeInterval,
         isFinished: Bool,
@@ -1657,7 +1659,7 @@ final class AppStore {
     }
 
     /// 每日推荐 worked out off the main actor. A newer request cancels the one in flight.
-    private func dailyRecommendation(from source: [EmbyAudioItem], day: Int) async -> [EmbyAudioItem] {
+    private func dailyRecommendation(from source: [AudioItem], day: Int) async -> [AudioItem] {
         dailyRecommendationTask?.cancel()
         let task = Task.detached(priority: .userInitiated) {
             DerivedLibraryData.dailyRecommendation(from: source, day: day, limit: 50)
@@ -1724,7 +1726,7 @@ private struct DerivedAudiobookData: Sendable {
     let episodeBookIds: [String: String]
 
     /// Nil when its task is cancelled part way: newer episodes or a sign-out replaced it.
-    static func make(episodes: [EmbyAudioItem]) -> DerivedAudiobookData? {
+    static func make(episodes: [AudioItem]) -> DerivedAudiobookData? {
         let audiobooks = episodes.audiobooks
         guard !Task.isCancelled else { return nil }
         let sections = PinyinIndexer.sections(for: audiobooks, title: \.title)
@@ -1743,11 +1745,11 @@ private struct DerivedAudiobookData: Sendable {
 enum LibraryUpdate: Sendable {
     case unchanged
     /// The same songs and metadata; only `userData` (play counts, last played) differs.
-    case playDataOnly(songsById: [String: EmbyAudioItem])
+    case playDataOnly(songsById: [String: AudioItem])
     case changed(DerivedLibraryData)
 
     /// Nil when its task is cancelled part way: a newer library or a sign-out replaced it.
-    static func make(from previous: [EmbyAudioItem], to new: [EmbyAudioItem], day: Int) -> LibraryUpdate? {
+    static func make(from previous: [AudioItem], to new: [AudioItem], day: Int) -> LibraryUpdate? {
         // Compared without `userData` first: it changes whenever anything is played, and
         // nothing derived from the library depends on it.
         guard previous.hasSameMetadata(as: new) else {
@@ -1762,16 +1764,16 @@ enum LibraryUpdate: Sendable {
 
 /// Everything computed from the song library. Pure and nonisolated so it can be built off the main thread.
 struct DerivedLibraryData: Sendable {
-    let songsById: [String: EmbyAudioItem]
+    let songsById: [String: AudioItem]
     let albums: [MusicAlbum]
     let artists: [MusicArtist]
     let artistSections: [IndexedSection<MusicArtist>]
-    let dailyRecommendedSongs: [EmbyAudioItem]
-    let recentlyAddedSongs: [EmbyAudioItem]
+    let dailyRecommendedSongs: [AudioItem]
+    let recentlyAddedSongs: [AudioItem]
     let generatedPlaylists: [MusicPlaylist]
 
     /// Nil when its task is cancelled part way; checked between the steps, and while indexing.
-    static func make(songs: [EmbyAudioItem], day: Int) -> DerivedLibraryData? {
+    static func make(songs: [AudioItem], day: Int) -> DerivedLibraryData? {
         let songsById = Self.songsById(for: songs)
         guard !Task.isCancelled else { return nil }
         let albums = songs.musicAlbums
@@ -1795,12 +1797,12 @@ struct DerivedLibraryData: Sendable {
         )
     }
 
-    static func songsById(for songs: [EmbyAudioItem]) -> [String: EmbyAudioItem] {
+    static func songsById(for songs: [AudioItem]) -> [String: AudioItem] {
         // Servers can return the same item twice; keep the first instead of trapping.
         Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    static func dailyRecommendation(from songs: [EmbyAudioItem], day: Int, limit: Int) -> [EmbyAudioItem] {
+    static func dailyRecommendation(from songs: [AudioItem], day: Int, limit: Int) -> [AudioItem] {
         // Hash each id once rather than inside the sort comparator.
         songs
             .map { (score: deterministicScore(for: $0.id, day: day), song: $0) }
@@ -1809,7 +1811,7 @@ struct DerivedLibraryData: Sendable {
             .map(\.song)
     }
 
-    private static func recentlyAdded(from songs: [EmbyAudioItem], limit: Int) -> [EmbyAudioItem] {
+    private static func recentlyAdded(from songs: [AudioItem], limit: Int) -> [AudioItem] {
         let sorted = songs.sorted {
             ($0.dateCreated ?? .distantPast) > ($1.dateCreated ?? .distantPast)
         }
@@ -1852,7 +1854,7 @@ private enum LibraryStatus: Equatable {
             return fromCache ? "已从缓存加载主页内容" : "已加载主页内容"
         case let .libraryLoaded(songs, audiobooks, fromCache):
             if songs == 0, audiobooks == 0, !fromCache {
-                return "已连接，但 Emby 未返回音频内容"
+                return "已连接，但服务器未返回音频内容"
             }
             let loaded = fromCache ? "已从缓存加载" : "已加载"
             if audiobooks == 0 {

@@ -107,7 +107,7 @@ struct SettingsView: View {
             } label: {
                 SettingsValueRow(
                     title: "文件夹",
-                    value: "Emby 目录",
+                    value: "按目录浏览",
                     icon: "folder.fill",
                     tint: .indigo
                 )
@@ -180,6 +180,8 @@ private struct EditLibrarySettingsView: View {
     var body: some View {
         Form {
             Section {
+                ServerKindPicker(selection: $form.kind)
+
                 TextField("服务器", text: $form.server)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -205,8 +207,8 @@ private struct EditLibrarySettingsView: View {
             } header: {
                 Text("连接信息")
             } footer: {
-                Text("修改连接信息需要重新输入密码并重新连接 Emby。")
-                Text("地址默认使用 HTTPS。局域网服务器只支持 HTTP 时，请填写完整的 http:// 地址。HTTP 登录会明文传输。")
+                Text("修改连接信息需要重新输入密码并重新连接。")
+                Text(form.kind.addressNote)
             }
 
             Section {
@@ -253,7 +255,7 @@ private struct EditLibrarySettingsView: View {
                     }
                 }
                 .disabled(store.session == nil)
-                .confirmationDialog("断开 Emby 连接？", isPresented: $isSignOutConfirmationPresented, titleVisibility: .visible) {
+                .confirmationDialog("断开连接？", isPresented: $isSignOutConfirmationPresented, titleVisibility: .visible) {
                     Button("断开连接", role: .destructive) {
                         store.signOut()
                         form.password = ""
@@ -297,6 +299,7 @@ private struct EditLibrarySettingsView: View {
             form.username = ""
             return
         }
+        form.kind = session.kind
         form.server = session.serverURL.absoluteString
         form.username = session.username
     }
@@ -339,7 +342,7 @@ private struct PlaybackQualitySettingsView: View {
                 }
                 .disabled(isDetecting || networkKind == .cellular)
             } footer: {
-                Text("连上 Wi-Fi 时，私音会试着连接 Emby 服务器报告的局域网地址。连得上就算在局域网内，歌曲直接从局域网地址播放；连不上就按外网 Wi-Fi 播放。")
+                Text("连上 Wi-Fi 时，私音会试着连接服务器的局域网地址。连得上就算在局域网内，歌曲直接从局域网地址播放；连不上就按外网 Wi-Fi 播放。")
             }
 
             Section {
@@ -542,10 +545,12 @@ struct SignInView: View {
                     VStack(spacing: 24) {
                         SignInHeader()
 
+                        ServerKindPicker(selection: $form.kind)
+
                         VStack(spacing: 0) {
                             SignInInputRow(
                                 title: "服务器",
-                                placeholder: "https://music.example.com",
+                                placeholder: form.kind.addressExample,
                                 icon: "server.rack",
                                 tint: .blue,
                                 kind: .server,
@@ -559,7 +564,7 @@ struct SignInView: View {
 
                             SignInInputRow(
                                 title: "用户",
-                                placeholder: "Emby 用户名",
+                                placeholder: "\(form.kind.title)用户名",
                                 icon: "person.fill",
                                 tint: .musicRed,
                                 kind: .username,
@@ -573,7 +578,7 @@ struct SignInView: View {
 
                             SignInInputRow(
                                 title: "密码",
-                                placeholder: "Emby 密码",
+                                placeholder: "\(form.kind.title)密码",
                                 icon: "lock.fill",
                                 tint: .orange,
                                 kind: .password,
@@ -606,7 +611,7 @@ struct SignInView: View {
                                     ProgressView()
                                 }
 
-                                Text(store.isLoading ? "连接中..." : "连接 Emby")
+                                Text(store.isLoading ? "连接中..." : "连接")
                                     .font(.headline)
                             }
                             .frame(maxWidth: .infinity)
@@ -634,7 +639,7 @@ struct SignInView: View {
                                 Text("支持局域网地址或 HTTPS 域名")
                                     .font(.footnote.weight(.semibold))
                                     .foregroundStyle(.primary)
-                                Text("地址默认使用 HTTPS。局域网服务器只支持 HTTP 时，请填写完整的 http:// 地址。HTTP 登录会明文传输。")
+                                Text(form.kind.addressNote)
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -648,7 +653,7 @@ struct SignInView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("连接 Emby")
+            .navigationTitle("连接音乐服务器")
             .toolbarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -656,6 +661,7 @@ struct SignInView: View {
             // Signing in again (「重新登录」): the account's server and user are filled in, so
             // only the password is asked for.
             guard let session = store.session, form.server.isEmpty, form.username.isEmpty else { return }
+            form.kind = session.kind
             form.server = session.serverURL.absoluteString
             form.username = session.username
             focusedField = .password
@@ -673,6 +679,19 @@ struct SignInView: View {
         focusedField = nil
         let form = form
         Task { await form.connect(using: store) }
+    }
+}
+
+private struct ServerKindPicker: View {
+    @Binding var selection: ServerKind
+
+    var body: some View {
+        Picker("服务器类型", selection: $selection) {
+            ForEach(ServerKind.allCases) { kind in
+                Text(kind.title).tag(kind)
+            }
+        }
+        .pickerStyle(.segmented)
     }
 }
 
@@ -741,7 +760,7 @@ private struct SignInHeader: View {
             .accessibilityHidden(true)
 
             VStack(spacing: 8) {
-                Text("连接 Emby")
+                Text("连接音乐服务器")
                     .font(.largeTitle.bold())
                     .foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
@@ -757,9 +776,10 @@ private struct SignInHeader: View {
     }
 }
 
-/// What the Emby connection forms (sign-in and 编辑资料库) hold, with what both check before
+/// What the connection forms (sign-in and 编辑资料库) hold, with what both check before
 /// connecting and how both handle Return.
 private struct ConnectionForm {
+    var kind = ServerKind.fnos
     var server = ""
     var username = ""
     var password = ""
@@ -786,14 +806,14 @@ private struct ConnectionForm {
         }
     }
 
-    /// Connects to Emby with these details. The store reports a failure in `errorMessage`.
+    /// Connects with these details. The store reports a failure in `errorMessage`.
     @MainActor
     func connect(using store: AppStore) async {
-        await store.signIn(server: server, username: username, password: password)
+        await store.signIn(kind: kind, server: server, username: username, password: password)
     }
 }
 
-/// The fields of the Emby connection forms (sign-in and 编辑资料库), in the order Return moves
+/// The fields of the connection forms (sign-in and 编辑资料库), in the order Return moves
 /// through them.
 private enum ConnectionField: Hashable {
     case server

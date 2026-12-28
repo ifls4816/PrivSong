@@ -31,7 +31,8 @@ foreach ($path in @(
 }
 $protocol = (Read-ProjectFile 'tests/fixtures/fnos-protocol.json').Trim()
 foreach ($path in @(
-    'androidpad/app/src/test/java/com/privsong/app/FnosTest.kt'
+    'androidpad/app/src/test/java/com/privsong/app/FnosTest.kt',
+    'ios/PrivSongTests/FnosTests.swift'
 )) {
     if (!(Read-ProjectFile $path).Contains($protocol)) { throw "fnOS protocol test data differs in $path" }
 }

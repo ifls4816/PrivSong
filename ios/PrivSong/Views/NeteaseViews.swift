@@ -99,7 +99,7 @@ struct NeteaseHomeView: View {
                     playbackSongs: list.playableSongs,
                     limit: 10,
                     unavailableSongIds: list.unavailableIds,
-                    embySourceSongIds: list.libraryIds
+                    librarySourceSongIds: list.libraryIds
                 )
             }
             .transition(.opacity)
@@ -625,7 +625,7 @@ struct NeteaseSourceView: View {
                         songs: pager.visibleItems(of: list.songs),
                         playbackSongs: playableSongs,
                         unavailableSongIds: list.unavailableIds,
-                        embySourceSongIds: list.libraryIds
+                        librarySourceSongIds: list.libraryIds
                     ) { index in
                         pager.rowAppeared(at: index, of: list.songs.count)
                     }
@@ -797,10 +797,10 @@ struct NeteaseAccountView: View {
         }
 
         Section {
-            Toggle("VIP 歌曲用 Emby 音源", isOn: Bindable(netease).playsVIPLikesFromEmby)
+            Toggle("VIP 歌曲用资料库音源", isOn: Bindable(netease).playsVIPLikesFromLibrary)
                 .tint(Color.musicRed)
         } footer: {
-            Text("「我喜欢的」里的 VIP 歌曲改为播放 Emby 资料库中歌名和歌手相同的歌曲，并标上「EMBY」；资料库里没有的会置灰，不能播放。非 VIP 歌曲不受影响。")
+            Text("「我喜欢的」里的 VIP 歌曲改为播放资料库中歌名和歌手相同的歌曲，并标上「资料库」；资料库里没有的会置灰，不能播放。非 VIP 歌曲不受影响。")
         }
 
         Section {

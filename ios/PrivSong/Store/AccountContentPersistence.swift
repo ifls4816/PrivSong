@@ -66,11 +66,11 @@ struct VersionedJSONFile: Sendable {
 /// The library as cached between launches (see `LibrarySnapshotStore`).
 struct LibrarySnapshot: Sendable {
     let savedAt: Date
-    let songs: [EmbyAudioItem]
+    let songs: [AudioItem]
     let playlists: [MusicPlaylist]
-    let audiobookEpisodes: [EmbyAudioItem]
+    let audiobookEpisodes: [AudioItem]
     /// 最常播放. Nil when read from a snapshot written before it was saved here.
-    let mostPlayedSongs: [EmbyAudioItem]?
+    let mostPlayedSongs: [AudioItem]?
 }
 
 /// The library cache of one account, in two files: the items (songs and audiobook episodes,
@@ -137,7 +137,7 @@ private struct StoredPlaylist: Codable {
         songCount = playlist.songCount
     }
 
-    func resolved(_ itemsById: [String: EmbyAudioItem]) -> MusicPlaylist {
+    func resolved(_ itemsById: [String: AudioItem]) -> MusicPlaylist {
         MusicPlaylist(
             id: id,
             name: name,
@@ -151,8 +151,8 @@ private struct StoredPlaylist: Codable {
 /// The items file (version 4): songs and audiobook episodes.
 private struct StoredLibraryItems: VersionedPayload, Codable {
     let version: Int
-    let songs: [EmbyAudioItem]
-    let audiobookEpisodes: [EmbyAudioItem]
+    let songs: [AudioItem]
+    let audiobookEpisodes: [AudioItem]
 
     init(_ snapshot: LibrarySnapshot, version: Int) {
         self.version = version
@@ -169,12 +169,12 @@ private struct StoredLibraryMetadata: VersionedPayload, Codable {
     let savedAt: Date
     let playlists: [StoredPlaylist]
     let mostPlayedSongIds: [String]?
-    let otherItems: [EmbyAudioItem]
+    let otherItems: [AudioItem]
 
     init(_ snapshot: LibrarySnapshot, version: Int) {
         let serverPlaylists = snapshot.playlists.filter(\.isServerEditable)
         var storedIds = Set(snapshot.songs.map(\.id)).union(snapshot.audiobookEpisodes.map(\.id))
-        var otherItems: [EmbyAudioItem] = []
+        var otherItems: [AudioItem] = []
         let listedSongs = serverPlaylists.flatMap(\.songs) + (snapshot.mostPlayedSongs ?? [])
         for song in listedSongs where storedIds.insert(song.id).inserted {
             otherItems.append(song)
@@ -203,14 +203,14 @@ private struct StoredLibraryMetadata: VersionedPayload, Codable {
 private struct StoredLibrarySnapshot: VersionedPayload, Decodable {
     let version: Int
     let savedAt: Date
-    let songs: [EmbyAudioItem]
-    let audiobookEpisodes: [EmbyAudioItem]
+    let songs: [AudioItem]
+    let audiobookEpisodes: [AudioItem]
     /// Version 2 only.
     let playlists: [MusicPlaylist]?
     /// The fields below are version 3 on.
     let playlistEntries: [StoredPlaylist]?
     let mostPlayedSongIds: [String]?
-    let otherItems: [EmbyAudioItem]?
+    let otherItems: [AudioItem]?
 
     var snapshot: LibrarySnapshot {
         let itemsById = indexedItems([songs, audiobookEpisodes, otherItems ?? []])
@@ -225,8 +225,8 @@ private struct StoredLibrarySnapshot: VersionedPayload, Decodable {
 }
 
 /// Items by ID, the first of each ID winning.
-private func indexedItems(_ lists: [[EmbyAudioItem]]) -> [String: EmbyAudioItem] {
-    var itemsById: [String: EmbyAudioItem] = [:]
+private func indexedItems(_ lists: [[AudioItem]]) -> [String: AudioItem] {
+    var itemsById: [String: AudioItem] = [:]
     for items in lists {
         for item in items where itemsById[item.id] == nil {
             itemsById[item.id] = item
@@ -359,7 +359,7 @@ struct AccountContentPersistence: Sendable {
         await withCheckedContinuation { continuation in
             accountPersistenceQueue.async {
                 if let legacyRoot {
-                    EmbyAccountStorage.moveFiles(Self.legacyFileNames, from: legacyRoot, to: directory)
+                    AccountStorage.moveFiles(Self.legacyFileNames, from: legacyRoot, to: directory)
                 }
                 continuation.resume(returning: CachedAccountContent(
                     library: library.load(),

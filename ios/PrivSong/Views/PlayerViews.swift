@@ -145,7 +145,7 @@ struct MiniPlayerView: View {
         player.currentSong != nil || player.restoredSong != nil
     }
 
-    private func miniSubtitle(for song: EmbyAudioItem?) -> String {
+    private func miniSubtitle(for song: AudioItem?) -> String {
         if player.hasPlaybackFailed {
             return "播放失败，点按播放重试"
         }
@@ -259,8 +259,8 @@ struct NowPlayingView: View {
     let sourceColorScheme: ColorScheme
     let keepsHeaderAppearance: Bool
     let close: () -> Void
-    let onOpenAlbum: (EmbyAudioItem) -> Bool
-    let onOpenArtist: (EmbyAudioItem) -> Bool
+    let onOpenAlbum: (AudioItem) -> Bool
+    let onOpenArtist: (AudioItem) -> Bool
     /// Told when the page comes to cover the tabs completely, and again as soon as it stops
     /// (a drag or a dismissal moving it), so the tabs can pause animations no one can see.
     let onCoverChange: (Bool) -> Void
@@ -385,7 +385,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private func playerSurface(song: EmbyAudioItem, insets: EdgeInsets) -> some View {
+    private func playerSurface(song: AudioItem, insets: EdgeInsets) -> some View {
         // This initializer looks up the cached cover. Keep it outside the per-frame layout.
         let background = PlayerPageBackground(imageURL: store.imageURL(for: song, size: ArtworkPixelSize.large))
         return GeometryReader { viewport in
@@ -569,7 +569,7 @@ struct NowPlayingView: View {
         size.width > size.height * 1.15 || (verticalSizeClass == .compact && size.width > size.height)
     }
 
-    private func nowPlayingPage(song: EmbyAudioItem, size: CGSize) -> some View {
+    private func nowPlayingPage(song: AudioItem, size: CGSize) -> some View {
         let pageWidth = safeDimension(size.width)
         let pageHeight = safeDimension(size.height)
         let contentWidth = min(max(pageWidth - 48, 1), 352)
@@ -622,7 +622,7 @@ struct NowPlayingView: View {
         .padding(.top, 4)
     }
 
-    private func lowerControls(contentWidth: CGFloat, screenWidth: CGFloat, height: CGFloat, compactHeight: Bool, song: EmbyAudioItem) -> some View {
+    private func lowerControls(contentWidth: CGFloat, screenWidth: CGFloat, height: CGFloat, compactHeight: Bool, song: AudioItem) -> some View {
         let contentWidth = safeDimension(contentWidth)
         let screenWidth = safeDimension(screenWidth)
         let height = safeDimension(height)
@@ -660,7 +660,7 @@ struct NowPlayingView: View {
 
     /// Square artwork on the left, the controls in a column on the right. In lyrics or queue
     /// mode the column shows that panel above one compact row of controls.
-    private func widePage(song: EmbyAudioItem, size: CGSize) -> some View {
+    private func widePage(song: AudioItem, size: CGSize) -> some View {
         let horizontalPadding: CGFloat = 24
         let columnSpacing = min(max(size.width * 0.05, 20), 56)
         let artworkEdge = max(min(size.height - 32, size.width * 0.42), 0)
@@ -678,7 +678,7 @@ struct NowPlayingView: View {
     /// The right-hand column of the wide layout: the same controls as the portrait page, with
     /// gaps that shrink to fit a short window.
     @ViewBuilder
-    private func wideColumn(song: EmbyAudioItem, width: CGFloat) -> some View {
+    private func wideColumn(song: AudioItem, width: CGFloat) -> some View {
 
         switch mode {
         case .nowPlaying:
@@ -751,7 +751,7 @@ struct NowPlayingView: View {
     /// (down to a floor) when the rows below need it.
     @ViewBuilder
     private func upperContent(
-        song: EmbyAudioItem,
+        song: AudioItem,
         width: CGFloat,
         height: CGFloat,
         artworkSize: CGFloat,
@@ -787,7 +787,7 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    private func modePanel(song: EmbyAudioItem) -> some View {
+    private func modePanel(song: AudioItem) -> some View {
         switch mode {
         case .nowPlaying:
             EmptyView()
@@ -806,7 +806,7 @@ struct NowPlayingView: View {
     }
 
     /// The cover, shrunk to `pausedScale` while paused and grown back when playback starts.
-    private func artwork(_ song: EmbyAudioItem, edge: CGFloat, pausedScale: CGFloat) -> some View {
+    private func artwork(_ song: AudioItem, edge: CGFloat, pausedScale: CGFloat) -> some View {
         let isExpanded = player.isPlaying && waitingArtworkSongID != song.id
         let visibleEdge = edge * (isExpanded ? 1 : pausedScale)
         // Lay out the cover once; only its transform and outer silhouette follow the drag.
@@ -835,7 +835,7 @@ struct NowPlayingView: View {
     }
 
     /// The title and artist, with 喜欢 beside them.
-    private func songHeader(_ song: EmbyAudioItem) -> some View {
+    private func songHeader(_ song: AudioItem) -> some View {
         let start = source?.titles
         let remaining = 1 - motionProgress
         return HStack(alignment: .center, spacing: 12) {
@@ -868,7 +868,7 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func songTitles(_ song: EmbyAudioItem) -> some View {
+    private func songTitles(_ song: AudioItem) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
                 if onOpenAlbum(song) { dismissPlayer() }
@@ -905,7 +905,7 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func progressControls(song: EmbyAudioItem) -> some View {
+    private func progressControls(song: AudioItem) -> some View {
         let remaining = 1 - motionProgress
         let titleBottom = source?.titles.maxY
         return PlaybackProgressControls(
@@ -926,7 +926,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private func transportControls(width: CGFloat, song: EmbyAudioItem) -> some View {
+    private func transportControls(width: CGFloat, song: AudioItem) -> some View {
         let spacing = min(max((width - 236) / 4, 8), 22)
 
         return HStack(spacing: spacing) {
@@ -988,7 +988,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private func playPauseButton(song: EmbyAudioItem, compact: Bool) -> some View {
+    private func playPauseButton(song: AudioItem, compact: Bool) -> some View {
         let isLoading = player.isBuffering || player.isSeeking
         let loadingStatus = player.isSeeking ? "正在跳转" : "正在缓冲"
 
@@ -1025,7 +1025,7 @@ struct NowPlayingView: View {
         .accessibilityValue(isLoading ? loadingStatus : "")
     }
 
-    private func favoriteButton(_ song: EmbyAudioItem) -> some View {
+    private func favoriteButton(_ song: AudioItem) -> some View {
         let isFavorite = store.isFavorite(song)
         return Button {
             store.toggleFavorite(song)
@@ -1047,7 +1047,7 @@ struct NowPlayingView: View {
     }
 
     /// 前往专辑 and 前往艺术家, which the title and artist also open.
-    private func moreMenu(_ song: EmbyAudioItem) -> some View {
+    private func moreMenu(_ song: AudioItem) -> some View {
         let hasAlbum = song.album?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         return Menu {
             Button {
@@ -1055,7 +1055,7 @@ struct NowPlayingView: View {
             } label: {
                 Label("前往专辑", systemImage: "square.stack")
             }
-            // Album and artist pages list the Emby library, which has no NetEase songs.
+            // Album and artist pages list the server's library, which has no NetEase songs.
             .disabled(song.netease != nil || !hasAlbum)
 
             Button {
@@ -1125,7 +1125,7 @@ struct NowPlayingView: View {
     }
 
     /// The one row kept under lyrics or the queue in the wide layout: playback, and the way back.
-    private func compactControls(song: EmbyAudioItem, width: CGFloat) -> some View {
+    private func compactControls(song: AudioItem, width: CGFloat) -> some View {
         HStack(spacing: 0) {
             playerModeButton(.lyrics, icon: "quote.bubble")
             Spacer(minLength: 4)
@@ -1616,7 +1616,7 @@ private struct TimedLyrics {
 struct LyricsPanelView: View {
     @Environment(PlayerController.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let song: EmbyAudioItem
+    let song: AudioItem
     /// Only `duration` and `seekTarget` are read, so the timeline's `elapsed` updates don't redraw
     /// the panel; the lyric clock below reads the position itself.
     let timeline: PlaybackTimeline

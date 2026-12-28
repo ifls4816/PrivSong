@@ -3,10 +3,10 @@ import Network
 
 struct InitialHomeContent: Codable, Sendable {
     let playlists: [MusicPlaylist]?
-    let audiobookEpisodes: [EmbyAudioItem]?
-    let dailySeedSongs: [EmbyAudioItem]?
-    let recentlyAddedSongs: [EmbyAudioItem]?
-    let mostPlayedSongs: [EmbyAudioItem]?
+    let audiobookEpisodes: [AudioItem]?
+    let dailySeedSongs: [AudioItem]?
+    let recentlyAddedSongs: [AudioItem]?
+    let mostPlayedSongs: [AudioItem]?
 }
 
 private struct EmbyServerInfo: Decodable {
@@ -45,7 +45,7 @@ struct EmbyClient {
         self.jsonDecoder = JSONDecoder()
     }
 
-    func authenticate(server: String, username: String, password: String) async throws -> EmbySession {
+    func authenticate(server: String, username: String, password: String) async throws -> ServerSession {
         let baseURL = try Self.normalizedServerURL(server)
         var request = try makeRequest("Users/AuthenticateByName", server: baseURL, accessToken: nil, method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -57,19 +57,20 @@ struct EmbyClient {
         let response: EmbyAuthResponse
         do {
             response = try await send(request)
-        } catch EmbyError.unauthorized {
+        } catch ServerError.unauthorized {
             // Here a 401 turns down the name and password, not a session.
-            throw EmbyError.invalidCredentials
+            throw ServerError.invalidCredentials
         }
-        return EmbySession(
+        return ServerSession(
             serverURL: baseURL,
             userId: response.user.id,
             username: response.user.name,
-            accessToken: response.accessToken
+            accessToken: response.accessToken,
+            kind: .emby
         )
     }
 
-    func fetchSongs(session embySession: EmbySession) async throws -> [EmbyAudioItem] {
+    func fetchSongs(session embySession: ServerSession) async throws -> [AudioItem] {
         let views = try await fetchViews(session: embySession)
         let musicViews = views.filter(\.isMusicLibrary)
         guard !musicViews.isEmpty else { return [] }
@@ -103,9 +104,9 @@ struct EmbyClient {
 
     /// One capped title-search request per music library. Unlike `fetchSongs`, it never falls back
     /// to walking the directory tree, which turned every search without title hits into a full crawl.
-    func searchSongs(session embySession: EmbySession, searchTerm: String, limit: Int) async throws -> [EmbyAudioItem] {
+    func searchSongs(session embySession: ServerSession, searchTerm: String, limit: Int) async throws -> [AudioItem] {
         let musicViews = try await fetchViews(session: embySession).filter(\.isMusicLibrary)
-        var songs: [EmbyAudioItem] = []
+        var songs: [AudioItem] = []
 
         for view in musicViews {
             let response = try await fetchSongPage(
@@ -125,12 +126,12 @@ struct EmbyClient {
         return Array(uniqueSongs(songs).prefix(limit))
     }
 
-    func fetchInitialHomeContent(session embySession: EmbySession) async throws -> InitialHomeContent {
+    func fetchInitialHomeContent(session embySession: ServerSession) async throws -> InitialHomeContent {
         let views = try await fetchViews(session: embySession)
         let musicViews = views.filter(\.isMusicLibrary)
         let audiobookViews = views.filter(\.isAudiobookLibrary)
         guard !musicViews.isEmpty || !audiobookViews.isEmpty else {
-            throw EmbyError.noPlayableLibrary(views.map { "\($0.name)(\($0.collectionType ?? "unknown"))" })
+            throw ServerError.noPlayableLibrary(views.map { "\($0.name)(\($0.collectionType ?? "unknown"))" })
         }
 
         async let playlists = fetchPlaylistSummaries(session: embySession)
@@ -166,7 +167,7 @@ struct EmbyClient {
         )
     }
 
-    func fetchMostPlayedSongs(session embySession: EmbySession, limit: Int = 50) async throws -> [EmbyAudioItem] {
+    func fetchMostPlayedSongs(session embySession: ServerSession, limit: Int = 50) async throws -> [AudioItem] {
         let views = try await fetchViews(session: embySession)
         let musicViews = views.filter(\.isMusicLibrary)
         guard !musicViews.isEmpty else { return [] }
@@ -180,7 +181,7 @@ struct EmbyClient {
         )
     }
 
-    func fetchFavoriteSongs(session embySession: EmbySession) async throws -> [EmbyAudioItem] {
+    func fetchFavoriteSongs(session embySession: ServerSession) async throws -> [AudioItem] {
         let views = try await fetchViews(session: embySession)
         let musicViews = views.filter(\.isMusicLibrary)
 
@@ -189,7 +190,7 @@ struct EmbyClient {
                 .filter { $0.isAudio && !$0.isAudiobookAudio }
         }
 
-        var songs: [EmbyAudioItem] = []
+        var songs: [AudioItem] = []
         for view in musicViews {
             let viewSongs = try await fetchFavoriteSongs(parentId: view.id, session: embySession)
             songs.append(contentsOf: viewSongs)
@@ -197,7 +198,7 @@ struct EmbyClient {
         return uniqueSongs(songs).filter { $0.isAudio && !$0.isAudiobookAudio }
     }
 
-    func setFavorite(itemId: String, isFavorite: Bool, session embySession: EmbySession) async throws {
+    func setFavorite(itemId: String, isFavorite: Bool, session embySession: ServerSession) async throws {
         let request = try makeRequest(
             "Users/\(embySession.userId)/FavoriteItems/\(itemId)",
             session: embySession,
@@ -206,23 +207,23 @@ struct EmbyClient {
         try await sendEmpty(request)
     }
 
-    func fetchAudiobookEpisodes(session embySession: EmbySession) async throws -> [EmbyAudioItem] {
+    func fetchAudiobookEpisodes(session embySession: ServerSession) async throws -> [AudioItem] {
         let views = try await fetchViews(session: embySession)
         return try await fetchAudiobookEpisodes(from: views.filter(\.isAudiobookLibrary), session: embySession)
     }
 
     func fetchItems(
         itemIds: [String],
-        session embySession: EmbySession,
+        session embySession: ServerSession,
         includesMediaSources: Bool = false
-    ) async throws -> [EmbyAudioItem] {
+    ) async throws -> [AudioItem] {
         let ids = itemIds
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !ids.isEmpty else { return [] }
 
         let chunkSize = 80
-        var items: [EmbyAudioItem] = []
+        var items: [AudioItem] = []
         var startIndex = ids.startIndex
 
         while startIndex < ids.endIndex {
@@ -243,7 +244,7 @@ struct EmbyClient {
         return items
     }
 
-    func fetchPlaylistSummaries(session embySession: EmbySession) async throws -> [MusicPlaylist] {
+    func fetchPlaylistSummaries(session embySession: ServerSession) async throws -> [MusicPlaylist] {
         try await fetchPlaylistItems(session: embySession)
             .map { item in
                 let count = item.childCount ?? 0
@@ -262,12 +263,12 @@ struct EmbyClient {
     /// playlists that fail are simply left out of the result.
     func fetchPlaylistCoverSongs(
         playlistIds: [String],
-        session embySession: EmbySession,
+        session embySession: ServerSession,
         limit: Int = 4
-    ) async -> [String: [EmbyAudioItem]] {
-        await withTaskGroup(of: (String, [EmbyAudioItem]?).self) { group in
+    ) async -> [String: [AudioItem]] {
+        await withTaskGroup(of: (String, [AudioItem]?).self) { group in
             var pending = playlistIds.makeIterator()
-            @Sendable func fetchCover(_ id: String) async -> (String, [EmbyAudioItem]?) {
+            @Sendable func fetchCover(_ id: String) async -> (String, [AudioItem]?) {
                 let songs = try? await fetchPlaylistSongPage(
                     playlistId: id, startIndex: 0, limit: limit, session: embySession
                 ).items.filter(\.isAudio)
@@ -277,7 +278,7 @@ struct EmbyClient {
                 guard let id = pending.next() else { break }
                 group.addTask { await fetchCover(id) }
             }
-            var covers: [String: [EmbyAudioItem]] = [:]
+            var covers: [String: [AudioItem]] = [:]
             for await (playlistId, songs) in group {
                 if !Task.isCancelled, let id = pending.next() {
                     group.addTask { await fetchCover(id) }
@@ -290,7 +291,7 @@ struct EmbyClient {
         }
     }
 
-    func fetchPlaylistSongs(playlistId: String, session embySession: EmbySession) async throws -> [EmbyAudioItem] {
+    func fetchPlaylistSongs(playlistId: String, session embySession: ServerSession) async throws -> [AudioItem] {
         do {
             return try await fetchPlaylistSongsFromPlaylistEndpoint(playlistId: playlistId, session: embySession)
         } catch {
@@ -306,7 +307,7 @@ struct EmbyClient {
         }
     }
 
-    func fetchMusicFolders(session embySession: EmbySession) async throws -> [MusicFolder] {
+    func fetchMusicFolders(session embySession: ServerSession) async throws -> [MusicFolder] {
         let views = try await fetchViews(session: embySession)
         let musicViews = views.filter(\.isMusicLibrary)
         guard !musicViews.isEmpty else { return [] }
@@ -323,14 +324,14 @@ struct EmbyClient {
         return folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    func fetchFolderSongs(folderId: String, session embySession: EmbySession) async throws -> [EmbyAudioItem] {
+    func fetchFolderSongs(folderId: String, session embySession: ServerSession) async throws -> [AudioItem] {
         let children = try await fetchDirectoryItems(parentId: folderId, session: embySession)
         return uniqueSongs(children.filter { $0.isAudio && !$0.isAudiobookAudio })
     }
 
-    func createPlaylist(name: String, songs: [EmbyAudioItem], resumingId: String? = nil, session embySession: EmbySession) async throws -> MusicPlaylist {
+    func createPlaylist(name: String, songs: [AudioItem], resumingId: String? = nil, session embySession: ServerSession) async throws -> MusicPlaylist {
         let playlistName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !playlistName.isEmpty else { throw EmbyError.invalidPlaylistName }
+        guard !playlistName.isEmpty else { throw ServerError.invalidPlaylistName }
 
         let songIds = songs.map(\.id)
         let playlistId: String
@@ -338,7 +339,7 @@ struct EmbyClient {
         if let resumingId {
             playlistId = resumingId
             let existing = try await fetchPlaylistEntries(playlistId: playlistId, session: embySession)
-            guard songIds.starts(with: existing.map(\.itemId)) else { throw EmbyError.playlistContentsMismatch }
+            guard songIds.starts(with: existing.map(\.itemId)) else { throw ServerError.playlistContentsMismatch }
             savedCount = existing.count
         } else {
             let initialItems = Array(songIds.prefix(80))
@@ -348,7 +349,7 @@ struct EmbyClient {
         do {
             try await addPlaylistItems(playlistId: playlistId, itemIds: Array(songIds.dropFirst(savedCount)), session: embySession)
         } catch {
-            throw EmbyError.incompletePlaylist(id: playlistId, reason: error.localizedDescription)
+            throw ServerError.incompletePlaylist(id: playlistId, reason: error.localizedDescription)
         }
         return MusicPlaylist(
             id: playlistId,
@@ -359,7 +360,7 @@ struct EmbyClient {
         )
     }
 
-    private func createPlaylistRecord(_ playlistName: String, initialItemIds: [String], session embySession: EmbySession) async throws -> String {
+    private func createPlaylistRecord(_ playlistName: String, initialItemIds: [String], session embySession: ServerSession) async throws -> String {
         var queryItems = [
             URLQueryItem(name: "UserId", value: embySession.userId),
             URLQueryItem(name: "Name", value: playlistName),
@@ -372,12 +373,12 @@ struct EmbyClient {
 
         let response: EmbyPlaylistCreationResponse = try await send(request)
         guard let playlistId = response.id, !playlistId.isEmpty else {
-            throw EmbyError.invalidResponse
+            throw ServerError.invalidResponse
         }
         return playlistId
     }
 
-    func replacePlaylistSongs(playlistId: String, songs: [EmbyAudioItem], session embySession: EmbySession) async throws {
+    func replacePlaylistSongs(playlistId: String, songs: [AudioItem], session embySession: ServerSession) async throws {
         let key = "\(embySession.account.id)/\(playlistId)"
         try await PlaylistReplacementGate.shared.run(key: key) {
             let original = try await fetchPlaylistEntries(playlistId: playlistId, session: embySession)
@@ -391,7 +392,7 @@ struct EmbyClient {
                 try await addPlaylistItems(playlistId: playlistId, itemIds: replacementIds, session: embySession)
                 let verified = try await fetchPlaylistEntries(playlistId: playlistId, session: embySession)
                 guard verified.map(\.itemId) == replacementIds else {
-                    throw EmbyError.playlistContentsMismatch
+                    throw ServerError.playlistContentsMismatch
                 }
             } catch {
                 // A rejected response can follow a successful mutation. Re-read the server,
@@ -399,12 +400,12 @@ struct EmbyClient {
                 let restored = await Task.detached {
                     await restorePlaylist(playlistId: playlistId, originalIds: originalIds, session: embySession)
                 }.value
-                throw EmbyError.playlistReplacementFailed(reason: error.localizedDescription, restored: restored)
+                throw ServerError.playlistReplacementFailed(reason: error.localizedDescription, restored: restored)
             }
         }
     }
 
-    private func restorePlaylist(playlistId: String, originalIds: [String], session: EmbySession) async -> Bool {
+    private func restorePlaylist(playlistId: String, originalIds: [String], session: ServerSession) async -> Bool {
         do {
             let current = try await fetchPlaylistEntries(playlistId: playlistId, session: session)
             if current.map(\.itemId) == originalIds { return true }
@@ -420,7 +421,7 @@ struct EmbyClient {
         return verified.map(\.itemId) == originalIds
     }
 
-    func deletePlaylist(playlistId: String, session embySession: EmbySession) async throws {
+    func deletePlaylist(playlistId: String, session embySession: ServerSession) async throws {
         let request = try makeRequest(
             "Items/Delete",
             session: embySession,
@@ -431,13 +432,13 @@ struct EmbyClient {
 
         let playlists = try await fetchPlaylistSummaries(session: embySession)
         guard !playlists.contains(where: { $0.id == playlistId }) else {
-            throw EmbyError.playlistDeleteFailed
+            throw ServerError.playlistDeleteFailed
         }
     }
 
     /// Deletes a song from the Emby library, including its audio file on the server's disk.
     /// Requires the user to have media deletion permission in Emby. Irreversible.
-    func deleteSong(itemId: String, session embySession: EmbySession) async throws {
+    func deleteSong(itemId: String, session embySession: ServerSession) async throws {
         let request = try makeRequest(
             "Items/Delete",
             session: embySession,
@@ -449,19 +450,19 @@ struct EmbyClient {
         // Emby can answer 2xx without deleting (e.g. missing permission); confirm it's gone.
         let remaining = try await fetchItems(itemIds: [itemId], session: embySession)
         guard !remaining.contains(where: { $0.id == itemId }) else {
-            throw EmbyError.songDeleteFailed
+            throw ServerError.songDeleteFailed
         }
     }
 
-    func renamePlaylist(playlistId: String, name: String, session embySession: EmbySession) async throws {
+    func renamePlaylist(playlistId: String, name: String, session embySession: ServerSession) async throws {
         let playlistName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !playlistName.isEmpty else { throw EmbyError.invalidPlaylistName }
+        guard !playlistName.isEmpty else { throw ServerError.invalidPlaylistName }
 
         let itemRequest = try makeRequest("Users/\(embySession.userId)/Items/\(playlistId)", session: embySession)
         let itemData = try await sendData(itemRequest)
 
         guard var item = try JSONSerialization.jsonObject(with: itemData) as? [String: Any] else {
-            throw EmbyError.invalidResponse
+            throw ServerError.invalidResponse
         }
         item["Name"] = playlistName
         item["SortName"] = playlistName
@@ -475,18 +476,18 @@ struct EmbyClient {
     /// Library views barely change, but nearly every fetch starts by listing them (six times in a
     /// single sign-in before this). They're cached per user for a few minutes, and concurrent
     /// callers share one request.
-    private func fetchViews(session embySession: EmbySession) async throws -> [EmbyLibraryView] {
+    private func fetchViews(session embySession: ServerSession) async throws -> [EmbyLibraryView] {
         try await LibraryViewsCache.shared.views(for: viewsCacheKey(embySession)) {
             try await requestViews(session: embySession)
         }
     }
 
-    private func viewsCacheKey(_ embySession: EmbySession) -> String {
+    private func viewsCacheKey(_ embySession: ServerSession) -> String {
         "\(embySession.serverURL.absoluteString)#\(embySession.userId)"
     }
 
     private static func isUnsupportedEndpoint(_ error: Error) -> Bool {
-        switch error as? EmbyError {
+        switch error as? ServerError {
         case .server(let statusCode):
             return [400, 404, 405, 501].contains(statusCode)
         case .decoding:
@@ -501,7 +502,7 @@ struct EmbyClient {
         await LibraryViewsCache.shared.invalidateAll()
     }
 
-    private func requestViews(session embySession: EmbySession) async throws -> [EmbyLibraryView] {
+    private func requestViews(session embySession: ServerSession) async throws -> [EmbyLibraryView] {
         let request = try makeRequest("Users/\(embySession.userId)/Views", session: embySession, query: [
             URLQueryItem(name: "IncludeExternalContent", value: "false")
         ])
@@ -520,11 +521,11 @@ struct EmbyClient {
         in views: [EmbyLibraryView],
         includeItemTypes: String,
         crawls: Bool = true,
-        session embySession: EmbySession
-    ) async throws -> (items: [EmbyAudioItem], skippedCrawl: Bool) {
+        session embySession: ServerSession
+    ) async throws -> (items: [AudioItem], skippedCrawl: Bool) {
         let cacheKey = viewsCacheKey(embySession)
         let knownWithoutAudio = await LibraryViewsCache.shared.viewsWithoutAudio(for: cacheKey)
-        var songs: [EmbyAudioItem] = []
+        var songs: [AudioItem] = []
         var skippedCrawl = false
 
         for view in views {
@@ -579,8 +580,8 @@ struct EmbyClient {
 
     private func fetchAudiobookEpisodes(
         from views: [EmbyLibraryView],
-        session embySession: EmbySession
-    ) async throws -> [EmbyAudioItem] {
+        session embySession: ServerSession
+    ) async throws -> [AudioItem] {
         guard !views.isEmpty else { return [] }
         return try await fetchAudio(in: views, includeItemTypes: "Audio,AudioBook", session: embySession).items
     }
@@ -590,8 +591,8 @@ struct EmbyClient {
     /// that follows sign-in does it, and a nil here keeps that refresh from reusing this result.
     private func fetchAudiobookEpisodesWithoutCrawling(
         from views: [EmbyLibraryView],
-        session embySession: EmbySession
-    ) async throws -> [EmbyAudioItem]? {
+        session embySession: ServerSession
+    ) async throws -> [AudioItem]? {
         guard !views.isEmpty else { return [] }
         let found = try await fetchAudio(
             in: views,
@@ -607,16 +608,16 @@ struct EmbyClient {
     /// requests in a row.
     private func fetchAudioByWalkingFolders(
         from rootId: String,
-        session embySession: EmbySession
-    ) async throws -> [EmbyAudioItem] {
+        session embySession: ServerSession
+    ) async throws -> [AudioItem] {
         let maxDepth = 12
         let maxConcurrentRequests = 4
-        var childrenByFolder: [String: [EmbyAudioItem]] = [:]
+        var childrenByFolder: [String: [AudioItem]] = [:]
         var pending: [(id: String, depth: Int)] = [(id: rootId, depth: 0)]
         var nextPending = 0
         var queued: Set<String> = [rootId]
 
-        try await withThrowingTaskGroup(of: (String, Int, [EmbyAudioItem]).self) { group in
+        try await withThrowingTaskGroup(of: (String, Int, [AudioItem]).self) { group in
             var running = 0
             repeat {
                 while running < maxConcurrentRequests, nextPending < pending.count {
@@ -641,7 +642,7 @@ struct EmbyClient {
 
         // Put back in the order of a sequential depth-first walk, so an unchanged library comes
         // back in the same order however the requests finished.
-        var songs: [EmbyAudioItem] = []
+        var songs: [AudioItem] = []
         var collected: Set<String> = []
         func collect(_ folderId: String) {
             guard collected.insert(folderId).inserted, let children = childrenByFolder[folderId] else { return }
@@ -656,8 +657,8 @@ struct EmbyClient {
 
     private func fetchDirectoryItems(
         parentId: String,
-        session embySession: EmbySession
-    ) async throws -> [EmbyAudioItem] {
+        session embySession: ServerSession
+    ) async throws -> [AudioItem] {
         try await paginate(pageSize: 200) { (startIndex, limit) -> EmbyItemsResponse in
             let request = try makeRequest("Users/\(embySession.userId)/Items", session: embySession, query: [
                 URLQueryItem(name: "ParentId", value: parentId),
@@ -673,11 +674,11 @@ struct EmbyClient {
     }
 
     private func fetchSongs(
-        session embySession: EmbySession,
+        session embySession: ServerSession,
         parentId: String?,
         filterName: String?,
         filterValue: String?
-    ) async throws -> [EmbyAudioItem] {
+    ) async throws -> [AudioItem] {
         let pageLimit = 200
         let maxConcurrentPages = 4
 
@@ -713,8 +714,8 @@ struct EmbyClient {
         // The total is known, so fetch the remaining pages a few at a time instead of one after
         // another, then reassemble them in order.
         let remainingStarts = Array(stride(from: pageLimit, to: totalRecordCount, by: pageLimit))
-        var pages: [Int: [EmbyAudioItem]] = [:]
-        try await withThrowingTaskGroup(of: (Int, [EmbyAudioItem]).self) { group in
+        var pages: [Int: [AudioItem]] = [:]
+        try await withThrowingTaskGroup(of: (Int, [AudioItem]).self) { group in
             var starts = remainingStarts.makeIterator()
             for _ in 0..<maxConcurrentPages {
                 guard let start = starts.next() else { break }
@@ -741,12 +742,12 @@ struct EmbyClient {
 
     private func fetchSongSample(
         from views: [EmbyLibraryView],
-        session embySession: EmbySession,
+        session embySession: ServerSession,
         sortBy: String,
         sortOrder: String,
         limit: Int
-    ) async throws -> [EmbyAudioItem] {
-        var songs: [EmbyAudioItem] = []
+    ) async throws -> [AudioItem] {
+        var songs: [AudioItem] = []
         var lastError: Error?
         let perViewLimit = max(limit, 1)
 
@@ -776,7 +777,7 @@ struct EmbyClient {
         return Array(sortSampleSongs(unique, sortBy: sortBy, sortOrder: sortOrder).prefix(limit))
     }
 
-    private func fetchFavoriteSongs(parentId: String?, session embySession: EmbySession) async throws -> [EmbyAudioItem] {
+    private func fetchFavoriteSongs(parentId: String?, session embySession: ServerSession) async throws -> [AudioItem] {
         try await paginate(pageSize: 200) { (startIndex, limit) in
             try await fetchSongPage(
                 session: embySession,
@@ -795,10 +796,10 @@ struct EmbyClient {
     }
 
     private func sortSampleSongs(
-        _ songs: [EmbyAudioItem],
+        _ songs: [AudioItem],
         sortBy: String,
         sortOrder: String
-    ) -> [EmbyAudioItem] {
+    ) -> [AudioItem] {
         let descending = sortOrder.localizedCaseInsensitiveCompare("Descending") == .orderedSame
 
         switch sortBy.lowercased() {
@@ -825,7 +826,7 @@ struct EmbyClient {
     }
 
     private func fetchSongPage(
-        session embySession: EmbySession,
+        session embySession: ServerSession,
         searchTerm: String? = nil,
         parentId: String?,
         filterName: String?,
@@ -859,7 +860,7 @@ struct EmbyClient {
         return try await send(request)
     }
 
-    private func fetchPlaylistItems(session embySession: EmbySession) async throws -> [EmbyPlaylistItem] {
+    private func fetchPlaylistItems(session embySession: ServerSession) async throws -> [EmbyPlaylistItem] {
         try await paginate(pageSize: 100) { (startIndex, limit) -> EmbyPlaylistItemsResponse in
             let request = try makeRequest("Users/\(embySession.userId)/Items", session: embySession, query: [
                 URLQueryItem(name: "Recursive", value: "true"),
@@ -876,8 +877,8 @@ struct EmbyClient {
 
     private func fetchPlaylistSongsFromPlaylistEndpoint(
         playlistId: String,
-        session embySession: EmbySession
-    ) async throws -> [EmbyAudioItem] {
+        session embySession: ServerSession
+    ) async throws -> [AudioItem] {
         let items = try await paginate(pageSize: 200) { (startIndex, limit) in
             try await fetchPlaylistSongPage(
                 playlistId: playlistId,
@@ -893,7 +894,7 @@ struct EmbyClient {
         playlistId: String,
         startIndex: Int,
         limit: Int,
-        session embySession: EmbySession
+        session embySession: ServerSession
     ) async throws -> EmbyItemsResponse {
         let request = try makeRequest(
             "Playlists/\(playlistId)/Items",
@@ -909,7 +910,7 @@ struct EmbyClient {
         return try await send(request)
     }
 
-    private func fetchPlaylistEntries(playlistId: String, session embySession: EmbySession) async throws -> [EmbyPlaylistEntry] {
+    private func fetchPlaylistEntries(playlistId: String, session embySession: ServerSession) async throws -> [EmbyPlaylistEntry] {
         try await paginate(pageSize: 200) { (startIndex, limit) -> EmbyPlaylistEntriesResponse in
             let request = try makeRequest(
                 "Playlists/\(playlistId)/Items",
@@ -926,7 +927,7 @@ struct EmbyClient {
         }
     }
 
-    private func addPlaylistItems(playlistId: String, itemIds: [String], session embySession: EmbySession) async throws {
+    private func addPlaylistItems(playlistId: String, itemIds: [String], session embySession: ServerSession) async throws {
         for chunk in chunks(from: itemIds, size: 80) {
             let request = try makeRequest(
                 "Playlists/\(playlistId)/Items",
@@ -941,7 +942,7 @@ struct EmbyClient {
         }
     }
 
-    private func removePlaylistItems(playlistId: String, entryIds: [String], session embySession: EmbySession) async throws {
+    private func removePlaylistItems(playlistId: String, entryIds: [String], session embySession: ServerSession) async throws {
         for chunk in chunks(from: entryIds, size: 80) {
             let request = try makeRequest(
                 "Playlists/\(playlistId)/Items",
@@ -958,7 +959,7 @@ struct EmbyClient {
 
     private func editableEntryIds(from entries: [EmbyPlaylistEntry]) throws -> [String] {
         let ids = entries.compactMap(\.playlistItemId)
-        guard ids.count == entries.count else { throw EmbyError.missingPlaylistItemIds }
+        guard ids.count == entries.count else { throw ServerError.missingPlaylistItemIds }
         return ids
     }
 
@@ -975,7 +976,7 @@ struct EmbyClient {
         return result
     }
 
-    private func uniqueSongs(_ songs: [EmbyAudioItem]) -> [EmbyAudioItem] {
+    private func uniqueSongs(_ songs: [AudioItem]) -> [AudioItem] {
         var seen = Set<String>()
         return songs.filter { song in
             seen.insert(song.id).inserted
@@ -984,7 +985,7 @@ struct EmbyClient {
 
     /// Whether playing `item` under `maxBitrate` needs server transcoding. Files already at or
     /// below the limit stream as-is; files with an unknown bitrate are transcoded to be safe.
-    func shouldTranscode(_ item: EmbyAudioItem, maxBitrate: Int) -> Bool {
+    func shouldTranscode(_ item: AudioItem, maxBitrate: Int) -> Bool {
         guard let sourceBitrate = item.sourceBitrate else { return true }
         return sourceBitrate > maxBitrate
     }
@@ -994,20 +995,15 @@ struct EmbyClient {
     /// `localServerURL` (the server's own address on this network) the same URLs on that address
     /// come first, and the session's address follows should the local one stop answering.
     func playbackURLCandidates(
-        for item: EmbyAudioItem,
-        session embySession: EmbySession,
+        for item: AudioItem,
+        session embySession: ServerSession,
         playSessionId requestedPlaySessionId: String? = nil,
         transcodeBitrate: Int? = nil,
         localServerURL: URL? = nil
     ) -> [AuthenticatedURL] {
         let playSessionId = requestedPlaySessionId ?? UUID().uuidString
         let localSession = localServerURL.map { url in
-            EmbySession(
-                serverURL: url,
-                userId: embySession.userId,
-                username: embySession.username,
-                accessToken: embySession.accessToken
-            )
+            embySession.at(url)
         }
 
         var candidates: [AuthenticatedURL?] = []
@@ -1032,18 +1028,12 @@ struct EmbyClient {
         return candidates.compactMap { $0 }.filter { seen.insert($0.url.absoluteString).inserted }
     }
 
-    /// Whether `url` is the transcoding stream from `playbackURLCandidates`, as opposed to the
-    /// original file.
-    static func isTranscodeURL(_ url: URL) -> Bool {
-        url.lastPathComponent == "universal"
-    }
-
     /// The server's own address on the current network, when it answers there; nil otherwise.
     /// The address that last answered for this account is asked first, so coming home takes one
     /// quick request. Otherwise get local addresses through the signed-in server, since Emby
     /// may omit them from anonymous responses. The probes compare server IDs without sending
     /// credentials to the reported addresses.
-    func reachableLocalAddress(for embySession: EmbySession) async -> URL? {
+    func reachableLocalAddress(for embySession: ServerSession) async -> URL? {
         let memory = LocalServerAddressMemory(account: embySession.account)
         if let remembered = memory.load(),
            let answer = try? await serverInfo(at: remembered.address, timeout: 2),
@@ -1089,7 +1079,7 @@ struct EmbyClient {
     /// request: the user's own record, which any signed-in user may read. False when the server
     /// turns the token down (expired, or signed out on the server), nil when it couldn't be
     /// reached or answered something else, which says nothing about the token.
-    func isSessionAuthorized(_ embySession: EmbySession) async -> Bool? {
+    func isSessionAuthorized(_ embySession: ServerSession) async -> Bool? {
         do {
             var request = try makeRequest(
                 "Users/\(embySession.userId)",
@@ -1100,9 +1090,9 @@ struct EmbyClient {
             request.timeoutInterval = 10
             _ = try await sendData(request)
             return true
-        } catch EmbyError.unauthorized {
+        } catch ServerError.unauthorized {
             return false
-        } catch EmbyError.server(let statusCode) where statusCode == 403 {
+        } catch ServerError.server(let statusCode) where statusCode == 403 {
             // Some servers answer a revoked token, or a disabled user, with 403. For the user's
             // own record nothing else would forbid it.
             return false
@@ -1125,7 +1115,7 @@ struct EmbyClient {
         return try await send(request)
     }
 
-    func originalAudioStreamURL(for item: EmbyAudioItem, session embySession: EmbySession) -> AuthenticatedURL? {
+    func originalAudioStreamURL(for item: AudioItem, session embySession: ServerSession) -> AuthenticatedURL? {
         directAudioStreamURL(
             for: item,
             session: embySession,
@@ -1134,10 +1124,10 @@ struct EmbyClient {
     }
 
     func reportPlaybackStarted(
-        item: EmbyAudioItem,
-        session embySession: EmbySession,
+        item: AudioItem,
+        session embySession: ServerSession,
         playSessionId: String,
-        playMethod: EmbyPlaybackReportMethod,
+        playMethod: PlaybackReportMethod,
         position: TimeInterval,
         isPaused: Bool = false
     ) async throws {
@@ -1154,10 +1144,10 @@ struct EmbyClient {
     }
 
     func reportPlaybackProgress(
-        item: EmbyAudioItem,
-        session embySession: EmbySession,
+        item: AudioItem,
+        session embySession: ServerSession,
         playSessionId: String,
-        playMethod: EmbyPlaybackReportMethod,
+        playMethod: PlaybackReportMethod,
         position: TimeInterval,
         isPaused: Bool
     ) async throws {
@@ -1174,10 +1164,10 @@ struct EmbyClient {
     }
 
     func reportPlaybackStopped(
-        item: EmbyAudioItem,
-        session embySession: EmbySession,
+        item: AudioItem,
+        session embySession: ServerSession,
         playSessionId: String,
-        playMethod: EmbyPlaybackReportMethod,
+        playMethod: PlaybackReportMethod,
         position: TimeInterval
     ) async throws {
         try await sendPlaybackReport(
@@ -1195,7 +1185,7 @@ struct EmbyClient {
     /// Ends the transcode running for `playSessionId` on this device, for a stream that was opened
     /// but won't be played (a next track prepared ahead and then dropped). Unlike a stopped report
     /// it leaves the play history alone: nothing was reported as playing.
-    func stopTranscoding(playSessionId: String, session embySession: EmbySession) async throws {
+    func stopTranscoding(playSessionId: String, session embySession: ServerSession) async throws {
         var request = try makeRequest(
             "Videos/ActiveEncodings",
             session: embySession,
@@ -1210,8 +1200,8 @@ struct EmbyClient {
     }
 
     private func directAudioStreamURL(
-        for item: EmbyAudioItem,
-        session embySession: EmbySession,
+        for item: AudioItem,
+        session embySession: ServerSession,
         playSessionId: String
     ) -> AuthenticatedURL? {
         var components = URLComponents(
@@ -1230,8 +1220,8 @@ struct EmbyClient {
     /// handles the HLS playlist natively, including seeking, which Emby serves by restarting
     /// the transcode at the requested segment.
     private func transcodedAudioHLSURL(
-        for item: EmbyAudioItem,
-        session embySession: EmbySession,
+        for item: AudioItem,
+        session embySession: ServerSession,
         playSessionId: String,
         bitrate: Int
     ) -> AuthenticatedURL? {
@@ -1265,7 +1255,7 @@ struct EmbyClient {
         return components?.url.map { authenticatedURL($0, session: embySession) }
     }
 
-    private func downloadURL(for item: EmbyAudioItem, session embySession: EmbySession) -> AuthenticatedURL? {
+    private func downloadURL(for item: AudioItem, session embySession: ServerSession) -> AuthenticatedURL? {
         let components = URLComponents(
             url: embySession.serverURL.appending(path: "Items/\(item.id)/Download"),
             resolvingAgainstBaseURL: false
@@ -1275,10 +1265,10 @@ struct EmbyClient {
 
     private func sendPlaybackReport(
         path: String,
-        item: EmbyAudioItem,
-        session embySession: EmbySession,
+        item: AudioItem,
+        session embySession: ServerSession,
         playSessionId: String,
-        playMethod: EmbyPlaybackReportMethod,
+        playMethod: PlaybackReportMethod,
         position: TimeInterval,
         isPaused: Bool,
         includeStartFields: Bool
@@ -1309,7 +1299,7 @@ struct EmbyClient {
         try await sendEmpty(request)
     }
 
-    func imageURL(for item: EmbyAudioItem, session embySession: EmbySession, size: Int = 600) -> AuthenticatedURL? {
+    func imageURL(for item: AudioItem, session embySession: ServerSession, size: Int = 600) -> AuthenticatedURL? {
         if let netease = item.netease {
             return netease.artworkURL(size: size)
         }
@@ -1350,7 +1340,7 @@ struct EmbyClient {
         }
     }
 
-    private func authenticatedURL(_ url: URL, session embySession: EmbySession) -> AuthenticatedURL {
+    private func authenticatedURL(_ url: URL, session embySession: ServerSession) -> AuthenticatedURL {
         AuthenticatedURL(
             url: url,
             httpHeaders: [
@@ -1376,7 +1366,7 @@ struct EmbyClient {
             let encodedQuery = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             components?.percentEncodedQuery = encodedQuery
         }
-        guard let url = components?.url else { throw EmbyError.invalidURL }
+        guard let url = components?.url else { throw ServerError.invalidURL }
 
         var request = URLRequest(url: url, cachePolicy: cachePolicy)
         request.httpMethod = method
@@ -1386,7 +1376,7 @@ struct EmbyClient {
 
     private func makeRequest(
         _ path: String,
-        session embySession: EmbySession,
+        session embySession: ServerSession,
         query: [URLQueryItem] = [],
         method: String = "GET",
         cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
@@ -1424,15 +1414,15 @@ struct EmbyClient {
         do {
             return try jsonDecoder.decode(T.self, from: data)
         } catch {
-            throw EmbyError.decoding(error.localizedDescription)
+            throw ServerError.decoding(error.localizedDescription)
         }
     }
 
     private func sendData(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else { throw EmbyError.invalidResponse }
+        guard let httpResponse = response as? HTTPURLResponse else { throw ServerError.invalidResponse }
         guard (200..<300).contains(httpResponse.statusCode) else {
-            throw EmbyError(statusCode: httpResponse.statusCode)
+            throw ServerError(statusCode: httpResponse.statusCode)
         }
         return data
     }
@@ -1451,14 +1441,14 @@ struct EmbyClient {
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil else {
-            throw EmbyError.invalidURL
+            throw ServerError.invalidURL
         }
         components.scheme = scheme
         components.host = host.lowercased()
         if components.path == "" {
             components.path = "/"
         }
-        guard let url = components.url else { throw EmbyError.invalidURL }
+        guard let url = components.url else { throw ServerError.invalidURL }
         return url
     }
 
@@ -1590,7 +1580,7 @@ private actor LibraryViewsCache {
 private struct LocalServerAddressMemory {
     private let key: String
 
-    init(account: EmbyAccountStorage) {
+    init(account: AccountStorage) {
         key = "LocalServerAddress.\(account.id)"
     }
 
@@ -1611,13 +1601,13 @@ private actor PlaylistReplacementGate {
     private var active: Set<String> = []
 
     func run(key: String, operation: @Sendable () async throws -> Void) async throws {
-        guard active.insert(key).inserted else { throw EmbyError.playlistBusy }
+        guard active.insert(key).inserted else { throw ServerError.playlistBusy }
         defer { active.remove(key) }
         try await operation()
     }
 }
 
-enum EmbyError: LocalizedError {
+enum ServerError: LocalizedError {
     case invalidURL
     case invalidResponse
     /// The server turned the session's token down (HTTP 401): it expired, or the session was
@@ -1636,6 +1626,8 @@ enum EmbyError: LocalizedError {
     case incompletePlaylist(id: String, reason: String)
     case playlistReplacementFailed(reason: String, restored: Bool)
     case songDeleteFailed
+    /// The server understood the request and turned it down.
+    case rejected(String)
 
     /// The error for a response with a status outside 2xx. 403 stays a plain server error: Emby
     /// also answers it for things this user may not do, such as deleting.
@@ -1650,13 +1642,13 @@ enum EmbyError: LocalizedError {
         case .invalidResponse:
             return "服务器响应无效。"
         case .unauthorized:
-            return "Emby 登录已过期，请重新登录。"
+            return "登录已过期，请重新登录。"
         case .invalidCredentials:
             return "用户名或密码错误。"
         case .server(let statusCode):
-            return "Emby 请求失败，状态码 \(statusCode)。"
+            return "服务器请求失败，状态码 \(statusCode)。"
         case .decoding(let message):
-            return "Emby 返回的数据无法解析：\(message)"
+            return "服务器返回的数据无法解析：\(message)"
         case .noPlayableLibrary(let libraries):
             if libraries.isEmpty {
                 return "当前 Emby 用户没有可见媒体库。"
@@ -1665,26 +1657,28 @@ enum EmbyError: LocalizedError {
         case .invalidPlaylistName:
             return "歌单名称不能为空。"
         case .missingPlaylistItemIds:
-            return "Emby 未返回可编辑的歌单条目标识，无法编辑该歌单。"
+            return "服务器未返回可编辑的歌单条目标识，无法编辑该歌单。"
         case .playlistDeleteFailed:
             return "Emby 已响应删除请求，但歌单仍然存在，请检查当前用户是否有删除该歌单的权限。"
         case .playlistBusy:
             return "此歌单正在更新，请稍后再试。"
         case .playlistContentsMismatch:
-            return "Emby 返回的歌单曲目或顺序与保存内容不一致。"
+            return "服务器返回的歌单曲目或顺序与保存内容不一致。"
         case let .incompletePlaylist(_, reason):
             return "歌单已创建，部分歌曲尚未确认写入。请重试以继续。\(reason)"
         case let .playlistReplacementFailed(reason, restored):
             return restored
                 ? "覆盖失败，已核对原歌单曲目和顺序均已恢复。\n\(reason)"
-                : "覆盖失败，无法确认原歌单已恢复。请检查 Emby 上的歌单内容。\n\(reason)"
+                : "覆盖失败，无法确认原歌单已恢复。请检查服务器上的歌单内容。\n\(reason)"
         case .songDeleteFailed:
             return "Emby 已响应删除请求，但歌曲仍然存在，请检查当前用户是否有删除媒体的权限。"
+        case .rejected(let message):
+            return message
         }
     }
 }
 
-enum EmbyPlaybackReportMethod: String, Sendable {
+enum PlaybackReportMethod: String, Sendable {
     case directStream = "DirectStream"
     case transcode = "Transcode"
 }

@@ -16,7 +16,7 @@ final class NowPlayingCoordinator: @unchecked Sendable {
     /// Call on state changes only (track, play/pause, seek, artwork). Between updates the system
     /// advances the elapsed time itself from the playback rate.
     func update(
-        song: EmbyAudioItem,
+        song: AudioItem,
         elapsed: TimeInterval,
         duration: TimeInterval,
         isPlaying: Bool,

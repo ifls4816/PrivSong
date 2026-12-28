@@ -326,7 +326,7 @@ extension PlayerController {
         shouldResumeAfterInterruption = resumesAfterInterruption
     }
 
-    func loadArtwork(for song: EmbyAudioItem, session: EmbySession) {
+    func loadArtwork(for song: AudioItem, session: ServerSession) {
         artworkTask?.cancel()
         currentArtwork = nil
 

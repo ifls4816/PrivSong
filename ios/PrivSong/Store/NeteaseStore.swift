@@ -8,7 +8,7 @@ import Security
 @Observable
 final class NeteaseStore {
     struct SourceState: Equatable {
-        var songs: [EmbyAudioItem] = []
+        var songs: [AudioItem] = []
         var isLoading = false
         var hasLoaded = false
         var errorMessage: String?
@@ -33,14 +33,14 @@ final class NeteaseStore {
     /// request that left before the answer is still out, so that request's result can be corrected.
     private struct LikeChange {
         /// The song as 我喜欢的 lists it.
-        let song: EmbyAudioItem
+        let song: AudioItem
         let liked: Bool
         /// `likeClock` when the change was made; changes are re-applied in this order.
         let madeAt: Int
         /// `likeClock` when NetEase accepted the change; nil while it's pending.
         var acceptedAt: Int?
         /// Where the song sat in 我喜欢的 before the change, so a refused change can put it back.
-        var previousEntry: (index: Int, song: EmbyAudioItem)?
+        var previousEntry: (index: Int, song: AudioItem)?
     }
 
     private(set) var isSignedIn = false
@@ -50,9 +50,9 @@ final class NeteaseStore {
     /// Song IDs in the account's "我喜欢的音乐". Nil until loaded.
     private(set) var likedSongIds: Set<String>?
     /// 「VIP 歌曲用 Emby 音源」: 我喜欢的 plays its VIP songs from the Emby library (`songList(for:)`).
-    var playsVIPLikesFromEmby = false {
+    var playsVIPLikesFromLibrary = false {
         didSet {
-            defaults.set(playsVIPLikesFromEmby, forKey: Self.vipLikesFromEmbyKey)
+            defaults.set(playsVIPLikesFromLibrary, forKey: Self.vipLikesFromEmbyKey)
             buildLibraryMatcherIfNeeded()
             resolveLikedList()
         }
@@ -82,7 +82,7 @@ final class NeteaseStore {
     @ObservationIgnored private var likedIdsRequestClock: Int?
 
     /// The Emby library 我喜欢的 is matched against, from `updateLibrary`.
-    @ObservationIgnored private var librarySongs: [EmbyAudioItem] = []
+    @ObservationIgnored private var librarySongs: [AudioItem] = []
     /// `AppStore`'s version of `librarySongs`; nil before the first library arrives.
     @ObservationIgnored private var libraryVersion: Int?
     @ObservationIgnored private var deletedLibrarySongIds: Set<String> = []
@@ -127,7 +127,7 @@ final class NeteaseStore {
         if isSignedIn {
             profile = Self.loadCachedProfile(from: defaults)
         }
-        playsVIPLikesFromEmby = defaults.bool(forKey: Self.vipLikesFromEmbyKey)
+        playsVIPLikesFromLibrary = defaults.bool(forKey: Self.vipLikesFromEmbyKey)
     }
 
     func state(for source: NeteaseSource) -> SourceState {
@@ -279,7 +279,7 @@ final class NeteaseStore {
         do {
             let loaded = try await loadSongs(source, context: context)
             var songs = Self.songList(loaded, source: source)
-            if source == .likes, playsVIPLikesFromEmby {
+            if source == .likes, playsVIPLikesFromLibrary {
                 // Before the list shows, so its VIP songs don't flash as unavailable.
                 await cacheMatchKeys(for: songs)
             }
@@ -434,17 +434,17 @@ final class NeteaseStore {
         return liked?.id
     }
 
-    nonisolated static func songList(_ songs: [NeteaseSongDTO], source: NeteaseSource) -> [EmbyAudioItem] {
+    nonisolated static func songList(_ songs: [NeteaseSongDTO], source: NeteaseSource) -> [AudioItem] {
         var seen = Set<Int64>()
         return songs.compactMap { song in
             guard seen.insert(song.id).inserted else { return nil }
-            return EmbyAudioItem(netease: song, source: source)
+            return AudioItem(netease: song, source: source)
         }
     }
 
     // MARK: Likes
 
-    func isLiked(_ song: EmbyAudioItem) -> Bool {
+    func isLiked(_ song: AudioItem) -> Bool {
         guard let songId = song.netease?.songId else { return false }
         // Changes made here come first: until the liked IDs load, they're all that's known.
         return likeChanges[songId]?.liked ?? likedSongIds?.contains(songId) ?? false
@@ -486,7 +486,7 @@ final class NeteaseStore {
     }
 
     /// Likes or unlikes the song on NetEase. Returns an error message when NetEase refused.
-    func toggleLike(_ song: EmbyAudioItem) async -> String? {
+    func toggleLike(_ song: AudioItem) async -> String? {
         guard let track = song.netease, let context else { return "请先登录云音乐。" }
         let songId = track.songId
         let earlier = likeChanges[songId]
@@ -555,8 +555,8 @@ final class NeteaseStore {
     private static func apply(
         _ change: LikeChange,
         songId: String,
-        to songs: inout [EmbyAudioItem]
-    ) -> (index: Int, song: EmbyAudioItem)? {
+        to songs: inout [AudioItem]
+    ) -> (index: Int, song: AudioItem)? {
         let index = songs.firstIndex { $0.netease?.songId == songId }
         let previous = index.map { (index: $0, song: songs[$0]) }
         songs.removeAll { $0.netease?.songId == songId }
@@ -576,7 +576,7 @@ final class NeteaseStore {
     }
 
     /// 我喜欢的 as NetEase sent it, with the changes it may have missed applied on top.
-    private func reapplyLikeChanges(since: Int, to songs: [EmbyAudioItem]) -> [EmbyAudioItem] {
+    private func reapplyLikeChanges(since: Int, to songs: [AudioItem]) -> [AudioItem] {
         var songs = songs
         for (songId, change) in likeChangesMissed(since: since) {
             let previousEntry = Self.apply(change, songId: songId, to: &songs)
@@ -621,7 +621,7 @@ final class NeteaseStore {
     /// songs from the Emby library, and those the library doesn't have can't be played. Cheap:
     /// 我喜欢的 is resolved when something it depends on changes, not here.
     func songList(for source: NeteaseSource) -> NeteaseSongList {
-        guard source == .likes, playsVIPLikesFromEmby else {
+        guard source == .likes, playsVIPLikesFromLibrary else {
             return NeteaseSongList(songs: state(for: source).songs)
         }
         return likedSongList
@@ -631,7 +631,7 @@ final class NeteaseStore {
     /// applied or cleared and whenever its deleted songs change. `version` changes only when the
     /// songs' metadata did: a refresh that brings new play counts alone keeps the matcher, and
     /// the main actor never compares two whole libraries to find out.
-    func updateLibrary(_ songs: [EmbyAudioItem], version: Int, deletedSongIds: Set<String>) {
+    func updateLibrary(_ songs: [AudioItem], version: Int, deletedSongIds: Set<String>) {
         let deletedChanged = deletedSongIds != deletedLibrarySongIds
         deletedLibrarySongIds = deletedSongIds
         if version != libraryVersion {
@@ -648,7 +648,7 @@ final class NeteaseStore {
     /// Builds the matcher for `librarySongs` off the main actor, while 「VIP 歌曲用 Emby 音源」 is
     /// on. A build that a newer library superseded is cancelled and never lands.
     private func buildLibraryMatcherIfNeeded() {
-        guard playsVIPLikesFromEmby, !isLibraryMatcherCurrent else { return }
+        guard playsVIPLikesFromLibrary, !isLibraryMatcherCurrent else { return }
         isLibraryMatcherCurrent = true
         libraryMatcherTask?.cancel()
         libraryMatcherGeneration += 1
@@ -677,7 +677,7 @@ final class NeteaseStore {
     /// Resolves 我喜欢的 into `likedSongList`. Lookups only: the matcher and the songs' match keys
     /// are worked out off the main actor, and until they are, VIP songs count as unavailable.
     private func resolveLikedList() {
-        guard playsVIPLikesFromEmby else { return }
+        guard playsVIPLikesFromLibrary else { return }
         let songs = state(for: .likes).songs
         let missing = songs.filter { $0.netease?.isVIP == true && likedSongKeys[$0.id] == nil }
         if missing.count > Self.inlineKeyLimit {
@@ -697,7 +697,7 @@ final class NeteaseStore {
     }
 
     /// Works out, off the main actor, the match keys of the VIP songs among `songs` not seen before.
-    private func cacheMatchKeys(for songs: [EmbyAudioItem]) async {
+    private func cacheMatchKeys(for songs: [AudioItem]) async {
         let missing = songs.filter { $0.netease?.isVIP == true && likedSongKeys[$0.id] == nil }
         guard !missing.isEmpty else { return }
         let generation = self.generation
@@ -730,7 +730,7 @@ final class NeteaseStore {
     ///
     /// Asks for `NeteaseStreamLevel.preferred`. Should NetEase answer with only a clip or nothing
     /// there, 标准 is tried too, in case a scene grants the full song only at that quality.
-    func playback(for song: EmbyAudioItem) async throws -> NeteasePlayback {
+    func playback(for song: AudioItem) async throws -> NeteasePlayback {
         guard let track = song.netease else { return .unavailable }
         guard let context else { throw NeteaseError.notSignedIn }
         let songDurationMs = Int64(song.duration * 1000)
@@ -753,7 +753,7 @@ final class NeteaseStore {
         }
     }
 
-    func lyrics(for song: EmbyAudioItem) async -> String? {
+    func lyrics(for song: AudioItem) async -> String? {
         guard let songId = song.netease?.songId, let context else { return nil }
         do {
             return try await client.lyrics(songId: songId, context: context)
@@ -855,10 +855,10 @@ final class NeteaseStore {
     }
 }
 
-extension EmbyAudioItem {
+extension AudioItem {
     /// The same NetEase song as listed under another entry point, which changes the scene
     /// its stream is requested under.
-    func withNeteaseSource(_ source: NeteaseSource) -> EmbyAudioItem {
+    func withNeteaseSource(_ source: NeteaseSource) -> AudioItem {
         guard let netease, netease.source != source else { return self }
         var copy = self
         copy.netease = NeteaseTrack(
@@ -920,14 +920,14 @@ struct NeteaseVaultError: LocalizedError {
 /// A NetEase list ready to show: `songs` in order, with `unavailableIds` marking the rows that
 /// can't be played and `libraryIds` the songs swapped in from the Emby library.
 struct NeteaseSongList {
-    private(set) var songs: [EmbyAudioItem]
+    private(set) var songs: [AudioItem]
     private(set) var unavailableIds: Set<String> = []
     private(set) var libraryIds: Set<String> = []
     /// What plays when the list is played: everything but the unavailable songs.
-    private(set) var playableSongs: [EmbyAudioItem]
+    private(set) var playableSongs: [AudioItem]
 
     /// The songs as they are, all playable.
-    init(songs: [EmbyAudioItem]) {
+    init(songs: [AudioItem]) {
         self.songs = songs
         playableSongs = songs
     }
@@ -936,11 +936,11 @@ struct NeteaseSongList {
     /// `librarySong` has none; other songs are left alone. A library song two NetEase songs match
     /// is listed once, and `excluded` songs (deleted from the server) count as missing.
     init(
-        resolving songs: [EmbyAudioItem],
+        resolving songs: [AudioItem],
         excluding excluded: Set<String>,
-        librarySong: (EmbyAudioItem) -> EmbyAudioItem?
+        librarySong: (AudioItem) -> AudioItem?
     ) {
-        var list: [EmbyAudioItem] = []
+        var list: [AudioItem] = []
         var unavailableIds = Set<String>()
         var libraryIds = Set<String>()
         var listedIds = Set<String>()
@@ -982,7 +982,7 @@ struct NeteaseLibraryMatcher: Sendable {
         let baseTitle: String
         let artists: Set<String>
 
-        init(_ song: EmbyAudioItem) {
+        init(_ song: AudioItem) {
             title = NeteaseLibraryMatcher.key(song.name)
             let base = NeteaseLibraryMatcher.withoutBrackets(song.name)
             baseTitle = base == song.name ? title : NeteaseLibraryMatcher.key(base)
@@ -991,7 +991,7 @@ struct NeteaseLibraryMatcher: Sendable {
     }
 
     private struct Candidate: Sendable {
-        let song: EmbyAudioItem
+        let song: AudioItem
         let artists: Set<String>
     }
 
@@ -999,7 +999,7 @@ struct NeteaseLibraryMatcher: Sendable {
     private var byBaseTitle: [String: [Candidate]] = [:]
 
     /// Stops early once its task is cancelled: a newer library replaced it, so it's dropped anyway.
-    init(library: [EmbyAudioItem]) {
+    init(library: [AudioItem]) {
         for song in library where song.netease == nil && !song.isAudiobookAudio {
             if Task.isCancelled { break }
             let keys = SongKeys(song)
@@ -1013,16 +1013,16 @@ struct NeteaseLibraryMatcher: Sendable {
     }
 
     /// The library's copy of a NetEase song, or nil when the library doesn't have it.
-    func librarySong(for keys: SongKeys) -> EmbyAudioItem? {
+    func librarySong(for keys: SongKeys) -> AudioItem? {
         Self.match(byTitle[keys.title], keys) ?? Self.match(byBaseTitle[keys.baseTitle], keys)
     }
 
     /// `NeteaseSongList(resolving:)` with this library, working out each song's keys on the spot.
-    func resolve(_ songs: [EmbyAudioItem], excluding excluded: Set<String> = []) -> NeteaseSongList {
+    func resolve(_ songs: [AudioItem], excluding excluded: Set<String> = []) -> NeteaseSongList {
         NeteaseSongList(resolving: songs, excluding: excluded) { librarySong(for: SongKeys($0)) }
     }
 
-    private static func match(_ candidates: [Candidate]?, _ keys: SongKeys) -> EmbyAudioItem? {
+    private static func match(_ candidates: [Candidate]?, _ keys: SongKeys) -> AudioItem? {
         guard let candidates else { return nil }
         if let match = candidates.first(where: { sharesArtist($0.artists, keys.artists) }) {
             return match.song

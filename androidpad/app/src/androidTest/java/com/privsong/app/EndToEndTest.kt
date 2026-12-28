@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -109,7 +110,7 @@ class EndToEndTest {
         fillSignIn(ServerKind.FNOS, "wrong")
         waitForText("用户名或密码错误")
         compose.onNode(hasSetTextAction() and hasText("密码")).performTextReplacement("demo-pass")
-        compose.onNode(hasText("登录") and hasClickAction()).performClick()
+        compose.onNode(hasText("登录") and hasClickAction()).performScrollTo().performClick()
         waitForText("每日推荐")
         URL("$server/__mock__/expire").readText()
         compose.runOnUiThread { app.repository.refresh() }
@@ -125,7 +126,7 @@ class EndToEndTest {
         compose.onNode(hasSetTextAction() and hasText("用户")).performTextReplacement("demo")
         compose.onNode(hasSetTextAction() and hasText("密码")).performTextInput(password)
         if (kind == ServerKind.FNOS) screenshot("sign-in")
-        compose.onNode(hasText("登录") and hasClickAction()).performClick()
+        compose.onNode(hasText("登录") and hasClickAction()).performScrollTo().performClick()
     }
 
     private fun signIn(kind: ServerKind) {
