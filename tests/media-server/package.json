@@ -1,0 +1,7 @@
+{
+  "name": "privsong-media-server",
+  "private": true,
+  "type": "module",
+  "description": "Mock fnOS music service and Emby server for PrivSong's tests. No dependencies.",
+  "scripts": { "start": "node server.mjs", "test": "node --test" }
+}
