@@ -291,9 +291,51 @@ jobs:
           retention-days: 2
           compression-level: 0
 
+  web:
+    needs: version
+    outputs:
+      artifact: ${{ steps.stage.outputs.artifact-id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      # Types, lint and unit tests.
+      - run: npm run check
+
+      - run: npm run build
+
+      # Runs with Node alone: everything the gateway needs is in dist.
+      - name: Pack
+        run: tar -czf ../privsong-web.tar.gz --transform 's,^,privsong-web/,' dist package.json README.md
+
+      - name: Stage web
+        id: stage
+        uses: actions/upload-artifact@v7
+        with:
+          name: stage-web
+          path: privsong-web.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 2
+          compression-level: 0
+
   bundle:
     name: Bundle all platforms
-    needs: [version, android, ios, appletv, windows]
+    needs: [version, android, ios, appletv, windows, web]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -315,7 +357,9 @@ jobs:
           mv staging/PrivSong-unsigned.ipa "packages/PrivSong-ios-$suffix-unsigned.ipa"
           mv staging/PrivSongTV-unsigned.ipa "packages/PrivSong-appletv-$suffix-unsigned.ipa"
           mv "staging/$setup" staging/PrivSong.exe packages/
+          mv staging/privsong-web.tar.gz "packages/PrivSong-web-$suffix.tar.gz"
           for file in packages/*; do test -s "$file"; done
+          tar -tzf packages/*.tar.gz > /dev/null
           for file in packages/*.ipa packages/*.apk; do unzip -tq "$file"; done
       - name: Upload one download for all platforms
         uses: actions/upload-artifact@v7
@@ -351,7 +395,7 @@ jobs:
           tag="v$VERSION-$BUILD"
           title="PrivSong $VERSION ($BUILD)"
           files=(packages/*)
-          test "${#files[@]}" -eq 5
+          test "${#files[@]}" -eq 6
           for file in "${files[@]}"; do test -s "$file"; done
           # A published tag belongs to one commit. Never mix binaries across commits.
           if gh release view "$tag" --json isDraft,targetCommitish > release.json; then
@@ -374,6 +418,7 @@ jobs:
           - Android：APK 使用调试签名，覆盖安装需要签名一致。
           - iOS、Apple TV：IPA 未签名，安装前需要自行签名。
           - Windows x64：setup.exe 为安装版，PrivSong.exe 为便携版，均未签名。
+          - Web：解压后用 Node 22 运行 \`npm start\`。
           EOF
             gh release create "$tag" "${files[@]}" --draft --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
           fi
@@ -381,7 +426,7 @@ jobs:
 
   cleanup:
     name: Remove intermediate packages
-    needs: [android, ios, appletv, windows, bundle]
+    needs: [android, ios, appletv, windows, web, bundle]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -390,7 +435,7 @@ jobs:
       - name: Keep the combined archive and diagnostic reports
         env:
           GH_TOKEN: ${{ github.token }}
-          IDS: ${{ needs.android.outputs.artifact }} ${{ needs.ios.outputs.artifact }} ${{ needs.appletv.outputs.artifact }} ${{ needs.windows.outputs.artifact }}
+          IDS: ${{ needs.android.outputs.artifact }} ${{ needs.ios.outputs.artifact }} ${{ needs.appletv.outputs.artifact }} ${{ needs.windows.outputs.artifact }} ${{ needs.web.outputs.artifact }}
         run: |
           for id in $IDS; do
             [[ "$id" =~ ^[0-9]+$ ]] || exit 1

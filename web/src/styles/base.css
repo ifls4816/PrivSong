@@ -1,0 +1,63 @@
+/* Colours follow the Android client's Theme.kt, so the two look like one app. */
+:root {
+  color-scheme: light dark;
+  --accent: #ff1c2e;
+  /* Dark enough for small white text on it. */
+  --accent-fill: #e0162a;
+  --accent-text: light-dark(#c60f26, #ff6b78);
+  --accent-tint: light-dark(rgb(255 28 46 / 9%), rgb(255 80 95 / 16%));
+  --background: light-dark(#ffffff, #111114);
+  --chrome: light-dark(#f6f6f8, #17171b);
+  --raised: light-dark(#ffffff, #232328);
+  --container: light-dark(#f4f4f7, #1b1b20);
+  --container-high: light-dark(#ececf0, #26262c);
+  --hover: light-dark(rgb(20 20 30 / 5%), rgb(255 255 255 / 7%));
+  --press: light-dark(rgb(20 20 30 / 9%), rgb(255 255 255 / 12%));
+  --text: light-dark(#17171a, #f2f2f5);
+  --muted: light-dark(#66666f, #a0a0aa);
+  --line: light-dark(#e6e6eb, #2a2a31);
+  --track: light-dark(#d9d9e0, #3a3a43);
+  --shadow: 0 10px 36px light-dark(rgb(20 20 40 / 18%), rgb(0 0 0 / 55%));
+  --cover-shadow: 0 5px 16px light-dark(rgb(20 20 40 / 12%), rgb(0 0 0 / 35%));
+  --radius: 10px;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
+  color: var(--text);
+  background: var(--background);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+*, ::before, ::after { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { margin: 0; overflow: hidden; overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+h2 { font-size: 19px; font-weight: 700; line-height: 1.3; }
+a { color: inherit; text-decoration: none; }
+img { display: block; }
+button, input { font: inherit; color: inherit; }
+button { margin: 0; padding: 0; border: 0; background: none; text-align: inherit; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+button:disabled { cursor: default; }
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.icon { display: block; flex: none; }
+.ellipsis { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muted { color: var(--muted); }
+/* Only for screen readers. */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.small { font-size: 13px; }
+.error { color: var(--accent-text); }
+
+/* Thin, and only as visible as it needs to be. */
+* { scrollbar-width: thin; scrollbar-color: light-dark(rgb(20 20 30 / 22%), rgb(255 255 255 / 20%)) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}

@@ -1,0 +1,25 @@
+# docker compose up -d --build, then open http://<this machine>:5180
+services:
+  privsong:
+    build: .
+    image: privsong-web
+    restart: unless-stopped
+    ports:
+      - "${PRIVSONG_PORT:-5180}:5180"
+    environment:
+      # Pins the gateway to one server, which sign-in then no longer asks for. For fnOS on this same
+      # machine: http://host.docker.internal:5666
+      PRIVSONG_SERVER: ${PRIVSONG_SERVER:-}
+      # fnos or emby
+      PRIVSONG_SERVER_KIND: ${PRIVSONG_SERVER_KIND:-fnos}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

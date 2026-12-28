@@ -1,0 +1,76 @@
+.app {
+  display: grid;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  height: 100dvh;
+  grid-template: 'sidebar content queue' minmax(0, 1fr) 'bar bar bar' auto / 232px minmax(0, 1fr) auto;
+}
+
+.content { grid-area: content; position: relative; overflow: hidden auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.content:focus-visible { outline: none; }
+.content-page { min-height: 100%; animation: page-in 0.22s ease-out; }
+@keyframes page-in { from { opacity: 0; } }
+@keyframes title-in { from { opacity: 0; } to { opacity: 1; } }
+
+.page { max-width: 1680px; margin: 0 auto; padding: 0 32px 40px; }
+.page-header { display: flex; align-items: center; gap: 8px; min-height: 76px; padding-top: 12px; }
+.page-header > .icon-button:first-child { margin-left: -8px; }
+.page-header h1 { flex: 1; min-width: 0; }
+.page-header[data-quiet] { min-height: 60px; }
+.page-quiet-title { opacity: 0; }
+.page-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+
+.starting { display: grid; place-items: center; height: 100dvh; }
+
+/* ---- Sidebar ---- */
+
+.sidebar { grid-area: sidebar; display: flex; flex-direction: column; gap: 2px; min-height: 0; padding: 16px 12px 12px; background: var(--chrome); border-right: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; font-size: 18px; font-weight: 700; }
+.sidebar h2 { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin-top: 14px; padding: 0 2px 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.sidebar h2 .icon-button { width: 28px; height: 28px; }
+.nav-item { display: flex; align-items: center; gap: 12px; flex: none; min-height: 36px; padding: 0 10px; border-radius: 8px; font-weight: 500; transition: background 0.12s; }
+.nav-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item > .icon { color: var(--muted); }
+.nav-item:hover { background: var(--hover); }
+.nav-item[aria-current] { background: var(--accent-tint); color: var(--accent-text); }
+.nav-item[aria-current] > .icon { color: inherit; }
+.nav-playlists { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.nav-scroll { overflow: hidden auto; margin: 0 -12px; padding: 2px 12px; }
+.nav-playlists .nav-item { min-height: 32px; font-weight: 400; }
+
+/* ---- Queue beside the pages ---- */
+
+.queue-drawer { grid-area: queue; width: 340px; min-height: 0; border-left: 1px solid var(--line); background: var(--chrome); animation: drawer-in 0.24s var(--ease); }
+@keyframes drawer-in { from { opacity: 0; transform: translateX(24px); } }
+
+/* A narrow window keeps only the icons of the sidebar, and the queue lies over the page. */
+@media (max-width: 959px) {
+  .app { grid-template-columns: 68px minmax(0, 1fr) 0; }
+  .sidebar { align-items: center; padding-inline: 8px; overflow: hidden auto; }
+  .sidebar :is(h2, .brand span, .nav-item > span, .nav-playlists) { display: none; }
+  .brand { padding-inline: 0; }
+  .nav-item { justify-content: center; width: 48px; min-height: 44px; }
+  .sidebar .nav-item:last-child { margin-top: auto; }
+  .page { padding-inline: 24px; }
+  .queue-drawer { position: absolute; z-index: 5; inset: 0 0 auto auto; height: calc(100dvh - 81px); box-shadow: var(--shadow); }
+}
+
+/* ---- Phones: keep in step with usePhone in ui/hooks.ts ---- */
+
+@media (max-width: 719px) {
+  .app { grid-template: 'content' minmax(0, 1fr) / minmax(0, 1fr); }
+  .content { scrollbar-gutter: auto; scroll-padding-top: 60px; }
+  .page { padding: 0 16px calc(150px + env(safe-area-inset-bottom)); }
+  .page-header { position: sticky; z-index: 3; top: 0; min-height: 60px; margin: 0 -16px; padding: calc(6px + env(safe-area-inset-top)) 16px 6px; background: color-mix(in srgb, var(--background) 86%, transparent); backdrop-filter: blur(20px) saturate(1.6); }
+  h1 { font-size: 24px; }
+
+  /* The name of an album moves up into the bar once the large one has scrolled away. */
+  @supports (animation-timeline: scroll()) {
+    .page-quiet-title { flex: 1; font-size: 17px; font-weight: 600; animation: title-in linear both; animation-timeline: scroll(nearest); animation-range: 300px 340px; }
+  }
+
+  .bottom { position: fixed; z-index: 4; inset: auto 0 0; }
+  .tab-bar { display: flex; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--chrome) 84%, transparent); backdrop-filter: blur(24px) saturate(1.8); border-top: 1px solid var(--line); }
+  .tab-bar .nav-item { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: 50px; padding: 0; font-size: 11px; color: var(--muted); }
+  .tab-bar .nav-item:hover { background: none; }
+  .tab-bar .nav-item[aria-current] { background: none; color: var(--accent-text); }
+}
