@@ -12,16 +12,16 @@ pub fn is_liked(song: &Song, cx: &App) -> bool {
     if song.netease.is_some() { app(cx).netease.read(cx).is_liked(song) } else { app(cx).library.read(cx).is_favorite(song) }
 }
 
-/// Emby favorites and NetEase hearts, whichever each song has.
+/// The server's favorites and NetEase hearts, whichever each song has.
 pub fn set_liked(songs: &[Song], liked: bool, cx: &mut App) {
     let state = app(cx).clone();
-    let (netease, emby): (Vec<Song>, Vec<Song>) =
+    let (netease, own): (Vec<Song>, Vec<Song>) =
         songs.iter().filter(|song| is_liked(song, cx) != liked).cloned().partition(|song| song.netease.is_some());
     state.netease.update(cx, |store, cx| netease.iter().for_each(|song| store.toggle_like(song, cx)));
-    if emby.is_empty() {
+    if own.is_empty() {
         return;
     }
-    let saving = state.library.update(cx, |library, cx| library.set_favorite(emby, liked, cx));
+    let saving = state.library.update(cx, |library, cx| library.set_favorite(own, liked, cx));
     cx.spawn(async move |cx| {
         if let Err(error) = saving.await {
             cx.update(|cx| toast(cx, error));
@@ -30,15 +30,19 @@ pub fn set_liked(songs: &[Song], liked: bool, cx: &mut App) {
     .detach();
 }
 
-pub fn play(songs: Vec<Song>, index: Option<usize>, shuffled: bool, cx: &mut App) {
+/// Plays `songs` from `index`, without those whose file the server has lost.
+pub fn play(mut songs: Vec<Song>, index: Option<usize>, shuffled: bool, cx: &mut App) {
+    let index = index.map(|at| songs.iter().take(at).filter(|song| !song.is_missing).count());
+    songs.retain(|song| !song.is_missing);
     app(cx).player.clone().update(cx, |player, cx| player.play_songs(songs, index, shuffled, 0, cx));
 }
 
-pub fn queue(songs: Vec<Song>, next: bool, cx: &mut App) {
+pub fn queue(mut songs: Vec<Song>, next: bool, cx: &mut App) {
+    songs.retain(|song| !song.is_missing);
     app(cx).player.clone().update(cx, |player, cx| player.queue_songs(songs, next, cx));
 }
 
-/// Only Emby's own songs fit in an Emby playlist.
+/// Only the server's own songs fit in its playlists.
 pub fn fits_playlist(song: &Song) -> bool {
     song.netease.is_none() && !song.is_audiobook_audio()
 }
@@ -46,7 +50,8 @@ pub fn fits_playlist(song: &Song) -> bool {
 pub fn add_to_playlist(playlist: MusicPlaylist, songs: &[Song], cx: &mut App) {
     let ids: Vec<String> = songs.iter().filter(|song| fits_playlist(song)).map(|song| song.id.clone()).collect();
     if ids.is_empty() {
-        return toast(cx, "云音乐歌曲和有声书不能加入 Emby 歌单");
+        let source = app(cx).library.read(cx).source().in_text();
+        return toast(cx, format!("云音乐歌曲和有声书不能加入{source}歌单"));
     }
     let adding = app(cx).library.clone().update(cx, |library, cx| library.append_to_playlist(playlist.id, ids, cx));
     cx.spawn(async move |cx| {

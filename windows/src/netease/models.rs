@@ -1,6 +1,6 @@
 //! NetEase songs, streams and the account, the counterpart of NeteaseModels.kt.
 
-use crate::data::models::EmbyAudioItem;
+use crate::data::models::AudioItem;
 use crate::netease::crypto;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -59,7 +59,7 @@ impl NeteaseSource {
     }
 }
 
-/// The NetEase part of a queue item; Emby songs don't carry it.
+/// The NetEase part of a queue item; the library's songs don't carry it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeteaseTrack {
@@ -102,7 +102,7 @@ pub fn long(value: &Value) -> Option<i64> {
 }
 
 /// A song as NetEase lists it, in either the current (`ar`/`al`/`dt`) or the older field names.
-pub fn parse_song(value: &Value, source: NeteaseSource) -> Option<EmbyAudioItem> {
+pub fn parse_song(value: &Value, source: NeteaseSource) -> Option<AudioItem> {
     let first = |keys: [&str; 2]| keys.into_iter().map(|key| &value[key]).find(|value| !value.is_null()).unwrap_or(&Value::Null);
     let trimmed = |value: &Value| value.as_str().map(str::trim).filter(|text| !text.is_empty()).map(str::to_string);
     let id = long(&value["id"]).filter(|id| *id > 0)?;
@@ -113,7 +113,7 @@ pub fn parse_song(value: &Value, source: NeteaseSource) -> Option<EmbyAudioItem>
     let fee = long(&value["fee"]).or(long(&value["privilege"]["fee"]));
     let bitrate =
         ["l", "m", "h"].iter().filter_map(|level| long(&value[level]["br"])).filter(|rate| *rate > 0).map(|rate| rate.min(PREFERRED_BITRATE)).max();
-    Some(EmbyAudioItem {
+    Some(AudioItem {
         id: format!("{ID_PREFIX}{id}"),
         name: trimmed(&value["name"]).unwrap_or_else(|| "未知歌曲".into()),
         album: trimmed(&album["name"]),
@@ -135,7 +135,7 @@ pub fn parse_song(value: &Value, source: NeteaseSource) -> Option<EmbyAudioItem>
 }
 
 /// A list without repeats, in order. None when `value` isn't a list at all.
-pub fn parse_songs(value: &Value, source: NeteaseSource) -> Option<Vec<Arc<EmbyAudioItem>>> {
+pub fn parse_songs(value: &Value, source: NeteaseSource) -> Option<Vec<Arc<AudioItem>>> {
     let mut seen = HashSet::new();
     let songs = value.as_array()?.iter().filter_map(|value| parse_song(value, source));
     Some(songs.filter(|song| seen.insert(song.id.clone())).map(Arc::new).collect())
@@ -143,7 +143,7 @@ pub fn parse_songs(value: &Value, source: NeteaseSource) -> Option<Vec<Arc<EmbyA
 
 /// The same song as listed under another entry point, which changes the scene its stream is
 /// requested under.
-pub fn with_source(song: &Arc<EmbyAudioItem>, source: NeteaseSource) -> Arc<EmbyAudioItem> {
+pub fn with_source(song: &Arc<AudioItem>, source: NeteaseSource) -> Arc<AudioItem> {
     match &song.netease {
         Some(track) if track.source != source => {
             let mut song = (**song).clone();
@@ -329,7 +329,7 @@ mod tests {
         let songs = parse_songs(&json!([{"id": 3}, {"id": 1}, {"id": 3}, {"id": 2, "h": {"br": 999000}, "fee": 1}]), NeteaseSource::Radar).unwrap();
         assert_eq!(songs.iter().map(|song| song.id.as_str()).collect::<Vec<_>>(), ["netease:3", "netease:1", "netease:2"]);
         assert_eq!(songs[2].info_tags(), ["mp3 320k", "VIP"]);
-        let restored: Vec<Arc<EmbyAudioItem>> = serde_json::from_str(&serde_json::to_string(&songs).unwrap()).unwrap();
+        let restored: Vec<Arc<AudioItem>> = serde_json::from_str(&serde_json::to_string(&songs).unwrap()).unwrap();
         assert_eq!(restored, songs);
         assert_eq!(with_source(&songs[0], NeteaseSource::Likes).netease.as_ref().unwrap().source.trial_mode(), 43);
     }

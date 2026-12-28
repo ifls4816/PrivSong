@@ -1,76 +1,20 @@
 //! Emby's REST API, ported from the iOS and Android clients: the same endpoints, query parameters
 //! and fallbacks, so the server sees the same requests from every app. Every call blocks.
 
-use super::http;
+use super::http::{self, Credential};
 use super::models::*;
+use super::source::{LibraryContent, Result, ServerError, StreamUrl, Transcode, distinct, fetched, for_each_song, is_song, needs_transcode, newest, other, over_limit};
 use reqwest::Method;
 use reqwest::blocking::RequestBuilder;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use url::Url;
 
 const ITEM_FIELDS: &str = "Album,AlbumId,AlbumArtist,AlbumPrimaryImageTag,Artists,Bitrate,Container,DateCreated,\
 ImageTags,IndexNumber,MediaType,ParentId,ParentIndexNumber,PrimaryImageItemId,ProductionYear,RunTimeTicks,SortName,UserData";
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum EmbyError {
-    InvalidUrl,
-    /// Sign-in was turned down: wrong name or password.
-    InvalidCredentials,
-    /// The server turned the session's token down: only signing in again helps.
-    Unauthorized,
-    Server(u16),
-    NoPlayableLibrary(Vec<String>),
-    Network(String),
-    Other(String),
-}
-
-impl std::fmt::Display for EmbyError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidUrl => f.write_str("服务器地址无效"),
-            Self::InvalidCredentials => f.write_str("用户名或密码错误"),
-            Self::Unauthorized => f.write_str("Emby 登录已过期"),
-            Self::Server(status) => write!(f, "服务器返回错误 {status}"),
-            Self::NoPlayableLibrary(names) if names.is_empty() => f.write_str("没有找到音乐或有声书资料库"),
-            Self::NoPlayableLibrary(names) => write!(f, "没有找到音乐或有声书资料库（{}）", names.join(", ")),
-            Self::Network(message) | Self::Other(message) => f.write_str(message),
-        }
-    }
-}
-
-type Result<T> = std::result::Result<T, EmbyError>;
-
-fn other<T>(message: &str) -> Result<T> {
-    Err(EmbyError::Other(message.into()))
-}
-
-/// What the first screens need, fetched together after sign-in and on every refresh. None is a part
-/// that couldn't be fetched, which is not the same as there being nothing.
-#[derive(Clone)]
-pub struct LibraryContent {
-    pub songs: Vec<Song>,
-    pub audiobook_episodes: Option<Vec<Song>>,
-    pub playlists: Option<Vec<MusicPlaylist>>,
-    pub recently_added: Option<Vec<Song>>,
-}
-
-fn fetched<T>(part: &str, answer: Result<T>) -> Option<T> {
-    answer.inspect_err(|error| log::warn!("refreshing the {part} failed: {error}")).ok()
-}
-
-/// A stream to try for a song.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StreamUrl {
-    pub url: String,
-    /// Emby's AAC HLS transcode, rather than the original file.
-    pub is_transcode: bool,
-    /// At the server's address on this network rather than the one signed in with.
-    pub is_local: bool,
-}
 
 #[derive(Clone)]
 pub struct EmbyClient {
@@ -83,14 +27,14 @@ type Query<'a> = &'a [(&'a str, &'a str)];
 pub fn normalized_server_url(raw: &str) -> Result<Url> {
     let raw = raw.trim();
     let text = if raw.contains("://") { raw.to_string() } else { format!("https://{raw}") };
-    let mut url = Url::parse(&text).map_err(|_| EmbyError::InvalidUrl)?;
+    let mut url = Url::parse(&text).map_err(|_| ServerError::InvalidUrl)?;
     let usable = matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some_and(|host| !host.is_empty())
         && url.username().is_empty()
         && url.query().is_none()
         && url.fragment().is_none();
     if !usable {
-        return Err(EmbyError::InvalidUrl);
+        return Err(ServerError::InvalidUrl);
     }
     if !url.path().ends_with('/') {
         url.set_path(&format!("{}/", url.path()));
@@ -99,35 +43,12 @@ pub fn normalized_server_url(raw: &str) -> Result<Url> {
 }
 
 fn endpoint(server: &str, path: &str, query: Query) -> Result<Url> {
-    let mut url = Url::parse(server).map_err(|_| EmbyError::InvalidUrl)?;
-    url.path_segments_mut().map_err(|_| EmbyError::InvalidUrl)?.pop_if_empty().extend(path.split('/'));
+    let mut url = Url::parse(server).map_err(|_| ServerError::InvalidUrl)?;
+    url.path_segments_mut().map_err(|_| ServerError::InvalidUrl)?.pop_if_empty().extend(path.split('/'));
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
     }
     Ok(url)
-}
-
-fn new_id() -> String {
-    uuid::Uuid::new_v4().simple().to_string()
-}
-
-pub fn new_play_session_id() -> String {
-    new_id()
-}
-
-fn distinct(songs: impl IntoIterator<Item = EmbyAudioItem>) -> Vec<Song> {
-    let mut seen = HashSet::new();
-    songs.into_iter().filter(|song| seen.insert(song.id.clone())).map(Arc::new).collect()
-}
-
-fn is_song(item: &EmbyAudioItem) -> bool {
-    item.is_audio() && !item.is_audiobook_audio()
-}
-
-fn newest(mut songs: Vec<Song>, limit: usize) -> Vec<Song> {
-    songs.sort_by_cached_key(|song| std::cmp::Reverse(song.date_created_millis()));
-    songs.truncate(limit);
-    songs
 }
 
 struct Page<'a> {
@@ -148,7 +69,7 @@ const BY_TYPE: (&str, &str) = ("IncludeItemTypes", "Audio");
 const BY_MEDIA: (&str, &str) = ("MediaTypes", "Audio");
 
 impl EmbyClient {
-    pub fn authorization_header(&self, token: Option<&str>) -> String {
+    fn authorization_header(&self, token: Option<&str>) -> String {
         let device = std::env::var("COMPUTERNAME").ok().filter(|name| name.is_ascii() && !name.contains('"'));
         let mut header = format!(
             "MediaBrowser Client=\"PrivSong\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\"",
@@ -162,7 +83,7 @@ impl EmbyClient {
         header
     }
 
-    fn request(&self, session: &EmbySession, method: Method, path: &str, query: Query) -> Result<RequestBuilder> {
+    fn request(&self, session: &ServerSession, method: Method, path: &str, query: Query) -> Result<RequestBuilder> {
         self.request_at(&session.server_url, Some(&session.access_token), method, path, query)
     }
 
@@ -174,56 +95,64 @@ impl EmbyClient {
     }
 
     fn text(request: RequestBuilder) -> Result<String> {
-        let network = |error| EmbyError::Network(http::describe(error));
+        let network = |error| ServerError::Network(http::describe(error));
         let response = request.send().map_err(network)?;
         match response.status() {
             status if status.is_success() => response.text().map_err(network),
-            status if status.as_u16() == 401 => Err(EmbyError::Unauthorized),
-            status => Err(EmbyError::Server(status.as_u16())),
+            status if status.as_u16() == 401 => Err(ServerError::Unauthorized),
+            status => Err(ServerError::Server(status.as_u16())),
         }
     }
 
     fn read<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {
-        serde_json::from_str(&Self::text(request)?).map_err(|error| EmbyError::Other(format!("无法解析服务器响应：{error}")))
+        serde_json::from_str(&Self::text(request)?).map_err(|error| ServerError::Other(format!("无法解析服务器响应：{error}")))
     }
 
     // ---- Auth ----
 
-    pub fn authenticate(&self, server: &str, username: &str, password: &str) -> Result<EmbySession> {
+    pub fn authenticate(&self, server: &str, username: &str, password: &str) -> Result<ServerSession> {
         let base = normalized_server_url(server)?;
         let request = self
             .request_at(base.as_str(), None, Method::POST, "Users/AuthenticateByName", &[])?
             .json(&json!({ "Username": username, "Pw": password }));
         let answer: EmbyAuthResponse = Self::read(request).map_err(|error| match error {
             // Here a 401 turns down the name and password, not a session.
-            EmbyError::Unauthorized => EmbyError::InvalidCredentials,
+            ServerError::Unauthorized => ServerError::InvalidCredentials,
             error => error,
         })?;
         let name = if answer.user.name.is_empty() { username.to_string() } else { answer.user.name };
-        Ok(EmbySession { server_url: base.into(), user_id: answer.user.id, username: name, access_token: answer.access_token })
+        Ok(ServerSession {
+            kind: SourceKind::Emby,
+            server_url: base.into(),
+            user_id: answer.user.id,
+            username: name,
+            access_token: answer.access_token,
+        })
     }
 
-    /// Whether the server still takes the token. None when it couldn't be reached or answered
-    /// something else, which says nothing about the token.
-    pub fn is_session_authorized(&self, session: &EmbySession) -> Option<bool> {
+    pub fn credential(&self, session: &ServerSession) -> Option<Credential> {
+        Credential::new(&session.server_url, "X-Emby-Authorization", self.authorization_header(Some(&session.access_token)))
+    }
+
+    pub fn is_session_authorized(&self, session: &ServerSession) -> Option<bool> {
         let request = self.request(session, Method::GET, &format!("Users/{}", session.user_id), &[]).ok()?;
         match Self::text(request.timeout(Duration::from_secs(10))) {
             Ok(_) => Some(true),
-            Err(EmbyError::Unauthorized | EmbyError::Server(403)) => Some(false),
+            Err(ServerError::Unauthorized | ServerError::Server(403)) => Some(false),
             Err(_) => None,
         }
     }
 
     // ---- Library ----
 
-    pub fn views(&self, session: &EmbySession) -> Result<Vec<EmbyLibraryView>> {
+    fn views(&self, session: &ServerSession) -> Result<Vec<EmbyLibraryView>> {
         let path = format!("Users/{}/Views", session.user_id);
         let answer: EmbyViewsResponse =
             Self::read(self.request(session, Method::GET, &path, &[("IncludeExternalContent", "false")])?)?;
         Ok(answer.items)
     }
 
-    pub fn library_content(&self, session: &EmbySession) -> Result<LibraryContent> {
+    pub fn library_content(&self, session: &ServerSession) -> Result<LibraryContent> {
         let views = self.views(session)?;
         let music: Vec<_> = views.iter().filter(|view| view.is_music_library()).collect();
         let books: Vec<_> = views.iter().filter(|view| view.is_audiobook_library()).collect();
@@ -238,13 +167,15 @@ impl EmbyClient {
                 let names = views.iter().map(|view| {
                     format!("{}({})", view.name, view.collection_type.as_deref().unwrap_or("unknown"))
                 });
-                return Err(EmbyError::NoPlayableLibrary(names.collect()));
+                return Err(ServerError::NoPlayableLibrary(names.collect()));
             }
             return Ok(LibraryContent {
                 recently_added: Some(newest(songs.clone(), 50)),
                 songs,
                 audiobook_episodes: Some(Vec::new()),
                 playlists: fetched("playlists", self.playlists(session)),
+                play_history: None,
+                has_folders: Some(true),
             });
         }
         std::thread::scope(|scope| {
@@ -258,12 +189,14 @@ impl EmbyClient {
                 audiobook_episodes: books.join().ok().flatten(),
                 playlists: playlists.join().ok().flatten(),
                 recently_added: recent.join().ok().flatten(),
+                play_history: None,
+                has_folders: Some(true),
             })
         })
     }
 
     /// Audio in each library, by type filter first, then by media type.
-    fn audio_in(&self, session: &EmbySession, views: &[&EmbyLibraryView], types: &str) -> Result<Vec<Song>> {
+    fn audio_in(&self, session: &ServerSession, views: &[&EmbyLibraryView], types: &str) -> Result<Vec<Song>> {
         let mut songs = Vec::new();
         for view in views {
             let mut found = self.all_songs(session, &Page::of(Some(&view.id), ("IncludeItemTypes", types)))?;
@@ -275,7 +208,7 @@ impl EmbyClient {
         Ok(distinct(songs))
     }
 
-    pub fn audiobook_episodes(&self, session: &EmbySession, ids: &[String]) -> Result<Vec<Song>> {
+    pub fn audiobook_episodes(&self, session: &ServerSession, ids: &[String]) -> Result<Vec<Song>> {
         let mut episodes = Vec::new();
         for chunk in ids.chunks(80) {
             let (list, limit) = (chunk.join(","), chunk.len().to_string());
@@ -285,12 +218,12 @@ impl EmbyClient {
         Ok(episodes.into_iter().map(Arc::new).collect())
     }
 
-    fn items(&self, session: &EmbySession, query: Query) -> Result<EmbyItemsResponse> {
+    fn items(&self, session: &ServerSession, query: Query) -> Result<EmbyItemsResponse> {
         Self::read(self.request(session, Method::GET, &format!("Users/{}/Items", session.user_id), query)?)
     }
 
     /// Every page of a listing; once the total is known the rest is fetched four pages at a time.
-    fn all_songs(&self, session: &EmbySession, page: &Page) -> Result<Vec<EmbyAudioItem>> {
+    fn all_songs(&self, session: &ServerSession, page: &Page) -> Result<Vec<AudioItem>> {
         const SIZE: usize = 200;
         let first = self.song_page(session, page, 0, SIZE)?;
         let mut songs = first.items;
@@ -310,7 +243,7 @@ impl EmbyClient {
         let starts: Vec<usize> = (SIZE..total).step_by(SIZE).collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let (sender, receiver) = mpsc::channel();
-        let mut pages: Vec<(usize, Vec<EmbyAudioItem>)> = std::thread::scope(|scope| {
+        let mut pages: Vec<(usize, Vec<AudioItem>)> = std::thread::scope(|scope| {
             for _ in 0..starts.len().min(4) {
                 let (sender, starts, next) = (sender.clone(), &starts, &next);
                 scope.spawn(move || {
@@ -331,7 +264,7 @@ impl EmbyClient {
         Ok(songs)
     }
 
-    fn song_page(&self, session: &EmbySession, page: &Page, start: usize, limit: usize) -> Result<EmbyItemsResponse> {
+    fn song_page(&self, session: &ServerSession, page: &Page, start: usize, limit: usize) -> Result<EmbyItemsResponse> {
         let (start, limit) = (start.to_string(), limit.to_string());
         let mut query = vec![
             page.filter,
@@ -347,7 +280,7 @@ impl EmbyClient {
         self.items(session, &query)
     }
 
-    fn recent_songs(&self, session: &EmbySession, views: &[&EmbyLibraryView], limit: usize) -> Result<Vec<Song>> {
+    fn recent_songs(&self, session: &ServerSession, views: &[&EmbyLibraryView], limit: usize) -> Result<Vec<Song>> {
         let mut songs = Vec::new();
         for view in views {
             let page = Page { sort_by: "DateCreated", descending: true, ..Page::of(Some(&view.id), BY_TYPE) };
@@ -356,7 +289,7 @@ impl EmbyClient {
         Ok(newest(distinct(songs), limit))
     }
 
-    pub fn search_songs(&self, session: &EmbySession, term: &str) -> Result<Vec<Song>> {
+    pub fn search_songs(&self, session: &ServerSession, term: &str) -> Result<Vec<Song>> {
         const LIMIT: usize = 50;
         let mut songs = Vec::new();
         for view in self.views(session)?.iter().filter(|view| view.is_music_library()) {
@@ -368,7 +301,7 @@ impl EmbyClient {
         Ok(songs)
     }
 
-    pub fn favorite_songs(&self, session: &EmbySession) -> Result<Vec<Song>> {
+    pub fn favorite_songs(&self, session: &ServerSession) -> Result<Vec<Song>> {
         let views = self.views(session)?;
         let mut parents: Vec<Option<&str>> =
             views.iter().filter(|view| view.is_music_library()).map(|view| Some(view.id.as_str())).collect();
@@ -383,35 +316,19 @@ impl EmbyClient {
         Ok(distinct(songs.into_iter().filter(is_song)))
     }
 
-    fn set_favorite(&self, session: &EmbySession, id: &str, favorite: bool) -> Result<()> {
+    fn set_favorite(&self, session: &ServerSession, id: &str, favorite: bool) -> Result<()> {
         let path = format!("Users/{}/FavoriteItems/{id}", session.user_id);
         let method = if favorite { Method::POST } else { Method::DELETE };
         Self::text(self.request(session, method, &path, &[])?.body("")).map(drop)
     }
 
-    /// Flips each song's favorite, a few at a time. Says which were done, and what stopped the rest.
-    pub fn set_favorites(&self, session: &EmbySession, ids: &[String], favorite: bool) -> (Vec<String>, Option<EmbyError>) {
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let (done, problem) = (Mutex::new(Vec::new()), Mutex::new(None));
-        let lock = |problem: &Mutex<Option<EmbyError>>| problem.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        std::thread::scope(|scope| {
-            for _ in 0..ids.len().min(4) {
-                scope.spawn(|| {
-                    while let Some(id) = ids.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).filter(|_| lock(&problem).is_none()) {
-                        match self.set_favorite(session, id, favorite) {
-                            Ok(()) => done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(id.clone()),
-                            Err(error) => *problem.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error),
-                        }
-                    }
-                });
-            }
-        });
-        (done.into_inner().unwrap_or_default(), problem.into_inner().unwrap_or_default())
+    pub fn set_favorites(&self, session: &ServerSession, ids: &[String], favorite: bool) -> (Vec<String>, Option<ServerError>) {
+        for_each_song(ids, |id| self.set_favorite(session, id, favorite))
     }
 
     // ---- Playlists ----
 
-    pub fn playlists(&self, session: &EmbySession) -> Result<Vec<MusicPlaylist>> {
+    pub fn playlists(&self, session: &ServerSession) -> Result<Vec<MusicPlaylist>> {
         let items = paginate(100, |start, limit| {
             self.items(
                 session,
@@ -439,7 +356,7 @@ impl EmbyClient {
         Ok(playlists)
     }
 
-    pub fn playlist_entries(&self, session: &EmbySession, id: &str) -> Result<Vec<EmbyAudioItem>> {
+    pub fn playlist_entries(&self, session: &ServerSession, id: &str) -> Result<Vec<AudioItem>> {
         let fields = format!("{ITEM_FIELDS},PlaylistItemId");
         paginate(200, |start, limit| {
             let (start, limit) = (start.to_string(), limit.to_string());
@@ -450,7 +367,7 @@ impl EmbyClient {
         })
     }
 
-    pub fn create_playlist(&self, session: &EmbySession, name: &str) -> Result<MusicPlaylist> {
+    pub fn create_playlist(&self, session: &ServerSession, name: &str) -> Result<MusicPlaylist> {
         let name = name.trim();
         if name.is_empty() {
             return other("请输入歌单名称");
@@ -468,9 +385,7 @@ impl EmbyClient {
         }
     }
 
-    /// Creates a playlist that holds `songs`. When they can't be added it's taken back; should that fail
-    /// too, it comes with false, as it's there on the server without them.
-    pub fn create_filled_playlist(&self, session: &EmbySession, name: &str, songs: &[String]) -> Result<(MusicPlaylist, bool)> {
+    pub fn create_filled_playlist(&self, session: &ServerSession, name: &str, songs: &[String]) -> Result<(MusicPlaylist, bool)> {
         let mut playlist = self.create_playlist(session, name)?;
         if songs.is_empty() {
             return Ok((playlist, true));
@@ -479,14 +394,14 @@ impl EmbyClient {
         playlist.song_count = filled.is_ok().then_some(songs.len());
         match filled {
             Err(error) if self.delete_playlist(session, &playlist.id).is_ok() => match error {
-                EmbyError::Unauthorized => Err(error),
+                ServerError::Unauthorized => Err(error),
                 _ => other("歌曲没有加进去，歌单没有创建，请重试"),
             },
             filled => Ok((playlist, filled.is_ok())),
         }
     }
 
-    pub fn rename_playlist(&self, session: &EmbySession, id: &str, name: &str) -> Result<()> {
+    pub fn rename_playlist(&self, session: &ServerSession, id: &str, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
             return other("请输入歌单名称");
@@ -505,7 +420,7 @@ impl EmbyClient {
         Ok(())
     }
 
-    pub fn delete_playlist(&self, session: &EmbySession, id: &str) -> Result<()> {
+    pub fn delete_playlist(&self, session: &ServerSession, id: &str) -> Result<()> {
         Self::text(self.request(session, Method::POST, "Items/Delete", &[("Ids", id)])?.body(""))?;
         if self.playlists(session)?.iter().any(|playlist| playlist.id == id) {
             return other("服务器未删除此歌单，请检查 Emby 权限");
@@ -515,9 +430,9 @@ impl EmbyClient {
 
     /// Makes the playlist hold `replacement`, in order. Emby can't do that in one request, so when
     /// a step fails the songs it held before are put back.
-    pub fn replace_playlist_songs(&self, session: &EmbySession, id: &str, expected: &[String], replacement: &[String]) -> Result<()> {
+    pub fn replace_playlist_songs(&self, session: &ServerSession, id: &str, expected: &[String], replacement: &[String]) -> Result<()> {
         let original = self.playlist_entries(session, id)?;
-        let ids = |items: &[EmbyAudioItem]| items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+        let ids = |items: &[AudioItem]| items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
         let original_ids = ids(&original);
         if original_ids != expected {
             return other("歌单已在其他设备修改，请重新打开后再编辑");
@@ -552,7 +467,7 @@ impl EmbyClient {
         other(if restored { "歌单保存失败，原曲目已恢复" } else { "歌单保存中断，请重新打开并核对服务器上的曲目" })
     }
 
-    fn mutate_playlist(&self, session: &EmbySession, id: &str, ids: &[String], remove: bool) -> Result<()> {
+    fn mutate_playlist(&self, session: &ServerSession, id: &str, ids: &[String], remove: bool) -> Result<()> {
         for chunk in ids.chunks(80) {
             let list = chunk.join(",");
             let query = [("UserId", session.user_id.as_str()), (if remove { "EntryIds" } else { "Ids" }, list.as_str())];
@@ -562,7 +477,12 @@ impl EmbyClient {
         Ok(())
     }
 
-    pub fn folder_children(&self, session: &EmbySession, parent_id: &str) -> Result<Vec<Song>> {
+    pub fn folder_roots(&self, session: &ServerSession) -> Result<Vec<Song>> {
+        let views = self.views(session)?.into_iter().filter(|view| view.is_music_library());
+        Ok(views.map(|view| Arc::new(AudioItem { id: view.id, name: view.name, is_folder: Some(true), ..Default::default() })).collect())
+    }
+
+    pub fn folder_children(&self, session: &ServerSession, parent_id: &str) -> Result<Vec<Song>> {
         let items = paginate(200, |start, limit| {
             self.items(
                 session,
@@ -582,7 +502,7 @@ impl EmbyClient {
     // ---- Playback ----
 
     /// The original file, for reading its tags (lyrics).
-    pub fn original_file_url(&self, session: &EmbySession, item: &EmbyAudioItem) -> Option<String> {
+    pub fn original_file_url(&self, session: &ServerSession, item: &AudioItem) -> Option<String> {
         let query = [("Static", "true"), ("api_key", session.access_token.as_str())];
         endpoint(&session.server_url, &format!("Audio/{}/stream", item.id), &query).ok().map(Into::into)
     }
@@ -592,15 +512,13 @@ impl EmbyClient {
     /// The token travels in the URL: Emby builds the HLS segment URLs from the playlist's query.
     pub fn stream_candidates(
         &self,
-        session: &EmbySession,
-        item: &EmbyAudioItem,
+        session: &ServerSession,
+        item: &AudioItem,
         max_bitrate: Option<u32>,
         play_session_id: &str,
         local_server: Option<&str>,
     ) -> Vec<StreamUrl> {
-        // A file already at or below the limit streams as it is.
-        let over_limit = max_bitrate.filter(|limit| item.source_bitrate().is_none_or(|rate| rate > *limit as i64));
-        let transcode = over_limit.or_else(|| needs_transcode(item).then_some(320_000));
+        let transcode = over_limit(item, max_bitrate).or_else(|| needs_transcode(item).then_some(320_000));
         // Signed in at that very address, there's only one place to ask.
         let local_server = local_server.filter(|url| url.trim_end_matches('/') != session.server_url.trim_end_matches('/'));
         let mut streams: Vec<StreamUrl> = Vec::new();
@@ -636,14 +554,15 @@ impl EmbyClient {
             let download = endpoint(server, &format!("Items/{}/Download", item.id), &[("api_key", token)]);
             // The transcode last as well, for a file this PC turns out not to decode.
             let ordered = [
-                transcode.map(|bitrate| (hls(bitrate), true)),
-                Some((original, false)),
-                Some((download, false)),
-                transcode.is_none().then(|| (hls(320_000), true)),
+                transcode.map(|bitrate| (hls(bitrate), Some(bitrate))),
+                Some((original, None)),
+                Some((download, None)),
+                transcode.is_none().then(|| (hls(320_000), Some(320_000))),
             ];
-            for (url, is_transcode) in ordered.into_iter().flatten() {
+            for (url, bitrate) in ordered.into_iter().flatten() {
                 if let Ok(url) = url {
-                    streams.push(StreamUrl { url: url.into(), is_transcode, is_local });
+                    let transcode = bitrate.map(|bitrate| Transcode { codec: "aac", bitrate });
+                    streams.push(StreamUrl { url: url.into(), transcode, is_local, credential: None });
                 }
             }
         }
@@ -653,9 +572,9 @@ impl EmbyClient {
     #[allow(clippy::too_many_arguments)]
     pub fn report_playback(
         &self,
-        session: &EmbySession,
+        session: &ServerSession,
         path: &str,
-        item: &EmbyAudioItem,
+        item: &AudioItem,
         play_session_id: &str,
         transcoding: bool,
         position_ms: i64,
@@ -683,7 +602,7 @@ impl EmbyClient {
     }
 
     /// Ends the transcode a stream opened ahead of time may have started, without a stopped report.
-    pub fn stop_transcoding(&self, session: &EmbySession, play_session_id: &str) -> Result<()> {
+    pub fn stop_transcoding(&self, session: &ServerSession, play_session_id: &str) -> Result<()> {
         let query = [("DeviceId", &*self.device_id), ("PlaySessionId", play_session_id)];
         Self::text(self.request(session, Method::DELETE, "Videos/ActiveEncodings", &query)?).map(drop)
     }
@@ -693,7 +612,7 @@ impl EmbyClient {
     /// The server's own address on this network, when it answers there. `remembered` is the
     /// (server id, address) that last answered, asked first. Addresses are only trusted when the
     /// server there says it's the same one, and they're asked without credentials.
-    pub fn reachable_local_address(&self, session: &EmbySession, remembered: Option<(String, String)>) -> Option<(String, String)> {
+    pub fn reachable_local_address(&self, session: &ServerSession, remembered: Option<(String, String)>) -> Option<(String, String)> {
         if let Some((id, address)) = remembered
             && self.server_info(&address, None, 2).and_then(|info| info.id).as_deref() == Some(&id)
         {
@@ -723,7 +642,7 @@ impl EmbyClient {
 
     // ---- Images ----
 
-    pub fn image_url(&self, session: &EmbySession, item: &EmbyAudioItem, size: u32) -> Option<String> {
+    pub fn image_url(&self, session: &ServerSession, item: &AudioItem, size: u32) -> Option<String> {
         let filled = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
         let own = item.image_tags.as_ref().and_then(|tags| tags.get("Primary")).filter(|tag| !tag.is_empty());
         let (id, tag) = if let Some(tag) = own {
@@ -737,7 +656,11 @@ impl EmbyClient {
         self.item_image_url(session, &id, tag.as_deref(), size)
     }
 
-    pub fn item_image_url(&self, session: &EmbySession, id: &str, tag: Option<&str>, size: u32) -> Option<String> {
+    pub fn playlist_image_url(&self, session: &ServerSession, playlist: &MusicPlaylist, size: u32) -> Option<String> {
+        self.item_image_url(session, &playlist.id, Some(playlist.image_tag.as_deref()?), size)
+    }
+
+    fn item_image_url(&self, session: &ServerSession, id: &str, tag: Option<&str>, size: u32) -> Option<String> {
         let size = size.to_string();
         let mut query = vec![("maxHeight", size.as_str()), ("maxWidth", size.as_str()), ("quality", "90")];
         query.extend(tag.map(|tag| ("Tag", tag)));
@@ -771,22 +694,15 @@ impl ServerInfo {
     }
 }
 
-/// What Windows' own decoders don't take goes straight to the AAC transcode instead of failing
-/// first. ALAC, FLAC, AAC, MP3, Opus and WMA all play as they are.
-fn needs_transcode(item: &EmbyAudioItem) -> bool {
-    let codec = item.codec().unwrap_or_default();
-    matches!(codec.as_str(), "ape" | "dsf" | "dff" | "dsd" | "tta" | "wv" | "wavpack" | "mpc" | "tak" | "ac4") || codec.starts_with("dsd_")
-}
-
-fn editable_entry_ids(items: &[EmbyAudioItem]) -> Result<Vec<String>> {
+fn editable_entry_ids(items: &[AudioItem]) -> Result<Vec<String>> {
     items
         .iter()
         .map(|item| item.playlist_item_id.clone().filter(|id| !id.trim().is_empty()))
         .collect::<Option<_>>()
-        .ok_or_else(|| EmbyError::Other("此服务器未返回歌单条目编号".into()))
+        .ok_or_else(|| ServerError::Other("此服务器未返回歌单条目编号".into()))
 }
 
-fn paginate(size: usize, mut fetch: impl FnMut(usize, usize) -> Result<EmbyItemsResponse>) -> Result<Vec<EmbyAudioItem>> {
+fn paginate(size: usize, mut fetch: impl FnMut(usize, usize) -> Result<EmbyItemsResponse>) -> Result<Vec<AudioItem>> {
     let mut items = Vec::new();
     loop {
         let page = fetch(items.len(), size)?;
@@ -803,6 +719,7 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+    use std::sync::Mutex;
 
     #[test]
     fn server_addresses_default_to_https() {
@@ -810,19 +727,19 @@ mod tests {
         assert_eq!(ok(" music.example.com "), Ok("https://music.example.com/".into()));
         assert_eq!(ok("http://10.0.0.2:8096/emby"), Ok("http://10.0.0.2:8096/emby/".into()));
         for bad in ["", "ftp://a", "https://user@host", "https://host/?a=1", "https://host/#x"] {
-            assert_eq!(ok(bad), Err(EmbyError::InvalidUrl), "{bad}");
+            assert_eq!(ok(bad), Err(ServerError::InvalidUrl), "{bad}");
         }
     }
 
-    fn session(server: &str) -> EmbySession {
-        EmbySession { server_url: server.into(), user_id: "u".into(), username: "u".into(), access_token: "t+k".into() }
+    fn session(server: &str) -> ServerSession {
+        ServerSession { kind: SourceKind::Emby, server_url: server.into(), user_id: "u".into(), username: "u".into(), access_token: "t+k".into() }
     }
 
     fn client() -> EmbyClient {
         EmbyClient { device_id: "device".into() }
     }
 
-    fn item(json: Value) -> EmbyAudioItem {
+    fn item(json: Value) -> AudioItem {
         serde_json::from_value(json).unwrap()
     }
 
@@ -915,7 +832,7 @@ mod tests {
         });
         let strings = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         let result = client().replace_playlist_songs(&session(&server), "p", &strings(&["a", "b", "a"]), &strings(&["c", "b"]));
-        assert_eq!(result, Err(EmbyError::Other("歌单保存失败，原曲目已恢复".into())));
+        assert_eq!(result, Err(ServerError::Other("歌单保存失败，原曲目已恢复".into())));
         assert_eq!(*ids.lock().unwrap(), ["a", "b", "a"]);
         assert_eq!(*operations.lock().unwrap(), ["remove", "append", "remove", "append"]);
     }
@@ -976,7 +893,7 @@ mod tests {
         let (server, log) = serve(|_, url| (if url.path().ends_with("/7") { 500 } else { 200 }, json!({})));
         let ids: Vec<String> = (0..40).map(|id| id.to_string()).collect();
         let (done, problem) = client().set_favorites(&session(&server), &ids, true);
-        assert_eq!(problem, Some(EmbyError::Server(500)));
+        assert_eq!(problem, Some(ServerError::Server(500)));
         assert!(done.contains(&"0".to_string()) && !done.contains(&"7".to_string()) && done.len() < 39, "{done:?}");
         // Each one the server took is one that's reported.
         assert_eq!(log.lock().unwrap().len(), done.len() + 1);

@@ -312,7 +312,7 @@ impl Root {
 
     fn ask_to_sign_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let question = Question {
-            title: "Emby 登录已过期".into(),
+            title: format!("{}登录已过期", app(cx).library.read(cx).source().in_text().trim_start()).into(),
             message: "服务器不再接受当前的登录，需要重新登录才能播放和同步。已缓存的资料库仍可浏览。".into(),
             yes: "重新登录".into(),
             no: "稍后".into(),

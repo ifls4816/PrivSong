@@ -1,18 +1,20 @@
 # PrivSong (私音) — Windows
 
-Emby music client for Windows, the counterpart of the iOS app in `../ios/PrivSong` and the Android app in
-`../androidpad`. Written in Rust with [GPUI](https://www.gpui.rs) (through `gpui-kit`): one native executable,
+Music client for Windows that plays from an Emby server or from fnOS Music (飞牛音乐), the counterpart of the
+iOS app in `../ios/PrivSong` and the Android app in `../androidpad`. Written in Rust with [GPUI](https://www.gpui.rs) (through `gpui-kit`): one native executable,
 drawn on the GPU, with no browser engine and no runtime to install. It runs on 64-bit Windows 10 1809 and later;
 the Mica background needs Windows 11.
 
 ## Layout
 
 ```text
-src/data/        Emby client, models, settings and caches on disk, search, audiobook progress
-src/netease/     NetEase Cloud Music: weapi/eapi requests, QR login, matching VIP songs to Emby
+src/data/        the music server (source.rs, over emby.rs and fnos.rs), models, settings and caches on disk,
+                 search, audiobook progress
+src/netease/     NetEase Cloud Music: weapi/eapi requests, QR login, matching VIP songs to the library
 src/lyrics/      LRC parser, and lyrics read from a file's own tags over HTTP ranges
 src/platform/    Win32: single instance, DPAPI, Mica, taskbar buttons, tray, Chinese collation
-src/player/      the queue, the engine around Windows' MediaPlayer, and the song download that feeds it
+src/player/      the queue, the engine around Windows' MediaPlayer, and the downloads that feed it: a song's
+                 file (stream.rs) and the playlist and segments of a transcode (hls.rs)
 src/state/       what the UI observes: library, player, lyrics, artwork, NetEase account
 src/ui/          the window, its pages and controls
 assets/          the app icon and the few drawings the component library asks for
@@ -36,6 +38,23 @@ cargo test             # unit tests
 `C:\Program Files\PrivSong`, and asks for administrator rights to do so.
 
 Neither file is code-signed, so SmartScreen asks once on a new PC: choose 更多信息, then 仍要运行.
+
+## Music servers
+
+The sign-in page offers 飞牛音乐 and Emby; the choice is kept with the session. `MusicClient` in `src/data/source.rs`
+passes each question on to the service the session is with. What a service can't do is in its `Capabilities`, which
+the pages go by: with fnOS a playlist's songs can't be reordered, its name has 32 characters at most, and there's no
+detecting of a local address (the one signed in with counts as local when it's a private address).
+
+`src/data/fnos.rs` has everything about the protocol of fnOS Music, following
+[its description](../docs/飞牛音乐接入规范.md). Its session cookie goes to the session's own scheme, host and port only:
+redirects are followed by the app itself (`http::get_file`), so a file on a cloud drive is fetched without it.
+
+Its transcodes are HLS with fragmented MP4: Opus under a bitrate limit, FLAC otherwise. Windows' own HLS source plays
+them, but can't be given a cookie. So the app fetches the playlist and answers the source's `DownloadRequested` with
+each segment it has fetched, and nothing goes through `INetCache` either. This was tried on Windows 11, where both
+codecs play, have a length and seek; Microsoft doesn't list FLAC in MP4 as supported, and Windows 10 is untried. Where
+the transcode doesn't play, the original file is tried next.
 
 ## Continuous integration
 
@@ -80,7 +99,7 @@ can open. What an earlier version kept in `PrivSong-data` itself moves into the 
 `PrivSong-data` moves the app on the same PC; on another PC, or for another user, it starts afresh. In a folder it
 can't write to, the app says so and doesn't start.
 
-The Emby session, the server's address included, and the NetEase cookie are encrypted with DPAPI, which ties them to
+The server session, its address included, and the NetEase cookie are encrypted with DPAPI, which ties them to
 the Windows user and the PC. A file that can't be made sense of is kept as `.broken` before a new one replaces it.
 Uninstalling leaves `PrivSong-data` in place.
 
@@ -89,24 +108,27 @@ other.
 
 ## What's in this version
 
-- Emby sign-in, with the library cached on disk per account, so a start shows it at once and refreshes it behind
+- Sign-in to fnOS Music or Emby, with the library cached on disk per account, so a start shows it at once and
+  refreshes it behind
 - Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
 - Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书, each with a page that lists all of it
 - Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书 / 文件夹, 我喜欢的, 最近播放. Song lists sort by column, select with
   Ctrl and Shift, and drag onto a playlist in the sidebar
 - Audiobooks: resume the book or a chapter, see completed chapters and the last position
-- Emby playlists: create, rename, delete, edit the tracks, and drag them into order in the sidebar
+- The server's playlists: create, rename, delete, edit the tracks, and drag them into order in the sidebar
 - Search with history, suggestions and a best match, falling back to server search
 - Now playing: a page over the window with synced lyrics (click a line to go there) and the queue (drag to
   reorder, 清空待播)
 - The next song is loaded ahead, so songs follow each other within a few milliseconds; a sleep timer; the queue
   and its position are restored after a restart
 - Stream failover (original → download → transcode), and a reconnect when a stream stalls. Formats Windows can't
-  decode (APE, DSD, WavPack) go to Emby's AAC HLS transcode
-- Quality settings of their own for 局域网 and 外网: the app plays from the server's local address whenever that
-  answers
-- Play reporting to Emby
-- 云音乐: QR login, 每日推荐 / 私人雷达 / 我喜欢的, hearts synced to NetEase, VIP/试听 tags, and 「VIP 歌曲用 Emby 音源」
+  decode (APE, DSD, WavPack) go to the server's HLS transcode: AAC from Emby, FLAC from fnOS. So do the tracks of a
+  CUE sheet on fnOS
+- Quality settings of their own for 局域网 and 外网: with Emby the app plays from the server's local address whenever
+  that answers
+- Play reporting to Emby; fnOS is told of each song that was really heard
+- 云音乐: QR login, 每日推荐 / 私人雷达 / 我喜欢的, hearts synced to NetEase, VIP/试听 tags, and VIP songs played from
+  the server's library instead (「VIP 歌曲用 Emby 音源」, or 飞牛音乐)
 - Motion: the player page slides up over the window, pages and panels come in, and colours, covers and lyrics
   change softly. A switch in the settings turns it off
 - The transport stays in the middle of the window: as that gets narrower the volume moves into a flyout, the
@@ -116,6 +138,18 @@ other.
   turned off)
 
 Not ported: deleting a song's file from the server, which the iOS app offers.
+
+## Testing against a server
+
+[tests/media-server](../tests/media-server/server.mjs) serves one small library both as fnOS Music and as Emby. With
+its address in `PRIVSONG_TEST_SERVER`, `cargo test` also signs in to both, loads the library, changes favorites and
+playlists, reads songs and covers, and runs a transcode; without it those tests pass at once.
+
+```powershell
+node ..\tests\media-server\server.mjs --port 5666    # in another window
+$env:PRIVSONG_TEST_SERVER = 'http://127.0.0.1:5666'; cargo test
+cargo test -- --ignored behind_a_cookie                # plays that transcode; needs an audio device
+```
 
 ## Testing the UI
 
@@ -127,9 +161,9 @@ $env:GPUI_KIT_DRIVER = 'stdin'; $env:GPUI_KIT_DRIVER_SIZE = '1240x800'; $env:PRI
 "wait 1000`nclick 70 187`nwait 500`nscreenshot $env:TEMP\songs.png`nquit" | cargo run --features driver
 ```
 
-Three tests play real sound. They are ignored by default and need an audio device and an Emby server whose audio
+Three more tests play real sound. They are ignored by default and need an audio device and an Emby server whose audio
 ids match those in `src/player/engine.rs`:
 
 ```powershell
-$env:PRIVSONG_TEST_SERVER = 'http://127.0.0.1:8096/emby'; cargo test -- --ignored --nocapture
+$env:PRIVSONG_TEST_SERVER = 'http://127.0.0.1:8096/emby'; cargo test -- --ignored --nocapture --skip behind_a_cookie
 ```

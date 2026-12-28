@@ -97,7 +97,8 @@ impl NameForm {
     }
 
     fn name(&self, cx: &App) -> String {
-        self.input.read(cx).value().trim().chars().take(120).collect()
+        let limit = app(cx).library.read(cx).capabilities().playlist_name;
+        self.input.read(cx).value().trim().chars().take(limit).collect()
     }
 
     fn can_save(&self, cx: &App) -> bool {
@@ -200,7 +201,8 @@ pub fn rename_playlist(playlist: MusicPlaylist, window: &mut Window, cx: &mut Ap
 }
 
 pub fn delete_playlist(playlist: MusicPlaylist, window: &mut Window, cx: &mut App) {
-    let message = format!("将从 Emby 删除「{}」。歌单中的音频文件会保留。", playlist.name);
+    let source = app(cx).library.read(cx).source().in_text();
+    let message = format!("将从{source}删除「{}」。歌单中的音频文件会保留。", playlist.name);
     confirm("删除歌单？", message, "删除", window, cx, move |_, cx| {
         let (id, name) = (playlist.id.clone(), playlist.name.clone());
         let deleting = app(cx).library.clone().update(cx, |library, cx| library.delete_playlist(id.clone(), cx));

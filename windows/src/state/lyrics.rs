@@ -1,11 +1,10 @@
-//! Lyrics for the song now playing: NetEase serves LRC text of its own; an Emby song carries them
-//! in its file's tags.
+//! Lyrics for the song now playing: NetEase and fnOS serve them; an Emby song carries them in its
+//! file's tags.
 
 use super::app;
-use crate::data::http::{HttpByteSource, run};
+use crate::data::http::run;
 use crate::data::models::Song;
 use crate::lyrics::lrc::{self, LyricLine};
-use crate::lyrics::embedded;
 use gpui_kit::*;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -42,22 +41,26 @@ impl Lyrics {
         }
         let state = app(cx);
         let library = state.library.read(cx);
-        let file = library.session.as_ref().and_then(|session| library.client.original_file_url(session, song));
+        let (client, session) = (library.client.clone(), library.session.clone());
         let netease = state.netease.read(cx).context();
-        let (track, id) = (song.netease.clone(), song.id.clone());
+        let song = song.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let found = run(move || -> Result<Option<String>, String> {
-                match track {
-                    Some(track) => netease.ok_or("未登录")?.lyrics(&track.song_id).map_err(|error| error.to_string()),
-                    None => embedded::read(&mut HttpByteSource::new(file.ok_or("未登录")?)),
+            let id = song.id.clone();
+            let found = run(move || -> Result<Vec<LyricLine>, String> {
+                match &song.netease {
+                    Some(track) => {
+                        let text = netease.ok_or("未登录")?.lyrics(&track.song_id).map_err(|error| error.to_string())?;
+                        Ok(text.map(|text| lrc::parse(&text)).unwrap_or_default())
+                    }
+                    None => client.lyrics(&session.ok_or("未登录")?, &song),
                 }
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 match found {
-                    Ok(text) => {
-                        this.lines = Arc::new(text.map(|text| lrc::parse(&text)).unwrap_or_default());
+                    Ok(lines) => {
+                        this.lines = Arc::new(lines);
                         this.cache.push_front((id, this.lines.clone()));
                         this.cache.truncate(24);
                     }

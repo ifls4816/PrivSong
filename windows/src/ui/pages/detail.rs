@@ -39,7 +39,7 @@ pub struct Detail {
     entries: Option<Vec<Song>>,
     error: Option<String>,
     editing: Option<Editing>,
-    /// What Emby says now about where each chapter was left.
+    /// What the server says now about where each chapter was left.
     refreshed: Rc<HashMap<String, Song>>,
     listening: Option<Rc<ListeningState>>,
     song_count: Option<usize>,
@@ -203,6 +203,7 @@ impl Detail {
         }
         self.editing = Some(Editing { original: entries.iter().map(|song| song.id.clone()).collect(), changed: false, saving: false });
         let page = cx.weak_entity();
+        let ordered = app(cx).library.read(cx).capabilities().playlist_order;
         self.table.update(cx, |table, cx| {
             table.set_edit(
                 Some(Rc::new(move |songs, _, cx| {
@@ -213,6 +214,7 @@ impl Detail {
                         cx.notify();
                     });
                 })),
+                ordered,
                 cx,
             )
         });
@@ -221,7 +223,7 @@ impl Detail {
 
     fn stop_editing(&mut self, cx: &mut Context<Self>) {
         self.editing = None;
-        self.table.update(cx, |table, cx| table.set_edit(None, cx));
+        self.table.update(cx, |table, cx| table.set_edit(None, false, cx));
         self.update_songs(cx);
     }
 
@@ -269,7 +271,15 @@ impl Detail {
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
                     .into_any_element(),
                 text_button("cancel", "取消").disabled(editing.saving).on_click(cx.listener(|this, _, _, cx| this.stop_editing(cx))).into_any_element(),
-                caption("拖动歌曲调整顺序，按 Delete 或点 × 移除。从任意列表把歌曲拖到左侧歌单即可添加。", cx).into_any_element(),
+                caption(
+                    if app(cx).library.read(cx).capabilities().playlist_order {
+                        "拖动歌曲调整顺序，按 Delete 或点 × 移除。从任意列表把歌曲拖到左侧歌单即可添加。"
+                    } else {
+                        "按 Delete 或点 × 移除歌曲。从任意列表把歌曲拖到左侧歌单即可添加。"
+                    },
+                    cx,
+                )
+                .into_any_element(),
             ];
         }
         let mut actions: Vec<AnyElement> = Vec::new();

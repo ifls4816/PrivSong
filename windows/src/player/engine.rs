@@ -5,8 +5,10 @@
 //! One MediaPlaybackList holds the current item and, near its end, the one after it: that's what
 //! lets Windows run the two together without a gap.
 
+use super::hls;
 use super::queue::RepeatMode;
 use super::stream::{self, Trouble, refused};
+use crate::data::http::Credential;
 use futures::channel::mpsc::UnboundedSender;
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
 use windows::Media::Core::MediaSource;
@@ -14,7 +16,9 @@ use windows::Media::Devices::{AudioDeviceRole, MediaDevice};
 use windows::Media::Playback::{
     MediaPlaybackItem, MediaPlaybackItemErrorCode, MediaPlaybackList, MediaPlaybackState, MediaPlayer, MediaPlayerAudioCategory,
 };
-use windows::Media::Streaming::Adaptive::{AdaptiveMediaSource, AdaptiveMediaSourceCreationStatus};
+use windows::Media::Streaming::Adaptive::{
+    AdaptiveMediaSource, AdaptiveMediaSourceCreationStatus, AdaptiveMediaSourceDownloadRequestedEventArgs,
+};
 use windows::Media::{
     MediaPlaybackAutoRepeatMode, MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
     SystemMediaTransportControlsButton, SystemMediaTransportControlsTimelineProperties,
@@ -86,21 +90,44 @@ pub fn has_output() -> bool {
 }
 
 /// An item for a file. Blocks until the server answers.
-pub fn file_item(url: &str) -> std::result::Result<MediaPlaybackItem, Trouble> {
-    let (stream, kind) = stream::open(url)?;
+pub fn file_item(url: &str, credential: Option<&Credential>) -> std::result::Result<MediaPlaybackItem, Trouble> {
+    let (stream, kind) = stream::open(url, credential)?;
     Ok(MediaPlaybackItem::Create(&MediaSource::CreateFromStream(&stream, &HSTRING::from(kind))?)?)
 }
 
+/// Answers Windows' requests for the parts of a transcode with what the app has fetched. The cookie
+/// they need is never in Windows' hands, which would send it along wherever a server points.
+fn supply(source: &AdaptiveMediaSource, credential: &Credential) -> Result<()> {
+    let credential = credential.clone();
+    source.DownloadRequested(&TypedEventHandler::new(
+        move |_, args: windows::core::Ref<AdaptiveMediaSourceDownloadRequestedEventArgs>| {
+            let args = args.ok()?.clone();
+            let (deferral, credential) = (args.GetDeferral()?, credential.clone());
+            std::thread::spawn(move || {
+                let answer = || -> std::result::Result<(), Trouble> {
+                    let bytes = hls::part(&args.ResourceUri()?.AbsoluteUri()?.to_string_lossy(), &credential)?;
+                    let writer = DataWriter::new()?;
+                    writer.WriteBytes(&bytes)?;
+                    args.Result()?.SetBuffer(&writer.DetachBuffer()?)?;
+                    Ok(())
+                };
+                // Left without an answer Windows asks by itself, is turned down, and the stream fails.
+                if let Err(trouble) = answer() {
+                    log::warn!("part of a transcode didn't come: {}", trouble.reason);
+                }
+                let _ = deferral.Complete();
+            });
+            Ok(())
+        },
+    ))?;
+    Ok(())
+}
+
 /// An item for an HLS playlist. Emby's transcode URL has no .m3u8 to tell by, so the playlist is
-/// fetched here and handed over as what it is. Blocks.
-pub fn hls_item(url: &str) -> std::result::Result<MediaPlaybackItem, Trouble> {
-    let response = crate::data::http::client().get(url).send()?;
-    if !response.status().is_success() {
-        return Err(refused(format!("服务器返回错误 {}", response.status().as_u16())));
-    }
-    // Redirects have been followed: the segments are relative to where the playlist came from.
-    let base = response.url().to_string();
-    let playlist = response.bytes()?;
+/// fetched here and handed over as what it is. With a `credential`, so is all it names. Blocks.
+pub fn hls_item(url: &str, credential: Option<&Credential>) -> std::result::Result<MediaPlaybackItem, Trouble> {
+    // The segments are relative to where the playlist came from in the end.
+    let (base, playlist) = hls::open(url, credential)?;
     let create = || -> Result<_> {
         let base = Uri::CreateUri(&HSTRING::from(base))?;
         let kind = HSTRING::from("application/vnd.apple.mpegurl");
@@ -109,7 +136,11 @@ pub fn hls_item(url: &str) -> std::result::Result<MediaPlaybackItem, Trouble> {
     let created = create()?;
     match created.Status()? {
         AdaptiveMediaSourceCreationStatus::Success => {
-            Ok(MediaPlaybackItem::Create(&MediaSource::CreateFromAdaptiveMediaSource(&created.MediaSource()?)?)?)
+            let source = created.MediaSource()?;
+            if let Some(credential) = credential {
+                supply(&source, credential)?;
+            }
+            Ok(MediaPlaybackItem::Create(&MediaSource::CreateFromAdaptiveMediaSource(&source)?)?)
         }
         status => Err(refused(format!("无法打开转码流（{}）", status.0))),
     }
@@ -271,8 +302,10 @@ impl Engine {
         self.player.PlaybackSession().and_then(|session| session.Position()).map_or(0, millis)
     }
 
+    /// 0 while it isn't known. For a stream without an end Windows says some 29,000 years.
     pub fn duration(&self) -> i64 {
-        self.player.PlaybackSession().and_then(|session| session.NaturalDuration()).map_or(0, millis)
+        let duration = self.player.PlaybackSession().and_then(|session| session.NaturalDuration()).map_or(0, millis);
+        if duration < 365 * 24 * 3_600_000 { duration } else { 0 }
     }
 
     pub fn seek(&self, ms: i64) {
@@ -384,7 +417,7 @@ mod tests {
                     at => format!("{server}/Audio/s{at}/stream?Static=true&api_key=tok"),
                 };
                 std::thread::spawn(move || {
-                    let item = if at == 9 { hls_item(&url) } else { file_item(&url) }.map_err(|trouble| trouble.reason)?;
+                    let item = if at == 9 { hls_item(&url, None) } else { file_item(&url, None) }.map_err(|trouble| trouble.reason)?;
                     let (engine, _events, opened) = start(&item).map_err(|error| error.to_string())?;
                     engine.play();
                     std::thread::sleep(Duration::from_millis(1500));
@@ -412,9 +445,9 @@ mod tests {
         for at in [0, 1, 2, 3, 0, 6] {
             let began = Instant::now();
             let item = if at == 6 {
-                hls_item(&format!("{server}/Audio/s6/universal?api_key=tok&AudioBitRate=320000")).unwrap()
+                hls_item(&format!("{server}/Audio/s6/universal?api_key=tok&AudioBitRate=320000"), None).unwrap()
             } else {
-                file_item(&format!("{server}/Audio/s{at}/stream?Static=true&api_key=tok")).unwrap()
+                file_item(&format!("{server}/Audio/s{at}/stream?Static=true&api_key=tok"), None).unwrap()
             };
             engine.load(&item).unwrap();
             engine.play();
@@ -428,11 +461,34 @@ mod tests {
         }
     }
 
+    /// Against the server in tests/media-server: fnOS' FLAC in fragments, each of which takes the cookie.
+    #[test]
+    #[ignore]
+    fn engine_plays_a_transcode_behind_a_cookie() {
+        use crate::data::models::SourceKind;
+        use crate::data::source::MusicClient;
+        let server = std::env::var("PRIVSONG_TEST_SERVER").expect("PRIVSONG_TEST_SERVER");
+        let client = MusicClient::new("0f8fad5bd9cb469fa16570867728950e");
+        let session = client.authenticate(SourceKind::Fnos, &server, "demo", "demo-pass").unwrap();
+        let songs = client.library_content(&session).unwrap().songs;
+        let song = songs.iter().find(|song| song.name == "母带").unwrap();
+        let stream = client.stream_candidates(&session, song, None, "", None).remove(0);
+        let _lease = client.start_transcode(&session, &song.id, &stream.transcode.unwrap()).unwrap();
+        let item = hls_item(&stream.url, stream.credential.as_ref()).unwrap_or_else(|trouble| panic!("{}", trouble.reason));
+        let (engine, mut events, opened) = start(&item).unwrap();
+        assert_eq!(engine.duration(), 20_000, "{opened}");
+        engine.play();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!((500..3_000).contains(&engine.position()));
+        engine.seek(17_000);
+        assert!(wait(&mut events, 6, |event| matches!(event, EngineEvent::Ended)).is_some());
+    }
+
     #[test]
     #[ignore]
     fn engine_runs_queued_items_together() {
         let server = std::env::var("PRIVSONG_TEST_SERVER").expect("PRIVSONG_TEST_SERVER");
-        let item = |at: usize| file_item(&format!("{server}/Audio/gap{at}/stream?Static=true&api_key=tok")).unwrap();
+        let item = |at: usize| file_item(&format!("{server}/Audio/gap{at}/stream?Static=true&api_key=tok"), None).unwrap();
         let (first, second) = (item(0), item(1));
         let (engine, mut events, opened) = start(&first).unwrap();
         engine.seek(8_000);

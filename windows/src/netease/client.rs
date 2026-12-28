@@ -313,7 +313,7 @@ impl Context {
 }
 
 /// JavaScript's `encodeURIComponent`, which also suits a form value.
-fn uri_component_encode(value: &str) -> String {
+pub fn uri_component_encode(value: &str) -> String {
     const KEPT: &AsciiSet = &NON_ALPHANUMERIC
         .remove(b'-').remove(b'_').remove(b'.').remove(b'!').remove(b'~').remove(b'*').remove(b'\'').remove(b'(').remove(b')');
     utf8_percent_encode(value, KEPT).to_string()

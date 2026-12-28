@@ -261,8 +261,17 @@ jobs:
 
       # The NetEase crypto vectors, the queue, the LRC parser and the tag reader. Tests that play
       # sound need a server and an audio device, so they are ignored here.
+      # The source tests sign in to the mock server and play from it.
       - name: Unit tests
-        run: cargo test --locked
+        if: success() || failure()
+        env:
+          PRIVSONG_TEST_SERVER: http://127.0.0.1:5666
+        run: |
+          $server = Start-Process node -ArgumentList '../tests/media-server/server.mjs', '--port', '5666' -PassThru -NoNewWindow
+          cargo test --locked
+          $result = $LASTEXITCODE
+          Stop-Process $server
+          exit $result
 
       # Inno Setup 6 comes with the runner image.
       - name: Build and pack

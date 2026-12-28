@@ -1,12 +1,12 @@
-//! The signed-in Emby account and its library. The library is kept on disk per account, so a cold
-//! start shows the last one at once and refreshes behind it.
+//! The signed-in account, with Emby or fnOS Music, and its library. The library is kept on disk per
+//! account, so a cold start shows the last one at once and refreshes behind it.
 
 use super::{settings, update_settings};
 use crate::data::activity::AccountActivity;
 use crate::data::audiobook::{AudiobookProgressStore, EpisodeProgress};
-use crate::data::emby::{EmbyClient, EmbyError, LibraryContent};
-use crate::data::http::run;
+use crate::data::http::{Credential, run};
 use crate::data::models::*;
+use crate::data::source::{LibraryContent, MusicClient, ServerError};
 use crate::data::storage;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
@@ -49,8 +49,8 @@ impl Built {
 }
 
 pub struct Library {
-    pub client: EmbyClient,
-    pub session: Option<EmbySession>,
+    pub client: MusicClient,
+    pub session: Option<ServerSession>,
     built: Built,
     pub refreshing: bool,
     pub error: Option<String>,
@@ -77,7 +77,7 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-pub(crate) fn snapshot_file(session: &EmbySession) -> PathBuf {
+pub(crate) fn snapshot_file(session: &ServerSession) -> PathBuf {
     storage::path(&format!("library-{}.json", session.account_id()))
 }
 
@@ -85,9 +85,9 @@ impl Library {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let settings = settings(cx);
         let session = settings.session();
-        let account = session.as_ref().map(EmbySession::account_id);
+        let account = session.as_ref().map(ServerSession::account_id);
         Self {
-            client: EmbyClient { device_id: settings.device_id.as_str().into() },
+            client: MusicClient::new(&settings.device_id),
             built: Built::default(),
             refreshing: session.is_some(),
             session,
@@ -176,7 +176,7 @@ impl Library {
     }
 
     /// The library's own version of a song knows best; one it doesn't hold goes by what was changed here.
-    pub fn is_favorite(&self, song: &EmbyAudioItem) -> bool {
+    pub fn is_favorite(&self, song: &AudioItem) -> bool {
         match self.built.by_id.get(&song.id) {
             Some(known) => known.is_favorite(),
             None => self.other_favorites.get(&song.id).copied().unwrap_or_else(|| song.is_favorite()),
@@ -199,14 +199,29 @@ impl Library {
     }
 
     pub fn recently_played(&self) -> Vec<Song> {
-        recently_played(self.songs(), &self.activity.played)
+        recently_played(self.songs(), self.built.snapshot.play_history.as_ref().unwrap_or(&self.activity.played))
     }
 
-    pub fn is_audiobook_episode(&self, song: &EmbyAudioItem) -> bool {
+    /// The service signed in with. Without an account nothing asks.
+    pub fn source(&self) -> SourceKind {
+        self.session.as_ref().map_or_else(Default::default, |session| session.kind)
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        let service = self.source().capabilities();
+        Capabilities { folders: service.folders && self.built.snapshot.has_folders != Some(false), ..service }
+    }
+
+    /// What the server wants to see with a request for a cover.
+    pub fn credential(&self) -> Option<Credential> {
+        self.client.credential(self.session.as_ref()?)
+    }
+
+    pub fn is_audiobook_episode(&self, song: &AudioItem) -> bool {
         song.is_audiobook_audio() || self.built.episode_ids.contains(&song.id)
     }
 
-    pub fn image_url(&self, song: &EmbyAudioItem, size: u32) -> Option<String> {
+    pub fn image_url(&self, song: &AudioItem, size: u32) -> Option<String> {
         match &song.netease {
             Some(track) => track.artwork_url(size),
             None => self.client.image_url(self.session.as_ref()?, song, size),
@@ -214,15 +229,22 @@ impl Library {
     }
 
     pub fn playlist_image_url(&self, playlist: &MusicPlaylist, size: u32) -> Option<String> {
-        self.client.item_image_url(self.session.as_ref()?, &playlist.id, Some(playlist.image_tag.as_deref()?), size)
+        self.client.playlist_image_url(self.session.as_ref()?, playlist, size)
     }
 
     // ---- Account ----
 
-    pub fn sign_in(&mut self, server: String, username: String, password: String, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    pub fn sign_in(
+        &mut self,
+        kind: SourceKind,
+        server: String,
+        username: String,
+        password: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let session = run(move || client.authenticate(&server, &username, &password)).await.map_err(|error| error.to_string())?;
+            let session = run(move || client.authenticate(kind, &server, &username, &password)).await.map_err(|error| error.to_string())?;
             let _ = this.update(cx, |this, cx| {
                 update_settings(cx, |settings| settings.set_session(&session));
                 this.switch_account(Some(session), cx);
@@ -238,8 +260,8 @@ impl Library {
         self.switch_account(None, cx);
     }
 
-    fn switch_account(&mut self, session: Option<EmbySession>, cx: &mut Context<Self>) {
-        let account = session.as_ref().map(EmbySession::account_id);
+    fn switch_account(&mut self, session: Option<ServerSession>, cx: &mut Context<Self>) {
+        let account = session.as_ref().map(ServerSession::account_id);
         self.refresh = None;
         self.refreshing = false;
         self.error = None;
@@ -309,7 +331,7 @@ impl Library {
                         this.publish(built, cx);
                         this.save();
                     }
-                    Err(EmbyError::Unauthorized) => this.expired = true,
+                    Err(ServerError::Unauthorized) => this.expired = true,
                     Err(error) => this.error = Some(error.to_string()),
                 }
                 cx.notify();
@@ -349,18 +371,18 @@ impl Library {
     pub fn request<T: Send + 'static>(
         &self,
         cx: &mut Context<Self>,
-        work: impl FnOnce(&EmbyClient, &EmbySession) -> Result<T, EmbyError> + Send + 'static,
+        work: impl FnOnce(&MusicClient, &ServerSession) -> Result<T, ServerError> + Send + 'static,
     ) -> Task<Result<T, String>> {
         let (client, session) = (self.client.clone(), self.session.clone());
         cx.spawn(async move |this, cx| {
-            let Some(session) = session else { return Err(EmbyError::Unauthorized.to_string()) };
+            let Some(session) = session else { return Err(ServerError::Unauthorized.to_string()) };
             let asked_as = session.clone();
             let result = run(move || work(&client, &session)).await;
             this.update(cx, |this, cx| {
                 if this.session.as_ref() != Some(&asked_as) {
                     return Err("账号已切换".to_string());
                 }
-                if matches!(result, Err(EmbyError::Unauthorized)) {
+                if matches!(result, Err(ServerError::Unauthorized)) {
                     this.session_expired(cx);
                 }
                 result.map_err(|error| error.to_string())
@@ -373,7 +395,7 @@ impl Library {
     fn write<T: Send + 'static>(
         &self,
         cx: &mut Context<Self>,
-        work: impl FnOnce(&EmbyClient, &EmbySession) -> Result<T, EmbyError> + Send + 'static,
+        work: impl FnOnce(&MusicClient, &ServerSession) -> Result<T, ServerError> + Send + 'static,
     ) -> Task<Result<T, String>> {
         let gate = self.playlist_writes.clone();
         self.request(cx, move |client, session| {
@@ -411,7 +433,7 @@ impl Library {
                 }
                 let unknown = changes.iter().filter(|(id, _)| !this.built.by_id.contains_key(*id));
                 this.other_favorites.extend(unknown.map(|(id, favorite)| (id.clone(), *favorite)));
-                if problem == Some(EmbyError::Unauthorized) {
+                if problem == Some(ServerError::Unauthorized) {
                     this.session_expired(cx);
                 }
                 cx.notify();
@@ -547,14 +569,20 @@ impl Library {
 
     // ---- What playing leaves behind ----
 
-    pub fn record_music(&mut self, song: &EmbyAudioItem, cx: &mut Context<Self>) {
+    pub fn record_music(&mut self, song: &AudioItem, cx: &mut Context<Self>) {
         if song.netease.is_none() && !self.is_audiobook_episode(song) {
             self.activity.record_playback(&song.id);
+            // The server hears of it too; until the next refresh its list is kept up here.
+            if let Some(history) = &mut self.built.snapshot.play_history {
+                history.retain(|id| *id != song.id);
+                history.insert(0, song.id.clone());
+                self.revision += 1;
+            }
             cx.notify();
         }
     }
 
-    pub fn record_audiobook(&mut self, song: &EmbyAudioItem, position_ms: i64, duration_ms: i64, ended: bool, cx: &mut Context<Self>) {
+    pub fn record_audiobook(&mut self, song: &AudioItem, position_ms: i64, duration_ms: i64, ended: bool, cx: &mut Context<Self>) {
         if self.is_audiobook_episode(song) {
             self.audiobook_progress.record(&song.id, EpisodeProgress::from_playback(position_ms, duration_ms, ended, now_ms()));
             cx.notify();
@@ -583,6 +611,8 @@ fn build(content: LibraryContent, previous: LibrarySnapshot, favorites: &HashMap
         audiobook_episodes: content.audiobook_episodes.unwrap_or_else(|| previous.audiobook_episodes.clone()),
         playlists: content.playlists.unwrap_or_else(|| previous.playlists.clone()),
         recently_added: content.recently_added.unwrap_or_else(|| previous.recently_added.clone()),
+        play_history: content.play_history.or_else(|| previous.play_history.clone()),
+        has_folders: content.has_folders.or(previous.has_folders),
         saved_at: now_ms(),
         ..Default::default()
     };
@@ -593,10 +623,10 @@ fn build(content: LibraryContent, previous: LibrarySnapshot, favorites: &HashMap
 #[cfg(test)]
 mod tests {
     // By name: gpui has a `test` macro of its own.
-    use super::{Arc, EmbyAudioItem, HashMap, LibraryContent, LibrarySnapshot, MusicPlaylist, Song, build};
+    use super::{Arc, AudioItem, HashMap, LibraryContent, LibrarySnapshot, MusicPlaylist, Song, build};
 
     fn song(id: &str) -> Song {
-        Arc::new(EmbyAudioItem { id: id.into(), name: id.into(), kind: Some("Audio".into()), ..Default::default() })
+        Arc::new(AudioItem { id: id.into(), name: id.into(), kind: Some("Audio".into()), ..Default::default() })
     }
 
     #[test]
@@ -607,12 +637,22 @@ mod tests {
             audiobook_episodes: vec![song("book")],
             playlists: vec![playlist],
             recently_added: vec![song("2")],
+            play_history: Some(vec!["2".into()]),
+            has_folders: Some(false),
             ..Default::default()
         };
-        let content = LibraryContent { songs: vec![song("1"), song("2")], audiobook_episodes: None, playlists: None, recently_added: None };
+        let content = LibraryContent {
+            songs: vec![song("1"), song("2")],
+            audiobook_episodes: None,
+            playlists: None,
+            recently_added: None,
+            play_history: None,
+            has_folders: None,
+        };
         let favorites = HashMap::from([("2".to_string(), true), ("book".to_string(), true)]);
         let built = build(content.clone(), previous.clone(), &favorites, "account");
         assert_eq!((built.snapshot.songs.len(), built.snapshot.playlists.len(), built.audiobooks.len()), (2, 1, 1));
+        assert_eq!((built.snapshot.play_history.as_deref(), built.snapshot.has_folders), (Some(&["2".to_string()][..]), Some(false)));
         let liked = |id: &str| built.by_id[id].is_favorite();
         assert!(liked("2") && liked("book") && !liked("1"));
         assert!(built.snapshot.recently_added[0].is_favorite() && built.audiobooks[0].episodes[0].is_favorite());

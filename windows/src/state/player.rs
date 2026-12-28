@@ -1,9 +1,9 @@
 //! What plays: the queue, opening each song's stream, moving on when one fails or ends, and
-//! telling Emby, Windows and the saved queue about it. The counterpart of the iOS
+//! telling the server, Windows and the saved queue about it. The counterpart of the iOS
 //! PlayerController and the Android PlaybackService.
 //!
-//! - Each Emby song has a list of streams (`EmbyClient::stream_candidates`); one that fails moves
-//!   on to the next, from where it stopped.
+//! - Each song of the library has a list of streams (`MusicClient::stream_candidates`); one that
+//!   fails moves on to the next, from where it stopped.
 //! - NetEase songs get their stream when they're about to play: the URLs expire.
 //! - About 20 s before a song ends the next is opened and queued in the engine, so the two run
 //!   together without a gap.
@@ -11,9 +11,10 @@
 use super::library::{Library, LibraryEvent};
 use super::netease::Netease;
 use super::{artwork, observe_settings, settings, toast, update_settings};
-use crate::data::emby::{EmbyError, StreamUrl, new_play_session_id};
+use crate::data::fnos::TranscodeLease;
 use crate::data::http::run;
 use crate::data::models::*;
+use crate::data::source::{MusicClient, ServerError, StreamUrl, new_play_session_id};
 use crate::data::storage;
 use crate::netease::client::Context as NeteaseClient;
 use crate::netease::models::{NeteaseError, NeteasePlayback};
@@ -62,7 +63,7 @@ impl Plan {
     }
 
     fn is_transcode(&self) -> bool {
-        self.stream().is_some_and(|stream| stream.is_transcode)
+        self.stream().is_some_and(|stream| stream.transcode.is_some())
     }
 }
 
@@ -70,6 +71,7 @@ struct Active {
     plan: Plan,
     item: MediaPlaybackItem,
     opened: bool,
+    _lease: Option<TranscodeLease>,
 }
 
 /// The song after this one, opened ahead of time.
@@ -78,6 +80,7 @@ struct Prepared {
     plan: Plan,
     /// None while opening, or when that failed: the song then starts the usual way.
     item: Option<MediaPlaybackItem>,
+    lease: Option<TranscodeLease>,
 }
 
 /// A seek the engine may not have caught up with.
@@ -108,9 +111,20 @@ impl From<Trouble> for OpenError {
     }
 }
 
+impl From<ServerError> for OpenError {
+    fn from(error: ServerError) -> Self {
+        match error {
+            ServerError::Network(reason) => Self::Unreachable(reason),
+            error => Self::Refused(error.to_string()),
+        }
+    }
+}
+
 struct Opened {
     item: MediaPlaybackItem,
     trial: Option<bool>,
+    /// Kept for as long as the item is.
+    lease: Option<TranscodeLease>,
 }
 
 pub struct Player {
@@ -133,6 +147,8 @@ pub struct Player {
     seeking: Option<Seeking>,
     /// What Emby was told is playing.
     reported: Option<Plan>,
+    /// The song that has been heard since it was started, so that it counts as played once.
+    heard: Option<String>,
     waiting_since: Option<Instant>,
     paused_since: Option<Instant>,
     stalls: u32,
@@ -173,12 +189,12 @@ static REPORTS: LazyLock<Sender<Report>> = LazyLock::new(|| {
 });
 
 /// Opens what `plan` points at. Blocks on the network.
-fn open_stream(plan: &Plan, netease: Option<NeteaseClient>) -> Result<Opened, OpenError> {
+fn open_stream(plan: &Plan, account: Option<(MusicClient, ServerSession)>, netease: Option<NeteaseClient>) -> Result<Opened, OpenError> {
     if let Some(track) = &plan.song.netease {
         let client = netease.ok_or(OpenError::NeteaseSignedOut)?;
         return match client.playback(track, plan.song.duration_ms()) {
-            Ok(NeteasePlayback::Full { url }) => Ok(Opened { item: file_item(&url)?, trial: Some(false) }),
-            Ok(NeteasePlayback::Trial { url, .. }) => Ok(Opened { item: file_item(&url)?, trial: Some(true) }),
+            Ok(NeteasePlayback::Full { url }) => Ok(Opened { item: file_item(&url, None)?, trial: Some(false), lease: None }),
+            Ok(NeteasePlayback::Trial { url, .. }) => Ok(Opened { item: file_item(&url, None)?, trial: Some(true), lease: None }),
             Ok(NeteasePlayback::Unavailable) => Err(OpenError::Unavailable),
             Err(NeteaseError::NotSignedIn) => Err(OpenError::NeteaseSignedOut),
             Err(NeteaseError::Network(message)) => Err(OpenError::Unreachable(message)),
@@ -186,15 +202,16 @@ fn open_stream(plan: &Plan, netease: Option<NeteaseClient>) -> Result<Opened, Op
         };
     }
     let stream = plan.stream().ok_or_else(|| OpenError::Refused("没有可用的音源".into()))?;
-    let item = if stream.is_transcode {
-        hls_item(&stream.url)?
-    } else {
-        file_item(&stream.url)?
+    let credential = stream.credential.as_ref();
+    let Some(wanted) = &stream.transcode else {
+        return Ok(Opened { item: file_item(&stream.url, credential)?, trial: None, lease: None });
     };
-    Ok(Opened { item, trial: None })
+    let (client, session) = account.ok_or_else(|| OpenError::Refused("未登录".into()))?;
+    let lease = client.start_transcode(&session, &plan.song.id, wanted)?;
+    Ok(Opened { item: hls_item(&stream.url, credential)?, trial: None, lease })
 }
 
-fn queue_file(session: &EmbySession) -> PathBuf {
+fn queue_file(session: &ServerSession) -> PathBuf {
     storage::path(&format!("queue-{}.json", session.account_id()))
 }
 
@@ -260,6 +277,7 @@ impl Player {
             start_at: 0,
             seeking: None,
             reported: None,
+            heard: None,
             waiting_since: None,
             paused_since: None,
             stalls: 0,
@@ -565,9 +583,18 @@ impl Player {
         Plan { song: song.clone(), play_session_id, streams, at: 0 }
     }
 
+    /// What library songs are opened with.
+    fn account(&self, cx: &App) -> Option<(MusicClient, ServerSession)> {
+        let library = self.library.read(cx);
+        Some((library.client.clone(), library.session.clone()?))
+    }
+
     /// Starts the current entry afresh.
     fn start(&mut self, position_ms: i64, autoplay: bool, cx: &mut Context<Self>) {
         let Some(song) = self.current().cloned() else { return };
+        if position_ms == 0 {
+            self.heard = None;
+        }
         self.netease_retried = false;
         self.stalls = 0;
         self.start_plan(self.plan(&song, cx), position_ms, autoplay, cx);
@@ -593,10 +620,10 @@ impl Player {
         self.keep_ticking(cx);
         self.show_status(cx);
         cx.notify();
-        let (attempt, netease) = (self.attempt, self.netease.read(cx).context());
+        let (attempt, account, netease) = (self.attempt, self.account(cx), self.netease.read(cx).context());
         cx.spawn(async move |this, cx| {
             let opening = plan.clone();
-            let opened = run(move || open_stream(&opening, netease)).await;
+            let opened = run(move || open_stream(&opening, account, netease)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.attempt != attempt {
                     // Skipped before it opened: the server may be transcoding it all the same.
@@ -609,7 +636,7 @@ impl Player {
                         }
                         let loaded = this.engine.as_mut().map(|engine| engine.load(&opened.item));
                         match loaded {
-                            Some(Ok(())) => this.active = Some(Active { plan, item: opened.item, opened: false }),
+                            Some(Ok(())) => this.active = Some(Active { plan, item: opened.item, opened: false, _lease: opened.lease }),
                             Some(Err(error)) => this.stream_failed(plan, OpenError::Refused(error.message()), cx),
                             None => {
                                 toast(cx, "Windows 媒体组件不可用。如果是 N 版 Windows，请先安装“媒体功能包”。");
@@ -624,7 +651,7 @@ impl Player {
         .detach();
     }
 
-    /// Closes the stream and tells Emby the song has stopped.
+    /// Closes the stream, and with it its transcode, and tells Emby the song has stopped.
     fn close_stream(&mut self, cx: &mut Context<Self>) {
         self.drop_preparation(cx);
         self.record_audiobook(false, cx);
@@ -682,7 +709,8 @@ impl Player {
                 self.stalls = 0;
                 let natural = self.engine.as_ref().map_or(0, |engine| engine.duration());
                 self.set_clock(0, if natural > 0 { natural } else { prepared.plan.song.duration_ms() }, cx);
-                self.active = Some(Active { plan: prepared.plan.clone(), item, opened: true });
+                self.heard = None;
+                self.active = Some(Active { plan: prepared.plan.clone(), item, opened: true, _lease: prepared.lease });
                 self.started(prepared.plan, cx);
                 self.show_current(cx);
                 self.save_soon(cx);
@@ -690,7 +718,7 @@ impl Player {
             EngineEvent::Failed { item, unreachable, reason } => {
                 if let Some(prepared) = self.prepared.as_mut().filter(|prepared| prepared.item.as_ref() == Some(&item)) {
                     log::warn!("the next song's stream failed: {reason}");
-                    prepared.item = None;
+                    (prepared.item, prepared.lease) = (None, None);
                     if let Some(engine) = &self.engine {
                         engine.withdraw(&item);
                     }
@@ -889,10 +917,7 @@ impl Player {
         self.drop_preparation(cx);
         let Some(active) = self.active.as_ref().filter(|active| active.plan.song.netease.is_none()) else { return };
         let wanted = self.plan(&active.plan.song, cx);
-        let kind = |plan: &Plan| {
-            let url = plan.stream().and_then(|stream| url::Url::parse(&stream.url).ok());
-            url.and_then(|url| url.query_pairs().find(|(name, _)| name == "AudioBitRate").map(|(_, rate)| rate.into_owned()))
-        };
+        let kind = |plan: &Plan| plan.stream().and_then(|stream| stream.transcode);
         if kind(&wanted) != kind(&active.plan) {
             self.reconnect(cx);
         }
@@ -981,6 +1006,7 @@ impl Player {
             self.waiting_since = None;
             self.paused_since = None;
             self.skipped_in_a_row = 0;
+            self.song_heard(cx);
             // A long audiobook survives any number of separate drops, just not three in a row.
             if self.smooth_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(30) {
                 self.stalls = 0;
@@ -1027,11 +1053,11 @@ impl Player {
         }
         let Some(entry) = self.queue.following().and_then(|at| self.queue.entries.get(at)).cloned() else { return };
         let plan = self.plan(&entry.song, cx);
-        self.prepared = Some(Prepared { key: entry.key, plan: plan.clone(), item: None });
-        let (attempt, netease) = (self.attempt, self.netease.read(cx).context());
+        self.prepared = Some(Prepared { key: entry.key, plan: plan.clone(), item: None, lease: None });
+        let (attempt, account, netease) = (self.attempt, self.account(cx), self.netease.read(cx).context());
         cx.spawn(async move |this, cx| {
             let opening = plan.clone();
-            let opened = run(move || open_stream(&opening, netease)).await;
+            let opened = run(move || open_stream(&opening, account, netease)).await;
             let _ = this.update(cx, |this, cx| {
                 let session = plan.play_session_id.as_str();
                 let wanted = this.attempt == attempt
@@ -1045,7 +1071,7 @@ impl Player {
                 }
                 let queued = this.engine.as_ref().is_some_and(|engine| engine.append(&opened.item).is_ok());
                 if let Some(prepared) = this.prepared.as_mut().filter(|_| queued) {
-                    prepared.item = Some(opened.item);
+                    (prepared.item, prepared.lease) = (Some(opened.item), opened.lease);
                 }
             });
         })
@@ -1076,7 +1102,24 @@ impl Player {
         }
     }
 
-    // ---- Emby's play reports ----
+    // ---- What the server hears ----
+
+    /// The song can be heard now, rather than just being opened: that's when it counts as played.
+    fn song_heard(&mut self, cx: &App) {
+        let Some(song) = self.active.as_ref().map(|active| &active.plan.song).filter(|song| song.netease.is_none()) else { return };
+        if self.heard.as_ref() == Some(&song.id) {
+            return;
+        }
+        let id = song.id.clone();
+        self.heard = Some(id.clone());
+        let Some((client, session)) = self.account(cx) else { return };
+        let send = move || {
+            if let Err(error) = client.report_heard(&session, &id) {
+                log::debug!("reporting a played song failed: {error}");
+            }
+        };
+        let _ = REPORTS.send(Report { send: Box::new(send), stale_after: None });
+    }
 
     fn report(&self, path: &'static str, cx: &mut Context<Self>) {
         if let Some(send) = self.report_job(path, cx) {
@@ -1095,7 +1138,7 @@ impl Player {
             let result = client.report_playback(
                 &session, path, &plan.song, &plan.play_session_id, plan.is_transcode(), position, paused, volume,
             );
-            if let Err(error) = result.or_else(|error| if error == EmbyError::Unauthorized { Ok(()) } else { Err(error) }) {
+            if let Err(error) = result.or_else(|error| if error == ServerError::Unauthorized { Ok(()) } else { Err(error) }) {
                 log::debug!("report {path} failed: {error}");
             }
         })
@@ -1144,9 +1187,9 @@ impl Player {
         self.show_status(cx);
         let library = self.library.read(cx);
         let Some(url) = library.image_url(&song, 320) else { return };
-        let authorization = artwork::authorization(library, &url);
+        let credential = library.credential().filter(|_| song.netease.is_none());
         cx.spawn(async move |this, cx| {
-            let Some(cover) = run(move || artwork::fetch(&url, authorization)).await else { return };
+            let Some(cover) = run(move || artwork::fetch(&url, credential)).await else { return };
             let _ = this.update(cx, |this, _| {
                 if let Some(engine) = this.engine.as_ref().filter(|_| this.shown_song.as_ref() == Some(&song.id)) {
                     engine.show_song(&song.name, &artist, &album, Some(&cover));
@@ -1240,5 +1283,8 @@ impl Player {
             engine.clear_controls();
             engine.unload();
         }
+        // Giving up what's open ends its transcode; the server should hear that as well.
+        (self.active, self.prepared) = (None, None);
+        self.library.read(cx).client.finish_transcodes(Duration::from_millis(1500));
     }
 }

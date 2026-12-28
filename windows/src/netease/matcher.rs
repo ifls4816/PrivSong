@@ -1,6 +1,6 @@
-//! 「VIP 歌曲用 Emby 音源」: finds NetEase songs in the Emby library.
+//! 「VIP 歌曲用 Emby 音源」, or 飞牛音乐's: finds NetEase songs in the server's library.
 
-use crate::data::models::{EmbyAudioItem, Song};
+use crate::data::models::{AudioItem, Song};
 use crate::platform::text::simplified;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -11,7 +11,7 @@ pub struct NeteaseSongList {
     pub songs: Vec<Song>,
     /// Rows that can't be played.
     pub unavailable: HashSet<String>,
-    /// Songs swapped in from the Emby library.
+    /// Songs swapped in from the library.
     pub from_library: HashSet<String>,
 }
 
@@ -27,7 +27,7 @@ impl NeteaseSongList {
 
     /// VIP songs are swapped for their library song, or kept and marked unavailable when there is
     /// none. A library song two NetEase songs match is listed once.
-    pub fn resolving(songs: &[Song], library_song: impl Fn(&EmbyAudioItem) -> Option<Song>) -> Self {
+    pub fn resolving(songs: &[Song], library_song: impl Fn(&AudioItem) -> Option<Song>) -> Self {
         let mut list = Self::default();
         let mut listed = HashSet::new();
         for song in songs {
@@ -56,7 +56,7 @@ struct SongKeys {
 }
 
 impl SongKeys {
-    fn new(song: &EmbyAudioItem) -> Self {
+    fn new(song: &AudioItem) -> Self {
         let names = song.artists.iter().flatten().chain(&song.album_artist);
         Self { title: key(&song.name), base_title: key(&without_brackets(&song.name)), artists: artist_keys(names.map(String::as_str)) }
     }

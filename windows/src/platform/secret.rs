@@ -1,9 +1,10 @@
-//! Secrets sealed with DPAPI: only this Windows account on this PC can open them.
+//! Secrets sealed with DPAPI, which only this Windows account on this PC can open, and the digest of
+//! those that aren't kept at all.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
-    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    BCRYPT_SHA256_ALG_HANDLE, BCryptHash, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows::core::w;
 
@@ -33,6 +34,13 @@ pub fn open(sealed: &str) -> Option<String> {
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe { CryptUnprotectData(&blob(&bytes), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }.ok()?;
     String::from_utf8(take(out)).ok()
+}
+
+/// The text's SHA-256 in lower-case hex.
+pub fn sha256_hex(text: &str) -> String {
+    let mut digest = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, text.as_bytes(), &mut digest) }.ok().expect("SHA-256 is part of Windows");
+    crate::netease::crypto::hex(&digest)
 }
 
 #[cfg(test)]

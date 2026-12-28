@@ -353,7 +353,7 @@ pub fn spinner(size: f32, color: Hsla) -> impl IntoElement {
     )
 }
 
-/// A small outlined tag such as 「EMBY」 or 「试听」.
+/// A small outlined tag such as 「EMBY」, 「飞牛」 or 「试听」.
 pub fn tag(text: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .flex_none()

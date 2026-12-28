@@ -117,7 +117,7 @@ impl Render for Nav {
         let collapsed = nav_collapsed(window, cx);
         let state = app(cx).clone();
         let library = state.library.read(cx);
-        let has_books = !library.audiobooks().is_empty();
+        let (has_books, has_folders) = (!library.audiobooks().is_empty(), library.capabilities().folders);
         let playlists = library.playlists();
         let signed_in = state.netease.read(cx).is_signed_in();
         let heading = |text: &'static str, cx: &App| {
@@ -197,7 +197,7 @@ impl Render for Nav {
                     .child(self.item(Route::Albums, icons::ALBUM, "专辑", collapsed, window, cx))
                     .child(self.item(Route::Artists, icons::ARTIST, "艺人", collapsed, window, cx))
                     .when(has_books, |nav| nav.child(self.item(Route::Audiobooks, icons::BOOK, "有声书", collapsed, window, cx)))
-                    .child(self.item(Route::Folder(None), icons::FOLDER, "文件夹", collapsed, window, cx))
+                    .when(has_folders, |nav| nav.child(self.item(Route::Folder(None), icons::FOLDER, "文件夹", collapsed, window, cx)))
                     .child(self.item(Route::Favorites, icons::HEART, "我喜欢的", collapsed, window, cx))
                     .child(self.item(Route::RecentlyPlayed, icons::HISTORY, "最近播放", collapsed, window, cx)),
             )

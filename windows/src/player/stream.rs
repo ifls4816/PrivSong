@@ -4,10 +4,11 @@
 //! A thread fetches ahead of the reading, in requests of a few megabytes. A dropped connection only
 //! means asking again from where it broke, so it's heard only if it outlasts what's in memory.
 
-use crate::data::http::describe;
+use crate::data::http::{Credential, describe, get_file};
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, Response};
-use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, HeaderMap, RANGE};
+use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, HeaderMap};
+use reqwest::redirect::Policy;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::ops::Range;
@@ -37,11 +38,12 @@ const REFUSALS: u32 = 3;
 const TIMED_OUT: HRESULT = HRESULT(0x8007_2EE2_u32 as i32);
 
 /// Its timeout is for each step rather than a whole request: shorter than the time after which the
-/// player calls a song stuck, so asking again comes first.
+/// player calls a song stuck, so asking again comes first. Redirects are followed by `get_file`.
 static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .user_agent(concat!("PrivSong/", env!("CARGO_PKG_VERSION"), " (Windows)"))
         .timeout(Duration::from_secs(6))
+        .redirect(Policy::none())
         .build()
         .expect("Schannel is part of Windows")
 });
@@ -83,6 +85,7 @@ struct State {
 
 struct Shared {
     url: String,
+    credential: Option<Credential>,
     size: u64,
     state: Mutex<State>,
     /// A block came, a reading moved on or waits, or the stream was closed.
@@ -165,7 +168,7 @@ impl Shared {
     }
 
     fn request(&self, range: &Range<u64>) -> std::result::Result<Response, Trouble> {
-        ask(&self.url, range).and_then(|response| match total(response.status(), response.headers(), response.content_length()) {
+        ask(&self.url, self.credential.as_ref(), range).and_then(|response| match total(response.status(), response.headers(), response.content_length()) {
             // Another file has taken its place.
             Some(size) if size != self.size => Err(refused("服务器上的文件变了")),
             _ => Ok(response),
@@ -245,8 +248,8 @@ impl Shared {
     }
 }
 
-fn ask(url: &str, range: &Range<u64>) -> std::result::Result<Response, Trouble> {
-    let response = CLIENT.get(url).header(RANGE, format!("bytes={}-{}", range.start, range.end - 1)).send()?;
+fn ask(url: &str, credential: Option<&Credential>, range: &Range<u64>) -> std::result::Result<Response, Trouble> {
+    let response = get_file(&CLIENT, url, credential, Some(&format!("bytes={}-{}", range.start, range.end - 1)))?;
     match response.status() {
         status if status.is_success() => Ok(response),
         status => Err(refused(format!("服务器返回错误 {}", status.as_u16()))),
@@ -277,14 +280,15 @@ struct SongStream {
     at: AtomicU64,
 }
 
-/// Opens the file at `url`, and tells its type as the server names it. Blocks until it answers.
-pub fn open(url: &str) -> std::result::Result<(IRandomAccessStream, String), Trouble> {
-    let response = ask(url, &(0..LEG))?;
+/// Opens the file at `url`, and tells its type as the server names it. Its server sees the
+/// `credential` with each request. Blocks until it answers.
+pub fn open(url: &str, credential: Option<&Credential>) -> std::result::Result<(IRandomAccessStream, String), Trouble> {
+    let response = ask(url, credential, &(0..LEG))?;
     let size = total(response.status(), response.headers(), response.content_length()).filter(|size| *size > 0);
     let size = size.ok_or_else(|| refused("服务器没有给出文件大小"))?;
     let kind = response.headers().get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
     let kind = kind.split(';').next().unwrap_or_default().trim().to_string();
-    let shared = Arc::new(Shared { url: url.into(), size, state: Default::default(), changed: Condvar::new() });
+    let shared = Arc::new(Shared { url: url.into(), credential: credential.cloned(), size, state: Default::default(), changed: Condvar::new() });
     let downloading = shared.clone();
     std::thread::Builder::new()
         .name("song".into())
@@ -401,6 +405,8 @@ mod tests {
     struct Server {
         url: String,
         requests: Arc<AtomicUsize>,
+        /// Requests that came with a cookie.
+        cookies: Arc<AtomicUsize>,
         down: Arc<AtomicBool>,
     }
 
@@ -412,10 +418,11 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/song", listener.local_addr().unwrap());
         let (requests, down) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
-        let (counted, broken) = (requests.clone(), down.clone());
+        let cookies = Arc::new(AtomicUsize::new(0));
+        let (counted, broken, seen) = (requests.clone(), down.clone(), cookies.clone());
         std::thread::spawn(move || {
             for socket in listener.incoming() {
-                let (mut socket, requests, down) = (socket.unwrap(), counted.clone(), broken.clone());
+                let (mut socket, requests, down, cookies) = (socket.unwrap(), counted.clone(), broken.clone(), seen.clone());
                 std::thread::spawn(move || {
                     let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
                     let mut range = None;
@@ -424,6 +431,9 @@ mod tests {
                         if let Some(asked) = line.to_lowercase().strip_prefix("range: bytes=") {
                             let (start, end) = asked.split_once('-').unwrap();
                             range = Some((start.parse::<u64>().unwrap(), end.parse::<u64>().unwrap()));
+                        }
+                        if line.to_lowercase().starts_with("cookie:") {
+                            cookies.fetch_add(1, Relaxed);
                         }
                         if !line.is_empty() {
                             continue;
@@ -455,7 +465,7 @@ mod tests {
                 });
             }
         });
-        Server { url, requests, down }
+        Server { url, requests, cookies, down }
     }
 
     fn read(stream: &IRandomAccessStream, from: u64, count: u32) -> Result<Vec<u8>> {
@@ -478,7 +488,7 @@ mod tests {
         for manner in [Manner::Ranges, Manner::Whole, Manner::Drops] {
             let size = 6_000_123;
             let server = serve(size, manner);
-            let (stream, kind) = open(&server.url).unwrap();
+            let (stream, kind) = open(&server.url, None).unwrap();
             assert_eq!((stream.Size().unwrap(), kind.as_str()), (size, "audio/flac"));
             // The head, the index at the end, then the music, a jump back, and past the end.
             for (from, count) in [(0, 100), (size - 70_000, 70_000), (100, 200_000), (4_000_000, 1_000_000), (65_535, 2), (size - 5, 100), (size, 10)] {
@@ -493,7 +503,7 @@ mod tests {
     fn plays_a_long_file_through_within_its_memory() {
         let size = 40 << 20;
         let server = serve(size, Manner::Ranges);
-        let (stream, _) = open(&server.url).unwrap();
+        let (stream, _) = open(&server.url, None).unwrap();
         for part in 0..size / (1 << 20) {
             check(&stream, size, part << 20, 1 << 20);
         }
@@ -519,7 +529,7 @@ mod tests {
     fn rides_out_a_lost_connection_but_not_a_refusal() {
         let size = 30 << 20;
         let server = serve(size, Manner::Ranges);
-        let (stream, _) = open(&server.url).unwrap();
+        let (stream, _) = open(&server.url, None).unwrap();
         check(&stream, size, 0, 1000);
         server.down.store(true, Relaxed);
         let (back, down) = (Instant::now() + Duration::from_millis(900), server.down.clone());
@@ -531,17 +541,34 @@ mod tests {
         assert!(Instant::now() >= back);
 
         let server = serve(size, Manner::RefusesLater);
-        let (stream, _) = open(&server.url).unwrap();
+        let (stream, _) = open(&server.url, None).unwrap();
         check(&stream, size, 0, 1000);
         assert_eq!(read(&stream, 25 << 20, 1000).unwrap_err().code(), E_FAIL);
-        assert!(!open(&server.url).unwrap_err().unreachable);
-        assert!(open("http://127.0.0.1:9/").unwrap_err().unreachable);
+        assert!(!open(&server.url, None).unwrap_err().unreachable);
+        assert!(open("http://127.0.0.1:9/", None).unwrap_err().unreachable);
+    }
+
+    #[test]
+    fn every_part_of_a_redirected_song_is_fetched_without_the_cookie() {
+        use crate::data::http::tests::{redirect, serve as answer};
+        let size = 9_000_000;
+        let drive = serve(size, Manner::Ranges);
+        let away = drive.url.clone();
+        let (server, log) = answer(move |_| redirect(&away));
+        let credential = Credential::new(&server, "Cookie", "music-token=secret".into()).unwrap();
+        let (stream, _) = open(&format!("{server}stream"), Some(&credential)).unwrap();
+        check(&stream, size, 8_000_000, 100_000);
+        check(&stream, size, 0, 100_000);
+        // Each request starts at the server again, as the address it gives may not last.
+        let log = log.lock().unwrap();
+        assert!(log.len() >= 2 && log.iter().all(|request| request.contains("cookie: music-token=secret")));
+        assert_eq!(drive.cookies.load(Relaxed), 0);
     }
 
     #[test]
     fn stops_downloading_when_nobody_reads() {
         let server = serve(60 << 20, Manner::Ranges);
-        let (stream, _) = open(&server.url).unwrap();
+        let (stream, _) = open(&server.url, None).unwrap();
         let shared = {
             let inner: &SongStream = unsafe { windows::core::AsImpl::as_impl(&stream) };
             Arc::downgrade(&inner.download.0)

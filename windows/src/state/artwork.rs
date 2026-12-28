@@ -1,8 +1,8 @@
 //! Covers: kept on disk so they don't come over the network again, and decoded in memory at the
 //! size they're shown at, the least recently shown leaving first.
 
-use super::{app, library::Library};
-use crate::data::http;
+use super::app;
+use crate::data::http::{self, Credential};
 use crate::data::storage;
 use crate::netease::crypto::md5_hex;
 use gpui_kit::*;
@@ -42,17 +42,13 @@ fn file_of(url: &str) -> PathBuf {
     storage::artwork_dir().join(md5_hex(url))
 }
 
-/// The cover's file, from disk or the server. Blocks.
-pub fn fetch(url: &str, authorization: Option<String>) -> Option<Vec<u8>> {
+/// The cover's file, from disk or the server, which may want the session's `credential`. Blocks.
+pub fn fetch(url: &str, credential: Option<Credential>) -> Option<Vec<u8>> {
     let file = file_of(url);
     if let Ok(bytes) = std::fs::read(&file) {
         return Some(bytes);
     }
-    let mut request = http::client().get(url);
-    if let Some(authorization) = authorization {
-        request = request.header("X-Emby-Authorization", authorization);
-    }
-    let response = request.send().ok().filter(|response| response.status().is_success())?;
+    let response = http::get_file(http::direct(), url, credential.as_ref(), None).ok().filter(|response| response.status().is_success())?;
     let bytes = response.bytes().ok()?.to_vec();
     // Only what decodes is worth keeping.
     image::guess_format(&bytes).ok()?;
@@ -61,12 +57,6 @@ pub fn fetch(url: &str, authorization: Option<String>) -> Option<Vec<u8>> {
         let _ = std::fs::rename(&temporary, &file);
     }
     Some(bytes)
-}
-
-/// The Emby token goes only to the server it belongs to.
-pub fn authorization(library: &Library, url: &str) -> Option<String> {
-    let session = library.session.as_ref().filter(|session| url.starts_with(&session.server_url))?;
-    Some(library.client.authorization_header(Some(&session.access_token)))
 }
 
 fn decode(bytes: &[u8], size: u32) -> Option<RgbaImage> {
@@ -160,9 +150,9 @@ impl Artwork {
             self.loading += 1;
             cx.spawn(async move |this, cx| {
                 let wanted = key.clone();
-                let Ok(authorization) = this.read_with(cx, |_, cx| authorization(app(cx).library.read(cx), &wanted.url)) else { return };
+                let Ok(credential) = this.read_with(cx, |_, cx| app(cx).library.read(cx).credential()) else { return };
                 let image = http::run(move || {
-                    let bytes = fetch(&wanted.url, authorization)?;
+                    let bytes = fetch(&wanted.url, credential)?;
                     let image = decode(&bytes, wanted.size)?;
                     Some((image.len(), render_image(image)))
                 })

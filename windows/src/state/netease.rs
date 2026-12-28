@@ -1,5 +1,5 @@
-//! The NetEase Cloud Music account and its recommendation lists. Separate from the Emby account:
-//! it has its own QR login and stays signed in when the Emby connection changes.
+//! The NetEase Cloud Music account and its recommendation lists. Separate from the music server's
+//! account: it has its own QR login and stays signed in when that connection changes.
 
 use super::app;
 use crate::data::http::run;
@@ -30,6 +30,7 @@ struct Saved {
     credentials_sealed: Option<String>,
     device: Option<NeteaseDevice>,
     profile: Option<NeteaseProfile>,
+    /// From the library, that is. The name is from when that could only be Emby's.
     vip_likes_from_emby: bool,
 }
 
@@ -399,21 +400,21 @@ impl Netease {
 
     // ---- 「VIP 歌曲用 Emby 音源」 ----
 
-    pub fn plays_vip_from_emby(&self) -> bool {
+    pub fn plays_vip_from_library(&self) -> bool {
         self.saved.vip_likes_from_emby
     }
 
-    pub fn set_plays_vip_from_emby(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub fn set_plays_vip_from_library(&mut self, on: bool, cx: &mut Context<Self>) {
         self.saved.vip_likes_from_emby = on;
         self.saved.save();
         self.library_changed(cx);
     }
 
-    /// The Emby library the switch matches against changed: match again, off the UI thread.
+    /// The library the switch matches against changed: match again, off the UI thread.
     pub fn library_changed(&mut self, cx: &mut Context<Self>) {
         self.matcher = None;
         self.matching = None;
-        if self.plays_vip_from_emby() {
+        if self.plays_vip_from_library() {
             let songs = app(cx).library.read(cx).songs().clone();
             self.matching = Some(cx.spawn(async move |this, cx| {
                 let matcher = run(move || LibraryMatcher::new(&songs)).await;
@@ -428,7 +429,7 @@ impl Netease {
 
     fn resolve_likes(&mut self, cx: &mut Context<Self>) {
         let songs = self.source(NeteaseSource::Likes).songs;
-        self.likes = match (&self.matcher, self.plays_vip_from_emby()) {
+        self.likes = match (&self.matcher, self.plays_vip_from_library()) {
             (_, false) => NeteaseSongList::plain(songs),
             (Some(matcher), true) => matcher.resolve(&songs),
             (None, true) => NeteaseSongList::resolving(&songs, |_| None),

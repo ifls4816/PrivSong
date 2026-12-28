@@ -67,10 +67,12 @@ pub struct SongTable {
     /// The album's own numbers in place of covers.
     numbered: bool,
     play: Option<Play>,
-    /// Set while a playlist is edited: rows then move and leave, and don't sort.
+    /// Set while a playlist is edited: rows then leave, move if they can, and don't sort.
     edit: Option<Edit>,
     /// While that is being saved nothing moves: it would be lost.
     locked: bool,
+    /// Whether the playlist being edited keeps its songs in an order of one's own.
+    ordered: bool,
     /// A line for a row in place of its artist, such as where a chapter was left.
     note: Option<Note>,
     scroll: UniformListScrollHandle,
@@ -111,6 +113,7 @@ impl SongTable {
             play: None,
             edit: None,
             locked: false,
+            ordered: false,
             note: None,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -145,8 +148,8 @@ impl SongTable {
         self.from_library = from_library;
     }
 
-    pub fn set_edit(&mut self, edit: Option<Edit>, cx: &mut Context<Self>) {
-        self.edit = edit;
+    pub fn set_edit(&mut self, edit: Option<Edit>, ordered: bool, cx: &mut Context<Self>) {
+        (self.edit, self.ordered) = (edit, ordered);
         self.locked = false;
         self.sort = None;
         self.resort();
@@ -217,7 +220,7 @@ impl SongTable {
     }
 
     fn is_available(&self, song: &Song) -> bool {
-        !self.unavailable.contains(&song.id)
+        !song.is_missing && !self.unavailable.contains(&song.id)
     }
 
     /// Plays the list as it's shown, from `row`.
@@ -361,6 +364,7 @@ impl SongTable {
         let available = self.is_available(&song);
         let selected = self.selected.contains(&row);
         let editing = self.edit.is_some() && !self.locked;
+        let moves = editing && self.ordered;
         let note = self.note.as_ref().and_then(|note| note(self.order[row]));
         let url = app(cx).library.read(cx).image_url(&song, super::widgets::cover_pixels(36., window.scale_factor()));
         let group = SharedString::from(format!("song-{row}"));
@@ -412,7 +416,7 @@ impl SongTable {
         };
 
         let under_title = note.clone().or_else(|| (!columns.artist).then(|| if columns.quality { song.artist_line() } else { song.subtitle() }));
-        let badge = self.from_library.contains(&song.id);
+        let (badge, source) = (self.from_library.contains(&song.id), app(cx).library.read(cx).source());
         let trial = app(cx).netease.read(cx).is_trial(&song.id);
         let title = div()
             .flex_basis(px(0.))
@@ -428,7 +432,7 @@ impl SongTable {
                     .gap(px(6.))
                     .min_w_0()
                     .child(div().min_w_0().truncate().text_color(name_color).when(current, |name| name.font_weight(FontWeight::SEMIBOLD)).child(song.name.clone()))
-                    .when(badge, |line| line.child(tag("EMBY", p.accent_text)))
+                    .when(badge, |line| line.child(tag(source.tag(), p.accent_text)))
                     .when(trial, |line| line.child(tag("试听", p.accent_text))),
             )
             .when_some(under_title, |title, text| title.child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(p.text_secondary).child(text)));
@@ -501,7 +505,7 @@ impl SongTable {
                 if event.click_count() == 2 && !event.modifiers().modified() { this.play_row(row, window, cx) } else { this.select(row, event.modifiers(), cx) }
             }))
             .map(|line| {
-                if editing {
+                if moves {
                     line.on_drag(DraggedRow(row, dragged), |dragged, _, _, cx| cx.new(|_| dragged.1.clone()))
                         .drag_over::<DraggedRow>(move |style, dragged, _, _| {
                             if dragged.0 < row { style.border_b_2().border_color(p.accent) } else { style.border_t_2().border_color(p.accent) }

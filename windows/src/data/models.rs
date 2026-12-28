@@ -1,22 +1,82 @@
-//! Emby items and what the library screens group them into: the counterpart of Models.kt and
-//! EmbyModels.swift.
+//! Songs, sessions, and what the library screens group songs into: the counterpart of Models.kt and
+//! EmbyModels.swift. A song has the shape Emby gives it, as in the other apps; what fnOS sends is
+//! turned into that (see fnos.rs).
 
 use crate::netease::models::NeteaseTrack;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-pub type Song = Arc<EmbyAudioItem>;
+pub type Song = Arc<AudioItem>;
+
+/// The music service a session is with. Sessions saved before there was a choice are Emby's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    #[default]
+    Emby,
+    Fnos,
+}
+
+/// What a service can do. The screens leave out what it can't.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Capabilities {
+    /// The library can be browsed by folder.
+    pub folders: bool,
+    /// A playlist's songs can be put in another order.
+    pub playlist_order: bool,
+    /// The most characters a playlist's name can have.
+    pub playlist_name: usize,
+    /// The server tells its own address on the local network, to play from there.
+    pub local_address: bool,
+}
+
+impl SourceKind {
+    /// In the order the sign-in page offers them.
+    pub const ALL: [Self; 2] = [Self::Fnos, Self::Emby];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Emby => "Emby",
+            Self::Fnos => "飞牛音乐",
+        }
+    }
+
+    /// The name as it stands inside a Chinese sentence, where only Latin letters are set apart.
+    pub fn in_text(self) -> &'static str {
+        match self {
+            Self::Emby => " Emby ",
+            Self::Fnos => "飞牛音乐",
+        }
+    }
+
+    /// Short enough for a tag beside a song.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Emby => "EMBY",
+            Self::Fnos => "飞牛",
+        }
+    }
+
+    pub fn capabilities(self) -> Capabilities {
+        match self {
+            Self::Emby => Capabilities { folders: true, playlist_order: true, playlist_name: 120, local_address: true },
+            Self::Fnos => Capabilities { folders: true, playlist_order: false, playlist_name: 32, local_address: false },
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EmbySession {
+pub struct ServerSession {
+    #[serde(default)]
+    pub kind: SourceKind,
     pub server_url: String,
     pub user_id: String,
     pub username: String,
     pub access_token: String,
 }
 
-impl EmbySession {
+impl ServerSession {
     /// Library snapshots, queues and history are kept per server and user.
     pub fn account_id(&self) -> String {
         let key = format!("{}#{}", self.server_url.trim_end_matches('/'), self.user_id);
@@ -48,7 +108,7 @@ pub struct EmbyUser {
 #[derive(Deserialize)]
 pub struct EmbyItemsResponse {
     #[serde(rename = "Items", default, deserialize_with = "null_default")]
-    pub items: Vec<EmbyAudioItem>,
+    pub items: Vec<AudioItem>,
     #[serde(rename = "TotalRecordCount", default)]
     pub total_record_count: Option<usize>,
 }
@@ -135,7 +195,7 @@ fn lenient_strings<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct EmbyMediaStream {
+pub struct MediaStream {
     #[serde(rename = "Type", default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(rename = "Codec", default, skip_serializing_if = "Option::is_none")]
@@ -145,7 +205,7 @@ pub struct EmbyMediaStream {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct EmbyMediaSource {
+pub struct MediaFile {
     #[serde(rename = "Id", default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(rename = "Container", default, skip_serializing_if = "Option::is_none")]
@@ -153,11 +213,11 @@ pub struct EmbyMediaSource {
     #[serde(rename = "Bitrate", default, skip_serializing_if = "Option::is_none")]
     pub bitrate: Option<i64>,
     #[serde(rename = "MediaStreams", default, skip_serializing_if = "Option::is_none")]
-    pub media_streams: Option<Vec<EmbyMediaStream>>,
+    pub media_streams: Option<Vec<MediaStream>>,
 }
 
-impl EmbyMediaSource {
-    pub fn audio_stream(&self) -> Option<&EmbyMediaStream> {
+impl MediaFile {
+    pub fn audio_stream(&self) -> Option<&MediaStream> {
         self.media_streams.as_ref()?.iter().find(|stream| {
             stream.kind.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("audio")) || stream.codec.is_some()
         })
@@ -165,7 +225,7 @@ impl EmbyMediaSource {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct EmbyUserData {
+pub struct UserData {
     #[serde(rename = "PlayCount", default, skip_serializing_if = "Option::is_none")]
     pub play_count: Option<i64>,
     #[serde(rename = "LastPlayedDate", default, skip_serializing_if = "Option::is_none")]
@@ -178,7 +238,7 @@ pub struct EmbyUserData {
     pub is_favorite: Option<bool>,
 }
 
-impl EmbyUserData {
+impl UserData {
     pub fn last_played_millis(&self) -> i64 {
         emby_date_millis(self.last_played_date.as_deref())
     }
@@ -193,7 +253,7 @@ fn emby_date_millis(raw: Option<&str>) -> i64 {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct EmbyAudioItem {
+pub struct AudioItem {
     #[serde(rename = "Id")]
     pub id: String,
     #[serde(rename = "Name", default, deserialize_with = "null_default")]
@@ -221,7 +281,7 @@ pub struct EmbyAudioItem {
     #[serde(rename = "Bitrate", default, skip_serializing_if = "Option::is_none")]
     pub bitrate: Option<i64>,
     #[serde(rename = "MediaSources", default, skip_serializing_if = "Option::is_none")]
-    pub media_sources: Option<Vec<EmbyMediaSource>>,
+    pub media_sources: Option<Vec<MediaFile>>,
     #[serde(rename = "IsFolder", default, skip_serializing_if = "Option::is_none")]
     pub is_folder: Option<bool>,
     #[serde(rename = "RunTimeTicks", default, skip_serializing_if = "Option::is_none")]
@@ -239,7 +299,7 @@ pub struct EmbyAudioItem {
     #[serde(rename = "DateCreated", default, skip_serializing_if = "Option::is_none")]
     pub date_created: Option<String>,
     #[serde(rename = "UserData", default, skip_serializing_if = "Option::is_none")]
-    pub user_data: Option<EmbyUserData>,
+    pub user_data: Option<UserData>,
     #[serde(rename = "ChildCount", default, skip_serializing_if = "Option::is_none")]
     pub child_count: Option<i64>,
     #[serde(rename = "PlaylistItemId", default, skip_serializing_if = "Option::is_none")]
@@ -247,6 +307,12 @@ pub struct EmbyAudioItem {
     /// Set on NetEase songs only (ids prefixed "netease:"). Kept under a name Emby never sends.
     #[serde(rename = "PrivSongNetease", default, skip_serializing_if = "Option::is_none")]
     pub netease: Option<NeteaseTrack>,
+    /// One track of a file that holds a whole disc: only a transcode gives it by itself (fnOS).
+    #[serde(rename = "PrivSongCue", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_cue: bool,
+    /// The server no longer finds the file. The song stays in playlists, but doesn't play (fnOS).
+    #[serde(rename = "PrivSongMissing", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_missing: bool,
 }
 
 fn filled(text: Option<&str>) -> Option<&str> {
@@ -257,7 +323,7 @@ fn is_kind(value: Option<&str>, kind: &str) -> bool {
     value.is_some_and(|value| value.eq_ignore_ascii_case(kind))
 }
 
-impl EmbyAudioItem {
+impl AudioItem {
     /// The artists by name, skipping blanks; the album artist when none are listed.
     pub fn artist_names(&self) -> Vec<&str> {
         let names: Vec<&str> =
@@ -310,7 +376,7 @@ impl EmbyAudioItem {
         emby_date_millis(self.date_created.as_deref())
     }
 
-    fn first_source(&self) -> Option<&EmbyMediaSource> {
+    fn first_source(&self) -> Option<&MediaFile> {
         self.media_sources.as_ref()?.first()
     }
 
@@ -573,6 +639,10 @@ pub struct LibrarySnapshot {
     pub recently_added: Vec<Song>,
     pub saved_at: i64,
     pub recommendation_day: Option<String>,
+    /// Song ids, last played first, where the server keeps such a list (fnOS).
+    pub play_history: Option<Vec<String>>,
+    /// Whether the server lets its folders be browsed. None until it has said so.
+    pub has_folders: Option<bool>,
 }
 
 impl LibrarySnapshot {
@@ -627,7 +697,7 @@ pub fn ordered_playlists(playlists: &[MusicPlaylist], order: &[String]) -> Vec<M
     result
 }
 
-/// What was played here, newest first, then what Emby says was played elsewhere.
+/// What `ids` list, newest first, then what the server's dates say was played elsewhere.
 pub fn recently_played(songs: &[Song], ids: &[String]) -> Vec<Song> {
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let by_id: HashMap<&str, &Song> =
@@ -649,15 +719,15 @@ pub fn recently_played(songs: &[Song], ids: &[String]) -> Vec<Song> {
 mod tests {
     use super::*;
 
-    fn song(id: &str, name: &str) -> EmbyAudioItem {
-        EmbyAudioItem { id: id.into(), name: name.into(), ..Default::default() }
+    fn song(id: &str, name: &str) -> AudioItem {
+        AudioItem { id: id.into(), name: name.into(), ..Default::default() }
     }
 
     #[test]
     fn history_and_playlist_ordering_ignore_missing_ids() {
         let old = Arc::new(song("old", "Old"));
         let mut newer = song("new", "Old");
-        newer.user_data = Some(EmbyUserData { last_played_date: Some("2026-12-09T09:00:00Z".into()), ..Default::default() });
+        newer.user_data = Some(UserData { last_played_date: Some("2026-12-09T09:00:00Z".into()), ..Default::default() });
         let newer = Arc::new(newer);
         assert_eq!(recently_played(&[newer.clone(), old.clone()], &["missing".into(), "old".into()]), [old, newer]);
         let playlist = |id: &str| MusicPlaylist { id: id.into(), name: id.into(), song_count: None, image_tag: None };
@@ -712,7 +782,7 @@ mod tests {
 
     #[test]
     fn artists_can_be_a_string_a_list_or_null() {
-        let read = |json: &str| serde_json::from_str::<EmbyAudioItem>(json).unwrap();
+        let read = |json: &str| serde_json::from_str::<AudioItem>(json).unwrap();
         assert_eq!(read(r#"{"Id":"1","Name":null,"Artists":"A"}"#).artist_line(), "A");
         assert_eq!(read(r#"{"Id":"1","Artists":["A",null,"B"]}"#).artist_line(), "A, B");
         assert_eq!(read(r#"{"Id":"1","Artists":null,"AlbumArtist":"C"}"#).artist_line(), "C");

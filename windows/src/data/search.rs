@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn exact_match_beats_prefix_and_suggestions_do_not_duplicate_names() {
         let song = |id: &str, name: &str| {
-            Arc::new(EmbyAudioItem { id: id.into(), name: name.into(), album: Some("Live".into()), ..Default::default() })
+            Arc::new(AudioItem { id: id.into(), name: name.into(), album: Some("Live".into()), ..Default::default() })
         };
         let (first, duplicate, exact) = (song("1", "Love Again"), song("3", "LOVE AGAIN"), song("2", "Love"));
         let songs = vec![first, duplicate, exact.clone()];

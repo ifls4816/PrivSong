@@ -118,6 +118,7 @@ impl Render for SettingsPage {
         let saved = settings(cx).clone();
         let library = state.library.read(cx);
         let session = library.session.clone();
+        let (source, tag, capabilities) = (library.source().in_text(), library.source().tag(), library.capabilities());
         let refreshing = library.refreshing;
         let counts = format!(
             "{} 首歌曲 · {} 张专辑 · {} 位艺人 · {} 个歌单",
@@ -138,15 +139,15 @@ impl Render for SettingsPage {
             None => "外网".to_string(),
         };
         let netease = state.netease.read(cx);
-        let (netease_in, profile, vip) = (netease.is_signed_in(), netease.profile().cloned(), netease.plays_vip_from_emby());
+        let (netease_in, profile, vip) = (netease.is_signed_in(), netease.profile().cloned(), netease.plays_vip_from_library());
         let qualities: Vec<_> = PlaybackQuality::ALL.into_iter().map(|quality| (quality, quality.title())).collect();
 
         let account = card(
             icons::ARTIST,
             session.as_ref().map_or("未连接".to_string(), |session| session.username.clone()),
-            session.as_ref().map(|session| session.server_url.clone()),
-            text_button("sign-out", "断开连接").on_click(|_, window, cx| {
-                confirm("断开连接？", "将退出当前 Emby 账号并停止播放。", "断开连接", window, cx, |_, cx| {
+            session.as_ref().map(|session| format!("{} · {}", session.kind.name(), session.server_url)),
+            text_button("sign-out", "断开连接").on_click(move |_, window, cx| {
+                confirm("断开连接？", format!("将退出当前{source}账号并停止播放。"), "断开连接", window, cx, |_, cx| {
                     app(cx).library.clone().update(cx, |library, cx| library.sign_out(cx))
                 })
             }),
@@ -179,16 +180,19 @@ impl Render for SettingsPage {
                 }),
             cx,
         );
+        let about_network = if capabilities.local_address {
+            format!("私音会试着连接{source}服务器报告的局域网地址。连得上，歌曲就直接从局域网播放；连不上就走登录时填写的地址。")
+        } else {
+            "歌曲总是从登录时填写的地址播放。它是内网地址时使用局域网音质，否则使用外网音质。".to_string()
+        };
         let where_from = card(
             icons::HOME,
             "当前网络",
-            Some(format!("{network}\n私音会试着连接 Emby 服务器报告的局域网地址。连得上，歌曲就直接从局域网播放；连不上就走登录时填写的地址。")),
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .when(detecting, |line| line.child(spinner(18., p.accent)))
-                .child(text_button("detect", "重新检测").disabled(detecting).on_click(|_, _, cx| app(cx).player.clone().update(cx, |player, cx| player.detect_local_server(cx)))),
+            Some(format!("{network}\n{about_network}")),
+            div().flex().items_center().gap(px(12.)).when(capabilities.local_address, |line| {
+                line.when(detecting, |line| line.child(spinner(18., p.accent)))
+                    .child(text_button("detect", "重新检测").disabled(detecting).on_click(|_, _, cx| app(cx).player.clone().update(cx, |player, cx| player.detect_local_server(cx))))
+            }),
             cx,
         );
         let local_quality = card(
@@ -201,7 +205,7 @@ impl Render for SettingsPage {
         let quality = card(
             icons::CLOUD,
             "外网音质",
-            Some("「无损」直接播放原始文件；Windows 不能解码的格式（如 APE、DSD）会自动转码为 AAC。".into()),
+            Some("「无损」直接播放原始文件；Windows 不能解码的格式（如 APE、DSD）会自动转码。".into()),
             choice("quality", qualities, saved.quality, |quality, _, cx| update_settings(cx, |settings| settings.quality = quality)),
             cx,
         );
@@ -278,15 +282,15 @@ impl Render for SettingsPage {
                                 app(cx).netease.clone().update(cx, |netease, cx| netease.sign_out(cx))
                             })
                         });
-                        let from_emby = Switch::new("vip").checked(vip).color(p.accent).on_change(|on: &bool, _, cx| {
+                        let from_library = Switch::new("vip").checked(vip).color(p.accent).on_change(|on: &bool, _, cx| {
                             let on = *on;
-                            app(cx).netease.clone().update(cx, |netease, cx| netease.set_plays_vip_from_emby(on, cx))
+                            app(cx).netease.clone().update(cx, |netease, cx| netease.set_plays_vip_from_library(on, cx))
                         });
                         page.child(card(icons::CLOUD, name, id, sign_out, cx)).child(card(
                             icons::SONG,
-                            "VIP 歌曲用 Emby 音源",
-                            Some("「我喜欢的」里的 VIP 歌曲改为播放 Emby 资料库中歌名和歌手相同的歌曲，并标上「EMBY」；资料库里没有的会置灰，不能播放。非 VIP 歌曲不受影响。".into()),
-                            from_emby,
+                            format!("VIP 歌曲用{source}音源"),
+                            Some(format!("「我喜欢的」里的 VIP 歌曲改为播放{source}资料库中歌名和歌手相同的歌曲，并标上「{tag}」；资料库里没有的会置灰，不能播放。非 VIP 歌曲不受影响。")),
+                            from_library,
                             cx,
                         ))
                     })

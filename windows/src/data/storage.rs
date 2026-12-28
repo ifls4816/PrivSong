@@ -1,7 +1,7 @@
 //! Files the app keeps in PrivSong-data, beside the program: settings, and per account the library,
 //! queue, history and audiobook progress. Each Windows user has a folder of their own in there.
 
-use super::models::{EmbySession, PlaybackQuality};
+use super::models::{PlaybackQuality, ServerSession, SourceKind};
 use crate::platform::{folder, secret};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{ErrorKind, Write};
@@ -239,7 +239,8 @@ pub struct WindowPlace {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub device_id: String,
-    /// For the sign-in form, as the user name.
+    /// For the sign-in form, as the two below: the service last signed in with.
+    pub source: SourceKind,
     pub server_url: String,
     pub username: String,
     session_sealed: Option<String>,
@@ -269,6 +270,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             device_id: uuid::Uuid::new_v4().to_string(),
+            source: SourceKind::default(),
             server_url: String::new(),
             username: String::new(),
             session_sealed: None,
@@ -304,8 +306,9 @@ impl Settings {
         settings
     }
 
-    fn earlier_session(&self) -> Option<EmbySession> {
-        Some(EmbySession {
+    fn earlier_session(&self) -> Option<ServerSession> {
+        Some(ServerSession {
+            kind: SourceKind::Emby,
             server_url: self.server_url.clone(),
             user_id: self.user_id.clone()?,
             username: self.username.clone(),
@@ -317,12 +320,13 @@ impl Settings {
         write_json(path("settings.json"), self.clone());
     }
 
-    pub fn session(&self) -> Option<EmbySession> {
+    pub fn session(&self) -> Option<ServerSession> {
         serde_json::from_str(&secret::open(self.session_sealed.as_deref()?)?).ok()
     }
 
-    pub fn set_session(&mut self, session: &EmbySession) {
+    pub fn set_session(&mut self, session: &ServerSession) {
         self.clear_session();
+        self.source = session.kind;
         self.server_url = session.server_url.clone();
         self.username = session.username.clone();
         self.session_sealed = serde_json::to_string(session).ok().and_then(|text| secret::seal(&text));
@@ -446,7 +450,8 @@ mod tests {
 
     #[test]
     fn a_session_survives_saving_with_its_token_sealed() {
-        let session = EmbySession {
+        let session = ServerSession {
+            kind: SourceKind::Fnos,
             server_url: "https://a/".into(),
             user_id: "1".into(),
             username: "me".into(),
@@ -463,6 +468,16 @@ mod tests {
         restored.server_url = "https://a/".into();
         restored.clear_session();
         assert_eq!(restored.session(), None);
-        assert_eq!(restored.server_url, "https://a/");
+        assert_eq!((restored.source, restored.server_url.as_str()), (SourceKind::Fnos, "https://a/"));
+    }
+
+    #[test]
+    fn a_session_from_before_there_was_a_choice_is_embys() {
+        let sealed = secret::seal(r#"{"server_url":"https://a/","user_id":"1","username":"me","access_token":"t"}"#).unwrap();
+        let settings: Settings = serde_json::from_value(serde_json::json!({ "serverUrl": "https://a/", "username": "me", "sessionSealed": sealed })).unwrap();
+        let session = settings.session().unwrap();
+        assert_eq!((session.kind, session.access_token.as_str(), settings.source), (SourceKind::Emby, "t", SourceKind::Emby));
+        // What the account's files are named after stays the same.
+        assert_eq!(session.account_id(), format!("{:x}", crate::data::models::java_hash("https://a#1") as u32));
     }
 }

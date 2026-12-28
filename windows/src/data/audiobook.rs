@@ -1,6 +1,6 @@
-//! Where each audiobook was left: checkpoints saved here, weighed against what Emby knows.
+//! Where each audiobook was left: checkpoints saved here, weighed against what the server knows.
 
-use super::models::{Audiobook, EmbyAudioItem, Song, clock_text};
+use super::models::{Audiobook, AudioItem, Song, clock_text};
 use super::storage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ impl EpisodeProgress {
         Self { position_ms, duration_ms, updated_at: now, finished }
     }
 
-    pub fn from_server(episode: &EmbyAudioItem) -> Option<Self> {
+    pub fn from_server(episode: &AudioItem) -> Option<Self> {
         let data = episode.user_data.as_ref()?;
         let position = data.playback_position_ticks.unwrap_or(0) / 10_000;
         let finished = data.played == Some(true);
@@ -37,7 +37,7 @@ impl EpisodeProgress {
         Some(Self { position_ms, duration_ms, updated_at: data.last_played_millis(), finished })
     }
 
-    pub fn resume_position(&self, episode: &EmbyAudioItem) -> i64 {
+    pub fn resume_position(&self, episode: &AudioItem) -> i64 {
         let duration = self.duration_ms.max(episode.duration_ms());
         let near_end = duration > 0 && self.position_ms >= (duration - 30_000).max(duration * 98 / 100);
         if self.finished || self.position_ms <= MINIMUM_RESUME_MS || near_end { 0 } else { self.position_ms }
@@ -148,13 +148,13 @@ impl AudiobookProgressStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::models::EmbyUserData;
+    use crate::data::models::UserData;
     use std::sync::Arc;
 
     const LENGTH: i64 = 600_000;
 
-    fn episode(id: &str) -> EmbyAudioItem {
-        EmbyAudioItem { id: id.into(), run_time_ticks: Some(LENGTH * 10_000), ..Default::default() }
+    fn episode(id: &str) -> AudioItem {
+        AudioItem { id: id.into(), run_time_ticks: Some(LENGTH * 10_000), ..Default::default() }
     }
 
     fn book() -> Audiobook {
@@ -162,7 +162,7 @@ mod tests {
         Audiobook { id: "book".into(), title: "Book".into(), author: "Author".into(), episodes }
     }
 
-    fn state(local: &[(&str, EpisodeProgress)], refreshed: &[EmbyAudioItem], playing: Option<&str>) -> ListeningState {
+    fn state(local: &[(&str, EpisodeProgress)], refreshed: &[AudioItem], playing: Option<&str>) -> ListeningState {
         let local = local.iter().map(|(id, entry)| (id.to_string(), *entry)).collect();
         let refreshed = refreshed.iter().map(|item| (item.id.clone(), Arc::new(item.clone()))).collect();
         ListeningState::new(&book(), &local, &refreshed, playing)
@@ -192,7 +192,7 @@ mod tests {
     fn newer_emby_position_wins_unless_the_chapter_is_playing_here() {
         let saved = EpisodeProgress { position_ms: 45_000, duration_ms: LENGTH, updated_at: 1_000, finished: false };
         let mut server = episode("first");
-        server.user_data = Some(EmbyUserData {
+        server.user_data = Some(UserData {
             playback_position_ticks: Some(730_000_000),
             last_played_date: Some("2026-12-08T10:11:12.7654321".into()),
             ..Default::default()

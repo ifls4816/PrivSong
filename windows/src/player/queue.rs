@@ -234,11 +234,11 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::models::EmbyAudioItem;
+    use crate::data::models::AudioItem;
     use std::sync::Arc;
 
     fn songs(ids: &str) -> Vec<Song> {
-        ids.chars().map(|id| Arc::new(EmbyAudioItem { id: id.into(), ..Default::default() })).collect()
+        ids.chars().map(|id| Arc::new(AudioItem { id: id.into(), ..Default::default() })).collect()
     }
 
     fn ids(queue: &Queue) -> String {

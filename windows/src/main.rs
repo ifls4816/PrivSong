@@ -1,4 +1,5 @@
-//! 私音 for Windows: an Emby music client, the counterpart of the iOS and Android apps.
+//! 私音 for Windows: a music client for Emby and fnOS Music, the counterpart of the iOS and Android
+//! apps.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

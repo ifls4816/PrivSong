@@ -1,7 +1,7 @@
 //! The server's folders, for libraries kept by folder rather than by tag.
 
 use super::header;
-use crate::data::models::{EmbyAudioItem, Song};
+use crate::data::models::Song;
 use crate::state::app;
 use crate::ui::icons::{self, icon};
 use crate::ui::menus::play;
@@ -12,7 +12,6 @@ use crate::ui::widgets::{Pressable, empty_state, loading, text_button};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use std::sync::Arc;
 
 pub struct Folder {
     folder: Option<(String, String)>,
@@ -42,10 +41,7 @@ impl Folder {
         let request = library.update(cx, |library, cx| {
             library.request(cx, move |client, session| match parent {
                 Some(id) => client.folder_children(session, &id),
-                None => {
-                    let views = client.views(session)?.into_iter().filter(|view| view.is_music_library());
-                    Ok(views.map(|view| Arc::new(EmbyAudioItem { id: view.id, name: view.name, is_folder: Some(true), ..Default::default() })).collect())
-                }
+                None => client.folder_roots(session),
             })
         });
         cx.spawn(async move |this, cx| {
