@@ -175,7 +175,8 @@ jobs:
     needs: version
     outputs:
       artifact: ${{ steps.stage.outputs.artifact-id }}
-    runs-on: macos-26
+    # Intel runners are free when the arm64 ones are out of capacity.
+    runs-on: macos-26-intel
     timeout-minutes: 45
 
     defaults:
