@@ -9,6 +9,13 @@ struct PrivSongTVApp: App {
     init() {
         // Artwork has its own disk cache; anything else is asked for again.
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
+        #if DEBUG
+        // A UI test starts from the sign-in page, whatever the last one left behind.
+        if ProcessInfo.processInfo.environment["PRIVSONG_TEST_SERVER"] != nil,
+           ProcessInfo.processInfo.environment["PRIVSONG_TEST_KIND"] != nil {
+            SharedAppEnvironment.shared.store.signOut()
+        }
+        #endif
     }
 
     var body: some Scene {

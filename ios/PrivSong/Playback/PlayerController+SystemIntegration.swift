@@ -24,7 +24,7 @@ extension PlayerController {
             Task { @MainActor in self?.pause() }
         }
         remoteCommands.onTogglePlayPause = { [weak self] in
-            Task { @MainActor in self?.togglePlayPause() }
+            Task { @MainActor in self?.togglePlayPauseFromRemote() }
         }
         remoteCommands.onNext = { [weak self] in
             Task { @MainActor in self?.next() }
@@ -41,6 +41,17 @@ extension PlayerController {
                 self.seek(toSeconds: self.precisePlaybackTime + offset)
             }
         }
+    }
+
+    /// On Apple TV one press of the remote's play button can come twice, to the page on screen and
+    /// as the system's remote command.
+    func togglePlayPauseFromRemote() {
+        #if os(tvOS)
+        let now = Date()
+        guard now.timeIntervalSince(lastRemoteToggle) > 0.4 else { return }
+        lastRemoteToggle = now
+        #endif
+        togglePlayPause()
     }
 
     /// The observers that belong to the engine itself. A new engine (after a media services reset)

@@ -4,6 +4,8 @@ import Foundation
 struct PlaybackReport: Sendable {
     enum Kind: Sendable {
         case started
+        /// The song really began to sound. Emby works that out from the others; fnOS wants this one.
+        case heard
         case progress
         case stopped
     }

@@ -45,6 +45,7 @@ private struct TVMainView: View {
             Tab("设置", systemImage: "gearshape", value: TVTab.settings) { TVPage { TVSettingsView() } }
         }
         .environment(\.openPlayer, { showsPlayer = true })
+        .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
         .fullScreenCover(isPresented: $showsPlayer) { TVPlayerView() }
         .alert("\(store.session?.kind.title ?? "") 登录已过期", isPresented: $store.isSessionExpiredPromptPresented) {
             Button("重新登录") { store.beginReauthentication() }

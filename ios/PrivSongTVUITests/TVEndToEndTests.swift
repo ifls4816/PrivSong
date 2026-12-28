@@ -19,7 +19,7 @@ final class TVEndToEndTests: XCTestCase {
 
     func testBrowsesAndPlaysFromFnosMusic() throws {
         try launch("fnos")
-        signInIfNeeded()
+        signIn()
         keep("home")
 
         // Down from the tab bar to the first shelf, and play its first song.
@@ -54,7 +54,7 @@ final class TVEndToEndTests: XCTestCase {
 
     func testSignsInToEmbyAndOpensAnAlbum() throws {
         try launch("emby")
-        signInIfNeeded()
+        signIn()
         open("专辑")
         let album = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Paper Planes")).firstMatch
         XCTAssertTrue(album.waitForExistence(timeout: 20))
@@ -72,36 +72,28 @@ final class TVEndToEndTests: XCTestCase {
 
     private let focused = NSPredicate(format: "hasFocus == true")
 
-    /// The simulator keeps the last test's account: signs out of it first.
-    private func signInIfNeeded() {
+    private func signIn() {
         let connect = app.buttons["连接"]
-        if !connect.waitForExistence(timeout: 20) {
-            open("设置")
-            let signOut = app.buttons["断开连接"]
-            press(.down, until: { signOut.exists && signOut.hasFocus }, most: 40)
-            remote.press(.select)
-            let confirm = app.buttons.matching(identifier: "断开连接").element(boundBy: 1)
-            XCTAssertTrue(confirm.waitForExistence(timeout: 10))
-            press(.up, until: { confirm.hasFocus })
-            remote.press(.select)
-            XCTAssertTrue(connect.waitForExistence(timeout: 20))
-        }
+        XCTAssertTrue(connect.waitForExistence(timeout: 40))
         keep("sign-in")
         press(.down, until: { connect.hasFocus })
         remote.press(.select)
-        XCTAssertTrue(app.tabBars.buttons["首页"].waitForExistence(timeout: 30), "Signed in")
-        XCTAssertTrue(app.staticTexts["每日推荐"].waitForExistence(timeout: 30), "The library shows")
+        XCTAssertTrue(app.staticTexts["每日推荐"].waitForExistence(timeout: 60), "The library shows")
     }
 
+    /// In the order of the tab bar, which shows only as many as fit.
+    private let tabs = ["正在播放", "首页", "歌曲", "专辑", "艺人", "歌单", "有声书", "搜索", "设置"]
+
     private func open(_ tab: String) {
-        let button = app.tabBars.buttons[tab]
-        press(.menu, until: { self.app.tabBars.buttons.matching(self.focused).firstMatch.exists }, most: 6)
-        let names = app.tabBars.buttons.allElementsBoundByIndex.map(\.label)
-        for _ in 0..<12 where !button.hasFocus {
-            let at = names.firstIndex { app.tabBars.buttons[$0].hasFocus } ?? 0
-            remote.press((names.firstIndex(of: tab) ?? 0) > at ? .right : .left)
+        let current = app.tabBars.buttons.matching(focused).firstMatch
+        press(.menu, until: { current.exists }, most: 6)
+        let target = tabs.firstIndex(of: tab)!
+        for _ in 0..<16 {
+            guard current.exists, let at = tabs.firstIndex(of: current.label), at != target else { break }
+            remote.press(target > at ? .right : .left)
+            Thread.sleep(forTimeInterval: 0.5)
         }
-        XCTAssertTrue(button.hasFocus, "\(tab) has the focus")
+        XCTAssertEqual(current.label, tab)
         remote.press(.select)
     }
 

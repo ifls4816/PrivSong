@@ -257,6 +257,8 @@ extension EmbyClient: MusicSource {
                 position: report.position,
                 isPaused: report.isPaused
             )
+        case .heard:
+            break
         case .progress:
             try await reportPlaybackProgress(
                 item: report.item,

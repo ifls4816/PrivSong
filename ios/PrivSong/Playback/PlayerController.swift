@@ -89,6 +89,8 @@ final class PlayerController {
     let nowPlaying = NowPlayingCoordinator.shared
     let remoteCommands = RemoteCommandCoordinator.shared
     let client = MusicClient()
+    /// When a remote's play button last did something (`togglePlayPauseFromRemote`).
+    @ObservationIgnored var lastRemoteToggle = Date.distantPast
     private let reportQueue = PlaybackReportQueue()
     private let queueSaver = PlaybackQueueSaver()
     let networkMonitor = PlaybackNetworkMonitor()
@@ -1844,6 +1846,16 @@ final class PlayerController {
         self.pendingSongStart = nil
         neteaseSkipCount = 0
         onSongStarted?(currentSong)
+        guard let session, let currentPlaySessionId, currentSong.netease == nil else { return }
+        reportQueue.enqueue(PlaybackReport(
+            kind: .heard,
+            item: currentPlaybackMedia ?? currentSong,
+            session: session,
+            playSessionId: currentPlaySessionId,
+            playMethod: currentPlaybackReportMethod,
+            position: max(0, elapsed),
+            isPaused: false
+        ))
     }
 
     func setBuffering(_ value: Bool) {

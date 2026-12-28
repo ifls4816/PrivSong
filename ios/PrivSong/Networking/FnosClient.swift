@@ -584,10 +584,9 @@ struct FnosClient: MusicSource {
     /// fnOS wants to hear of each play once, when it is really heard; it keeps no positions.
     func send(_ report: PlaybackReport) async throws {
         switch report.kind {
-        case .started:
+        case .started, .progress:
             break
-        case .progress:
-            guard !report.isPaused, await state.isNewPlay(report.playSessionId) else { return }
+        case .heard:
             try await send("event/report", ["events": [[
                 "eventType": "track_play",
                 "occurredAt": Int64(Date().timeIntervalSince1970 * 1000),
@@ -746,8 +745,8 @@ struct FnosClient: MusicSource {
 
 // MARK: - Shared state
 
-/// What outlives one `FnosClient` value: the library listing a refresh asks for twice, the
-/// transcodes the server keeps running for us, and the last play it was told of.
+/// What outlives one `FnosClient` value: the library listing a refresh asks for twice, and the
+/// transcodes the server keeps running for us.
 actor FnosState {
     static let shared = FnosState()
 
@@ -765,7 +764,6 @@ actor FnosState {
 
     private var loading: (session: ServerSession, startedAt: Date, task: Task<Library, Error>)?
     private var jobs: [String: Job] = [:]
-    private var reportedPlay: String?
 
     func library(for session: ServerSession, load: @escaping @Sendable () async throws -> Library) async throws -> Library {
         if let loading, loading.session == session, Date().timeIntervalSince(loading.startedAt) < 300 {
@@ -808,11 +806,5 @@ actor FnosState {
         guard let songId = jobs.first(where: { $0.value.transcode.playSessionId == playSessionId })?.key else { return nil }
         jobs.removeValue(forKey: songId)?.heartbeat.cancel()
         return songId
-    }
-
-    func isNewPlay(_ playSessionId: String) -> Bool {
-        guard reportedPlay != playSessionId else { return false }
-        reportedPlay = playSessionId
-        return true
     }
 }

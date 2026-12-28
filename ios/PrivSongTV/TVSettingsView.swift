@@ -37,6 +37,8 @@ struct TVSettingsView: View {
                 Text("私音 Apple TV \(Self.version)")
             }
         }
+        // In a row of its own each, with its name; the default lines the choices up without one.
+        .pickerStyle(.navigationLink)
         .task { await updateCache(clear: false) }
         .confirmationDialog("清理缓存？", isPresented: $confirmsClearing, titleVisibility: .visible) {
             Button("清理缓存", role: .destructive) { Task { await updateCache(clear: true) } }

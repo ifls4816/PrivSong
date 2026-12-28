@@ -86,9 +86,14 @@ export class Deck {
     return this.startAt || this.audio.currentTime * 1000
   }
 
+  /**
+   * The server's figure comes first: it has read the whole file, while a browser may go by what has
+   * arrived. WebKit took the first second of a FLAC for all of it.
+   */
   get duration(): number {
+    if (this.track?.duration) return this.track.duration
     const known = this.audio.duration * 1000
-    return Number.isFinite(known) && known > 0 ? known : this.track?.duration ?? 0
+    return Number.isFinite(known) && known > 0 ? known : 0
   }
 
   load(entry: number, track: Track, streams: Stream[], position: number): void {

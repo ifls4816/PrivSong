@@ -1,14 +1,14 @@
 import SwiftUI
 
 /// The song playing, filling the screen: its cover over a blur of itself, with the lyrics or the
-/// queue beside it. The remote's own play button, and the system's Now Playing, reach the player
-/// through `RemoteCommandCoordinator`.
+/// queue beside it.
 struct TVPlayerView: View {
     private enum Panel: Hashable { case lyrics, queue, none }
 
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
     @State private var panel = Panel.lyrics
+    @FocusState private var isPlayPauseFocused: Bool
 
     var body: some View {
         if let song = player.currentSong ?? player.restoredSong {
@@ -48,11 +48,19 @@ struct TVPlayerView: View {
         }
         .padding(.horizontal, 40)
         .background {
+            // Larger than the screen, so the blur's soft edge stays out of sight; black behind it,
+            // so the page the player came up over does too.
             ArtworkView(url: artwork, cornerRadius: 0)
-                .blur(radius: 90)
+                .scaleEffect(1.3)
+                .blur(radius: 90, opaque: true)
                 .overlay(.black.opacity(0.55))
+                .background(.black)
                 .ignoresSafeArea()
         }
+        // The app's red is lost on a red cover.
+        .tint(.white)
+        .defaultFocus($isPlayPauseFocused, true)
+        .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.3), value: panel)
     }
@@ -71,6 +79,7 @@ struct TVPlayerView: View {
             }
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
             .accessibilityIdentifier("play-pause")
+            .focused($isPlayPauseFocused)
             Button { player.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("下一首")
             panelButton(.lyrics, "quote.bubble", "歌词")
             panelButton(.queue, "list.bullet", "播放队列")
