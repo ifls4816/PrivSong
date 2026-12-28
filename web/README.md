@@ -18,7 +18,7 @@ src/        the page
   library/    grouping, search ranking, audiobook progress, the picks of the day
   state/      what the interface observes: session, library, settings
   shell/      sidebar, player bar, player page; pages/ and ui/ hold the rest
-build/      the service worker and the Vite plugin that fills in its file list
+plugins/    the service worker and the Vite plugin that fills in its file list
 test/       unit tests; e2e/ has the Playwright tests
 ```
 
