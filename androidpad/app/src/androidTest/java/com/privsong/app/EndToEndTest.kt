@@ -111,7 +111,7 @@ class EndToEndTest {
         waitForText("用户名或密码错误")
         compose.onNode(hasSetTextAction() and hasText("密码")).performTextReplacement("demo-pass")
         compose.onNode(hasText("登录") and hasClickAction()).performScrollTo().performClick()
-        waitForText("每日推荐")
+        waitForLibrary()
         URL("$server/__mock__/expire").readText()
         compose.runOnUiThread { app.repository.refresh() }
         waitForText("飞牛音乐 登录已过期")
@@ -131,9 +131,13 @@ class EndToEndTest {
 
     private fun signIn(kind: ServerKind) {
         fillSignIn(kind, "demo-pass")
+        waitForLibrary()
+        assertEquals("Chapters are kept apart", 1, app.repository.library.value.audiobooks.size)
+    }
+
+    private fun waitForLibrary() {
         waitForText("每日推荐")
         waitUntil("the library is loaded") { !app.repository.library.value.isRefreshing && app.repository.library.value.songs.size > 30 }
-        assertEquals("Chapters are kept apart", 1, app.repository.library.value.audiobooks.size)
     }
 
     private fun playFromSearch(title: String) {

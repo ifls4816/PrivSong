@@ -314,16 +314,37 @@ struct AudiobookProgressStore: Sendable {
     }
 
     func load() -> [String: AudiobookPlaybackProgress] {
-        file.load(Snapshot.self, versions: Self.version...Self.version)?.progress ?? [:]
+        if let saved = file.load(Snapshot.self, versions: Self.version...Self.version) { return saved.progress }
+        #if os(tvOS)
+        return UserDefaults.standard.data(forKey: copyKey)
+            .flatMap { try? SnapshotDateCoding.makeDecoder().decode(Snapshot.self, from: $0) }?.progress ?? [:]
+        #else
+        return [:]
+        #endif
     }
 
     func save(_ progress: [String: AudiobookPlaybackProgress]) {
-        file.save(Snapshot(version: Self.version, progress: progress))
+        let snapshot = Snapshot(version: Self.version, progress: progress)
+        file.save(snapshot)
+        #if os(tvOS)
+        // tvOS may empty the folder the file is in. An app gets 500 KB of defaults there, which
+        // the settings need too, so a very long history stays in the file only.
+        if let data = try? SnapshotDateCoding.makeEncoder().encode(snapshot), data.count < 100_000 {
+            UserDefaults.standard.set(data, forKey: copyKey)
+        }
+        #endif
     }
 
     func clear() {
         file.clear()
+        #if os(tvOS)
+        UserDefaults.standard.removeObject(forKey: copyKey)
+        #endif
     }
+
+    #if os(tvOS)
+    private var copyKey: String { "AudiobookProgress.\(directory.lastPathComponent)" }
+    #endif
 
     private var file: VersionedJSONFile { VersionedJSONFile(directory: directory, name: Self.fileName) }
 }

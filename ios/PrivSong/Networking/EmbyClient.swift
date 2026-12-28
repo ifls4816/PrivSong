@@ -34,7 +34,7 @@ private struct EmbyServerInfo: Decodable {
     }
 }
 
-struct EmbyClient {
+struct EmbyClient: Sendable {
     private let session: URLSession
     private let jsonDecoder: JSONDecoder
     private let deviceIdKey = "EmbyDeviceId"

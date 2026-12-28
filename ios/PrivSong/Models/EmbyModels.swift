@@ -96,7 +96,14 @@ struct AccountStorage: Equatable, Sendable {
     }
 
     static var legacyDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        #if os(tvOS)
+        // The only folder tvOS lets an app write to. It may empty it while the app isn't running,
+        // so nothing kept here can be the only copy of something that matters.
+        let folder = FileManager.SearchPathDirectory.cachesDirectory
+        #else
+        let folder = FileManager.SearchPathDirectory.applicationSupportDirectory
+        #endif
+        let base = FileManager.default.urls(for: folder, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return base.appendingPathComponent("PrivSong", isDirectory: true)
     }

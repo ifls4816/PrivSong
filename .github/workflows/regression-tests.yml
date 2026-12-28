@@ -87,3 +87,79 @@ jobs:
             ios/PrivSongTests.xcresult
           if-no-files-found: ignore
           retention-days: 7
+
+  appletv:
+    name: Apple TV tests (tvOS ${{ matrix.tvos }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        working-directory: ios
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tvos: 26
+            runner: macos-26
+          - tvos: 27
+            runner: xcode-27
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find an Apple TV simulator
+        env:
+          TVOS_MAJOR: ${{ matrix.tvos }}
+        run: |
+          find_simulator() {
+            xcrun simctl list devices available --json | jq -r --arg tvos "$TVOS_MAJOR" '
+              .devices | to_entries
+              | map(select(.key | startswith("com.apple.CoreSimulator.SimRuntime.tvOS-" + $tvos + "-")))
+              | sort_by(.key) | reverse
+              | [.[].value[] | select(.name | startswith("Apple TV"))][0].udid // empty'
+          }
+          xcodebuild -version
+          simulator="$(find_simulator)"
+          # The runner image doesn't always carry the runtime that goes with its Xcode.
+          if [ -z "$simulator" ]; then
+            xcodebuild -downloadPlatform tvOS
+            simulator="$(find_simulator)"
+          fi
+          if [ -z "$simulator" ]; then
+            xcrun simctl list
+            echo "::error::No available tvOS $TVOS_MAJOR simulator on this runner."
+            exit 1
+          fi
+          echo "SIMULATOR=$simulator" >> "$GITHUB_ENV"
+          xcrun simctl boot "$simulator" || true
+
+      # Playback through the shared player, then the app itself driven with the remote.
+      - name: Run simulator tests
+        run: |
+          set -o pipefail
+          node ../tests/media-server/server.mjs --port 5666 &
+          export TEST_RUNNER_PRIVSONG_TEST_SERVER=http://127.0.0.1:5666
+          xcodebuild test \
+            -project PrivSong.xcodeproj \
+            -scheme PrivSongTV \
+            -destination "platform=tvOS Simulator,id=$SIMULATOR" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath PrivSongTV.xcresult \
+            2>&1 | tee test.log
+
+      - name: Export screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path PrivSongTV.xcresult --output-path screenshots || true
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-appletv-${{ matrix.tvos }}
+          path: |
+            ios/test.log
+            ios/screenshots
+          if-no-files-found: ignore
+          retention-days: 7
