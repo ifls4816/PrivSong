@@ -3,7 +3,7 @@ package com.privsong.app
 import com.privsong.app.data.AppJson
 import com.privsong.app.data.Audiobook
 import com.privsong.app.data.AudiobookListeningState
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.EmbyUserData
 import com.privsong.app.data.EpisodeProgress
 import org.junit.Assert.assertEquals
@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AudiobookProgressTest {
-    private val first = EmbyAudioItem(id = "first", runTimeTicks = 6_000_000_000L)
+    private val first = AudioItem(id = "first", runTimeTicks = 6_000_000_000L)
     private val second = first.copy(id = "second")
     private val book = Audiobook("book", "Book", "Author", listOf(first, second))
 

@@ -1,6 +1,6 @@
 package com.privsong.app
 
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.LibrarySnapshot
 import com.privsong.app.data.withDailyRecommendations
 import java.time.Instant
@@ -10,7 +10,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class DailyRecommendationsTest {
-    private val songs = (1..80).map { EmbyAudioItem(id = it.toString(), name = "Track $it") }
+    private val songs = (1..80).map { AudioItem(id = it.toString(), name = "Track $it") }
     private val snapshot = LibrarySnapshot(songs = songs)
     private val day = "2026-12-09"
 

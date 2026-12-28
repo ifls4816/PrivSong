@@ -75,7 +75,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import coil.request.ImageRequest
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.LibraryRepository
 import com.privsong.app.data.clockText
 import kotlinx.coroutines.launch
@@ -159,6 +159,9 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, action: String? 
  */
 const val CARD_IMAGE_PX = 240
 
+/** Narrower than this is a phone held upright: the tab bar sits at the bottom and rows drop what doesn't fit. */
+const val PHONE_WIDTH_DP = 600
+
 /** A square card in a horizontal shelf or grid: artwork over one or two lines of text. */
 @Composable
 fun MediaCard(
@@ -191,7 +194,7 @@ fun MediaCard(
 
 /** NetEase hearts: the account's liked IDs with the likes made here applied. */
 data class NeteaseLikes(val ids: Set<String>? = null, val changes: Map<String, Boolean> = emptyMap()) {
-    fun isLiked(song: EmbyAudioItem): Boolean {
+    fun isLiked(song: AudioItem): Boolean {
         val id = song.netease?.songId ?: return false
         return changes[id] ?: ids?.contains(id) ?: false
     }
@@ -200,33 +203,33 @@ data class NeteaseLikes(val ids: Set<String>? = null, val changes: Map<String, B
 val LocalNeteaseLikes = staticCompositionLocalOf { NeteaseLikes() }
 
 /**
- * Emby hearts as they are now, for pages whose songs were loaded before one changed. A new object
+ * Library hearts as they are now, for pages whose songs were loaded before one changed. A new object
  * for each [revision] makes every heart on screen read again.
  */
-class EmbyFavorites(private val repo: LibraryRepository?, @Suppress("unused") private val revision: Int) {
-    fun isFavorite(song: EmbyAudioItem): Boolean = repo?.isFavorite(song) ?: song.isFavorite
+class LibraryFavorites(private val repo: LibraryRepository?, @Suppress("unused") private val revision: Int) {
+    fun isFavorite(song: AudioItem): Boolean = repo?.isFavorite(song) ?: song.isFavorite
 }
 
-val LocalEmbyFavorites = compositionLocalOf { EmbyFavorites(null, 0) }
+val LocalLibraryFavorites = compositionLocalOf { LibraryFavorites(null, 0) }
 
-/** Emby favorite or NetEase heart, whichever the song has. */
+/** Library favorite or NetEase heart, whichever the song has. */
 @Composable
-fun EmbyAudioItem.isLiked(): Boolean =
-    if (netease != null) LocalNeteaseLikes.current.isLiked(this) else LocalEmbyFavorites.current.isFavorite(this)
+fun AudioItem.isLiked(): Boolean =
+    if (netease != null) LocalNeteaseLikes.current.isLiked(this) else LocalLibraryFavorites.current.isFavorite(this)
 
 /** What a song row's menu can do; kept in one place so every list offers the same actions. */
 class SongActions(
-    val play: (List<EmbyAudioItem>, Int) -> Unit,
-    val playNext: (EmbyAudioItem) -> Unit,
-    val addToQueue: (EmbyAudioItem) -> Unit,
-    val setFavorite: suspend (EmbyAudioItem, Boolean) -> Unit,
-    val imageUrl: (EmbyAudioItem) -> String?,
-    val addToPlaylist: ((EmbyAudioItem) -> Unit)? = null,
+    val play: (List<AudioItem>, Int) -> Unit,
+    val playNext: (AudioItem) -> Unit,
+    val addToQueue: (AudioItem) -> Unit,
+    val setFavorite: suspend (AudioItem, Boolean) -> Unit,
+    val imageUrl: (AudioItem) -> String?,
+    val addToPlaylist: ((AudioItem) -> Unit)? = null,
 )
 
 @Composable
 fun SongRow(
-    song: EmbyAudioItem,
+    song: AudioItem,
     actions: SongActions,
     isCurrent: Boolean,
     onClick: () -> Unit,
@@ -235,7 +238,7 @@ fun SongRow(
     showArtwork: Boolean = true,
     /** False greys the row out and ignores taps (NetEase VIP songs with nothing to play). */
     enabled: Boolean = true,
-    /** A small tag after the title, e.g. 「EMBY」 for a library song standing in for a NetEase one. */
+    /** A small tag after the title, e.g. 「资料库」 for a library song standing in for a NetEase one. */
     badge: String? = null,
     subtitle: String = song.subtitle,
 ) {
@@ -325,7 +328,7 @@ fun SongRow(
     }
 }
 
-/** A small outlined tag such as 「EMBY」 or 「试听」. */
+/** A small outlined tag such as 「资料库」 or 「试听」. */
 @Composable
 fun TagChip(text: String, color: Color = MaterialTheme.colorScheme.primary) {
     Text(
@@ -339,7 +342,14 @@ fun TagChip(text: String, color: Color = MaterialTheme.colorScheme.primary) {
 }
 
 @Composable
-fun PlayShuffleButtons(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier = Modifier) {
+fun PlayShuffleButtons(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
+    if (compact) {
+        Row(modifier) {
+            IconButton(onClick = onPlay) { Icon(Icons.Rounded.PlayArrow, "播放", tint = MaterialTheme.colorScheme.primary) }
+            IconButton(onClick = onShuffle) { Icon(Icons.Rounded.Shuffle, "随机播放", tint = MaterialTheme.colorScheme.primary) }
+        }
+        return
+    }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = onPlay, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)) {
             Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("播放")

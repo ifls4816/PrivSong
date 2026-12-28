@@ -48,7 +48,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.LibrarySearchResults
 import com.privsong.app.data.SearchMatch
 import com.privsong.app.data.searchLibrary
@@ -65,7 +65,7 @@ fun SearchScreen(nav: AppNav) {
     var query by rememberSaveable { mutableStateOf("") }
     var resultTerm by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(LibrarySearchResults()) }
-    var serverSongs by remember { mutableStateOf(emptyList<EmbyAudioItem>()) }
+    var serverSongs by remember { mutableStateOf(emptyList<AudioItem>()) }
     var searchingServer by remember { mutableStateOf(false) }
     var serverError by remember { mutableStateOf(false) }
     val term = query.trim()
@@ -157,7 +157,7 @@ fun SearchScreen(nav: AppNav) {
             return@Column
         }
 
-        fun play(song: EmbyAudioItem, index: Int = songs.indexOfFirst { it.id == song.id }) {
+        fun play(song: AudioItem, index: Int = songs.indexOfFirst { it.id == song.id }) {
             submit()
             if (index >= 0) nav.player.play(songs, index) else nav.player.play(listOf(song))
         }

@@ -1,6 +1,6 @@
 package com.privsong.app.netease
 
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -18,7 +18,7 @@ enum class NeteaseSource(val trialMode: Int, val title: String) {
     @SerialName("likes") LIKES(43, "我喜欢的"),
 }
 
-/** The NetEase part of a queue item; Emby songs don't carry it. */
+/** The NetEase part of a queue item; library songs don't carry it. */
 @Serializable
 data class NeteaseTrack(
     val songId: String,
@@ -75,7 +75,7 @@ data class NeteaseSong(
     /** The best quality the song is kept at, capped at the preferred level's bitrate. */
     val streamBitrate: Int?,
 ) {
-    fun toItem(source: NeteaseSource): EmbyAudioItem = EmbyAudioItem(
+    fun toItem(source: NeteaseSource): AudioItem = AudioItem(
         id = NETEASE_ID_PREFIX + id,
         name = name?.trim()?.takeIf { it.isNotEmpty() } ?: "未知歌曲",
         album = albumName?.trim()?.takeIf { it.isNotEmpty() },

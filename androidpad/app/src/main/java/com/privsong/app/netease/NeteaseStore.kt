@@ -3,7 +3,7 @@ package com.privsong.app.netease
 import android.content.Context
 import android.util.Log
 import com.privsong.app.data.AppJson
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.SecretBox
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,12 +27,12 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The NetEase Cloud Music account and its recommendation lists, the Android counterpart of the
- * iOS NeteaseStore. Separate from the Emby account: it has its own QR login and stays signed in
- * when the Emby connection changes. State lives on the main thread.
+ * iOS NeteaseStore. Separate from the music server's account: it has its own QR login and stays signed in
+ * when that connection changes. State lives on the main thread.
  */
 class NeteaseStore(context: Context, private val client: NeteaseClient) {
     data class SourceState(
-        val songs: List<EmbyAudioItem> = emptyList(),
+        val songs: List<AudioItem> = emptyList(),
         val isLoading: Boolean = false,
         val hasLoaded: Boolean = false,
         val error: String? = null,
@@ -80,22 +80,22 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     /** Likes and unlikes made here this session, by song ID: they win over lists fetched earlier. */
     private val _likeChanges = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val likeChanges: StateFlow<Map<String, Boolean>> = _likeChanges.asStateFlow()
-    private val likedSongsMadeHere = HashMap<String, EmbyAudioItem>()
+    private val likedSongsMadeHere = HashMap<String, AudioItem>()
     private val pendingLikes = HashSet<String>()
 
     /** Songs whose stream NetEase only gave as a preview clip. */
     private val _trialIds = MutableStateFlow<Set<String>>(emptySet())
     val trialIds: StateFlow<Set<String>> = _trialIds.asStateFlow()
 
-    /** 「VIP 歌曲用 Emby 音源」. */
-    private val _playsVipLikesFromEmby = MutableStateFlow(prefs.getBoolean(KEY_VIP_FROM_EMBY, false))
-    val playsVipLikesFromEmby: StateFlow<Boolean> = _playsVipLikesFromEmby.asStateFlow()
+    /** 「VIP 歌曲用资料库音源」. */
+    private val _playsVipLikesFromLibrary = MutableStateFlow(prefs.getBoolean(KEY_VIP_FROM_EMBY, false))
+    val playsVipLikesFromLibrary: StateFlow<Boolean> = _playsVipLikesFromLibrary.asStateFlow()
 
     /** 我喜欢的 as it shows: with VIP songs swapped for library songs when the switch is on. */
     private val _likesList = MutableStateFlow(NeteaseSongList(emptyList()))
     val likesList: StateFlow<NeteaseSongList> = _likesList.asStateFlow()
 
-    private var librarySongs: List<EmbyAudioItem> = emptyList()
+    private var librarySongs: List<AudioItem> = emptyList()
     private var matcher: NeteaseLibraryMatcher? = null
     private var matcherJob: Job? = null
 
@@ -273,7 +273,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
 
     // ---- Likes ----
 
-    fun isLiked(song: EmbyAudioItem): Boolean {
+    fun isLiked(song: AudioItem): Boolean {
         val id = song.netease?.songId ?: return false
         return _likeChanges.value[id] ?: _likedIds.value?.contains(id) ?: false
     }
@@ -299,7 +299,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     }
 
     /** Likes or unlikes the song on NetEase. Returns an error message when NetEase refused. */
-    suspend fun toggleLike(song: EmbyAudioItem): String? {
+    suspend fun toggleLike(song: AudioItem): String? {
         val track = song.netease ?: return null
         val context = context ?: return "请先登录云音乐。"
         val songId = track.songId
@@ -353,7 +353,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     }
 
     /** A 我喜欢的 list fetched before likes made here: those likes go on top, unlikes come out. */
-    private fun applyLikeChanges(songs: List<EmbyAudioItem>): List<EmbyAudioItem> {
+    private fun applyLikeChanges(songs: List<AudioItem>): List<AudioItem> {
         val changes = _likeChanges.value
         if (changes.isEmpty()) return songs
         val kept = songs.filter { changes[it.netease?.songId] != false }
@@ -362,17 +362,17 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
         return added + kept
     }
 
-    // ---- 「VIP 歌曲用 Emby 音源」 ----
+    // ---- 「VIP 歌曲用资料库音源」 ----
 
-    fun setPlaysVipLikesFromEmby(value: Boolean) {
+    fun setPlaysVipLikesFromLibrary(value: Boolean) {
         prefs.edit().putBoolean(KEY_VIP_FROM_EMBY, value).apply()
-        _playsVipLikesFromEmby.value = value
+        _playsVipLikesFromLibrary.value = value
         buildMatcherIfNeeded()
         resolveLikesList()
     }
 
-    /** The Emby library the switch matches against. A new list rebuilds the matcher off the main thread. */
-    fun updateLibrary(songs: List<EmbyAudioItem>) {
+    /** The library the switch matches against. A new list rebuilds the matcher off the main thread. */
+    fun updateLibrary(songs: List<AudioItem>) {
         if (songs === librarySongs) return
         librarySongs = songs
         matcher = null
@@ -383,7 +383,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     }
 
     private fun buildMatcherIfNeeded() {
-        if (!_playsVipLikesFromEmby.value || matcher != null || matcherJob != null || librarySongs.isEmpty()) return
+        if (!_playsVipLikesFromLibrary.value || matcher != null || matcherJob != null || librarySongs.isEmpty()) return
         val library = librarySongs
         matcherJob = scope.launch {
             val built = withContext(Dispatchers.Default) { NeteaseLibraryMatcher(library) }
@@ -397,7 +397,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
 
     private fun resolveLikesList() {
         val songs = state(NeteaseSource.LIKES).songs
-        if (!_playsVipLikesFromEmby.value) {
+        if (!_playsVipLikesFromLibrary.value) {
             _likesList.value = NeteaseSongList(songs)
             return
         }
@@ -416,7 +416,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
      * The stream for a NetEase song. Asks for 极高; should NetEase answer with only a clip or
      * nothing, 标准 is tried too, in case a scene grants the full song only at that quality.
      */
-    suspend fun playback(song: EmbyAudioItem): NeteasePlayback {
+    suspend fun playback(song: AudioItem): NeteasePlayback {
         val track = song.netease ?: return NeteasePlayback.UNAVAILABLE
         val context = context ?: throw NeteaseException.NotSignedIn()
         try {
@@ -439,7 +439,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
     }
 
     /** The song's LRC text: null both on failure and for a song without lyrics. */
-    suspend fun lyrics(song: EmbyAudioItem): String? {
+    suspend fun lyrics(song: AudioItem): String? {
         val songId = song.netease?.songId ?: return null
         val context = context ?: return null
         return try {
@@ -500,7 +500,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
         private val BEIJING: ZoneId = ZoneId.of("Asia/Shanghai")
         private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
-        fun songList(songs: List<NeteaseSong>, source: NeteaseSource): List<EmbyAudioItem> {
+        fun songList(songs: List<NeteaseSong>, source: NeteaseSource): List<AudioItem> {
             val seen = HashSet<Long>()
             return songs.filter { seen.add(it.id) }.map { it.toItem(source) }
         }
@@ -532,7 +532,7 @@ class NeteaseStore(context: Context, private val client: NeteaseClient) {
 }
 
 /** The same NetEase song as listed under another entry point, which changes the scene its stream is requested under. */
-fun EmbyAudioItem.withNeteaseSource(source: NeteaseSource): EmbyAudioItem {
+fun AudioItem.withNeteaseSource(source: NeteaseSource): AudioItem {
     val n = netease ?: return this
     return if (n.source == source) this else copy(netease = n.copy(source = source))
 }

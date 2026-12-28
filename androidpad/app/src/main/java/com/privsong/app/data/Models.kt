@@ -35,11 +35,12 @@ private fun String?.embyDateMillis(): Long = this?.let { raw ->
     runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull()
 } ?: 0L
 
-data class EmbySession(
+data class ServerSession(
     val serverUrl: String,
     val userId: String,
     val username: String,
     val accessToken: String,
+    val kind: ServerKind = ServerKind.EMBY,
 ) {
     /** Library snapshots, queues and history are kept per server and user. */
     val accountId: String get() = (serverUrl.trimEnd('/') + "#" + userId).hashCode().toUInt().toString(16)
@@ -59,7 +60,7 @@ data class EmbyUser(
 
 @Serializable
 data class EmbyItemsResponse(
-    @SerialName("Items") val items: List<EmbyAudioItem> = emptyList(),
+    @SerialName("Items") val items: List<AudioItem> = emptyList(),
     @SerialName("TotalRecordCount") val totalRecordCount: Int? = null,
 )
 
@@ -145,7 +146,7 @@ data class EmbyUserData(
 }
 
 @Serializable
-data class EmbyAudioItem(
+data class AudioItem(
     @SerialName("Id") val id: String,
     @SerialName("Name") val name: String = "",
     @SerialName("Album") val album: String? = null,
@@ -174,6 +175,8 @@ data class EmbyAudioItem(
     @SerialName("PlaylistItemId") val playlistItemId: String? = null,
     /** Set on NetEase songs only (ids prefixed "netease:"). Kept under a name Emby never sends. */
     @SerialName("PrivSongNetease") val netease: NeteaseTrack? = null,
+    /** A track of a whole-disc file: the file itself would play the whole disc. */
+    @SerialName("PrivSongCue") val isCue: Boolean = false,
 ) {
     val isNetease: Boolean get() = netease != null
 
@@ -235,24 +238,24 @@ data class EmbyAudioItem(
 
     companion object {
         /** Disc, then track, then name: the order tracks appear on the album. */
-        val TrackOrder: Comparator<EmbyAudioItem> = compareBy<EmbyAudioItem>(
+        val TrackOrder: Comparator<AudioItem> = compareBy<AudioItem>(
             { it.parentIndexNumber ?: Int.MAX_VALUE },
             { it.indexNumber ?: Int.MAX_VALUE },
         ).thenComparator { a, b -> TitleComparator.compare(a.sortName ?: a.name, b.sortName ?: b.name) }
     }
 }
 
-data class MusicAlbum(val id: String, val title: String, val artist: String, val songs: List<EmbyAudioItem>) {
-    val representativeSong: EmbyAudioItem? get() = songs.firstOrNull()
+data class MusicAlbum(val id: String, val title: String, val artist: String, val songs: List<AudioItem>) {
+    val representativeSong: AudioItem? get() = songs.firstOrNull()
     val yearText: String get() = songs.mapNotNull { it.productionYear }.minOrNull()?.toString() ?: ""
 }
 
-data class MusicArtist(val id: String, val name: String, val songs: List<EmbyAudioItem>) {
-    val representativeSong: EmbyAudioItem? get() = songs.firstOrNull()
+data class MusicArtist(val id: String, val name: String, val songs: List<AudioItem>) {
+    val representativeSong: AudioItem? get() = songs.firstOrNull()
 }
 
-data class Audiobook(val id: String, val title: String, val author: String, val episodes: List<EmbyAudioItem>) {
-    val representativeEpisode: EmbyAudioItem? get() = episodes.firstOrNull()
+data class Audiobook(val id: String, val title: String, val author: String, val episodes: List<AudioItem>) {
+    val representativeEpisode: AudioItem? get() = episodes.firstOrNull()
 }
 
 @Serializable
@@ -263,9 +266,9 @@ data class MusicPlaylist(
     val imageTag: String? = null,
 )
 
-fun List<EmbyAudioItem>.musicAlbums(): List<MusicAlbum> =
+fun List<AudioItem>.musicAlbums(): List<MusicAlbum> =
     groupBy { it.albumGroupId }.map { (groupId, songs) ->
-        val sorted = songs.sortedWith(EmbyAudioItem.TrackOrder)
+        val sorted = songs.sortedWith(AudioItem.TrackOrder)
         val first = sorted.first()
         MusicAlbum(
             id = groupId,
@@ -275,8 +278,8 @@ fun List<EmbyAudioItem>.musicAlbums(): List<MusicAlbum> =
         )
     }.sortedWith(compareBy(TitleComparator) { it: MusicAlbum -> it.title }.thenBy(TitleComparator) { it.artist })
 
-fun List<EmbyAudioItem>.musicArtists(): List<MusicArtist> {
-    val grouped = LinkedHashMap<String, MutableList<EmbyAudioItem>>()
+fun List<AudioItem>.musicArtists(): List<MusicArtist> {
+    val grouped = LinkedHashMap<String, MutableList<AudioItem>>()
     for (song in this) {
         val names = song.artists?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
             ?: listOf(song.albumArtist?.takeIf { it.isNotBlank() } ?: "未知艺人")
@@ -285,9 +288,9 @@ fun List<EmbyAudioItem>.musicArtists(): List<MusicArtist> {
     return grouped.map { (name, songs) -> MusicArtist(name, name, songs) }.sortedWith(compareBy(TitleComparator) { it.name })
 }
 
-fun List<EmbyAudioItem>.audiobooks(): List<Audiobook> =
+fun List<AudioItem>.audiobooks(): List<Audiobook> =
     groupBy { it.audiobookGroupId }.map { (groupId, episodes) ->
-        val sorted = episodes.sortedWith(EmbyAudioItem.TrackOrder)
+        val sorted = episodes.sortedWith(AudioItem.TrackOrder)
         val first = sorted.first()
         Audiobook(groupId, first.audiobookTitle, first.audiobookAuthor, sorted)
     }.sortedWith(compareBy(TitleComparator) { it.title })
@@ -310,22 +313,22 @@ enum class PlaybackQuality(val title: String, val bitrate: Int?) {
 /** Snapshot of everything the library screens show, kept on disk so a cold start shows it at once. */
 @Serializable
 data class LibrarySnapshot(
-    val songs: List<EmbyAudioItem> = emptyList(),
-    val audiobookEpisodes: List<EmbyAudioItem> = emptyList(),
+    val songs: List<AudioItem> = emptyList(),
+    val audiobookEpisodes: List<AudioItem> = emptyList(),
     val playlists: List<MusicPlaylist> = emptyList(),
-    val randomSongs: List<EmbyAudioItem> = emptyList(),
-    val recentlyAdded: List<EmbyAudioItem> = emptyList(),
+    val randomSongs: List<AudioItem> = emptyList(),
+    val recentlyAdded: List<AudioItem> = emptyList(),
     val savedAt: Long = 0L,
     val recommendationDay: String? = null,
 )
 
-internal fun EmbyAudioItem.withFavorite(favorite: Boolean): EmbyAudioItem =
+internal fun AudioItem.withFavorite(favorite: Boolean): AudioItem =
     copy(userData = (userData ?: EmbyUserData()).copy(isFavorite = favorite))
 
 /** The snapshot with hearts set or taken off, by song ID, in every list that holds the song. */
 internal fun LibrarySnapshot.withFavorites(changes: Map<String, Boolean>): LibrarySnapshot {
     if (changes.isEmpty()) return this
-    fun List<EmbyAudioItem>.changed() = map { item -> changes[item.id]?.let(item::withFavorite) ?: item }
+    fun List<AudioItem>.changed() = map { item -> changes[item.id]?.let(item::withFavorite) ?: item }
     return copy(
         songs = songs.changed(),
         audiobookEpisodes = audiobookEpisodes.changed(),

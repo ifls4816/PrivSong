@@ -3,13 +3,13 @@ package com.privsong.app.data
 import java.util.Locale
 
 internal sealed interface SearchMatch {
-    data class Song(val value: EmbyAudioItem) : SearchMatch
+    data class Song(val value: AudioItem) : SearchMatch
     data class Album(val value: MusicAlbum) : SearchMatch
     data class Artist(val value: MusicArtist) : SearchMatch
 }
 
 internal data class LibrarySearchResults(
-    val songs: List<EmbyAudioItem> = emptyList(),
+    val songs: List<AudioItem> = emptyList(),
     val albums: List<MusicAlbum> = emptyList(),
     val artists: List<MusicArtist> = emptyList(),
     val suggestions: List<String> = emptyList(),

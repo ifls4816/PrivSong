@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -46,6 +48,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -73,14 +76,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.clockText
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -91,6 +97,8 @@ fun MiniPlayer(nav: AppNav, onOpen: () -> Unit) {
     val state by nav.player.state.collectAsStateWithLifecycle()
     val position by nav.player.positionMs.collectAsStateWithLifecycle()
     val song = state.current ?: return
+    // The time and 上一首 leave a phone's row no room for the title.
+    val phone = LocalConfiguration.current.screenWidthDp < PHONE_WIDTH_DP
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         LinearProgressIndicator(
             progress = { if (state.durationMs > 0) (position.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f },
@@ -111,9 +119,11 @@ fun MiniPlayer(nav: AppNav, onOpen: () -> Unit) {
                 Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text("${position.clockText()} / ${state.durationMs.clockText()}", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
-            IconButton(onClick = nav.player::previous) { Icon(Icons.Rounded.SkipPrevious, "上一首") }
+            if (!phone) {
+                Text("${position.clockText()} / ${state.durationMs.clockText()}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
+                IconButton(onClick = nav.player::previous) { Icon(Icons.Rounded.SkipPrevious, "上一首") }
+            }
             PlayPauseButton(state.isPlaying, state.isBuffering, size = 44, onClick = nav.player::togglePlay)
             IconButton(onClick = nav.player::next) { Icon(Icons.Rounded.SkipNext, "下一首") }
         }
@@ -134,6 +144,9 @@ private fun PlayPauseButton(isPlaying: Boolean, isBuffering: Boolean, size: Int,
     }
 }
 
+/** What a phone shows above the controls. */
+private enum class PhonePanel { COVER, LYRICS, QUEUE }
+
 @Composable
 fun NowPlayingScreen(nav: AppNav, onClose: () -> Unit, onOpenAlbum: (String) -> Unit) {
     val state by nav.player.state.collectAsStateWithLifecycle()
@@ -142,8 +155,10 @@ fun NowPlayingScreen(nav: AppNav, onClose: () -> Unit, onOpenAlbum: (String) -> 
     if (song == null) return
 
     var showLyrics by rememberSaveable { mutableStateOf(true) }
+    var phonePanel by rememberSaveable { mutableStateOf(PhonePanel.COVER) }
     var confirmClear by remember { mutableStateOf(false) }
-    val canClear = !showLyrics && state.currentIndex in 0 until state.queue.lastIndex
+    val hasUpcoming = state.currentIndex in 0 until state.queue.lastIndex
+    val canClear = !showLyrics && hasUpcoming
     val close by rememberUpdatedState(onClose)
     val dismissSwipe = Modifier.pointerInput(Unit) {
         val distance = 72.dp.toPx()
@@ -158,6 +173,7 @@ fun NowPlayingScreen(nav: AppNav, onClose: () -> Unit, onOpenAlbum: (String) -> 
         Modifier.fillMaxSize().background(bg)
     ) {
         val landscape = maxWidth > maxHeight * 1.2f
+        val phone = !landscape && maxWidth < PHONE_WIDTH_DP.dp
         val cover = (maxHeight - 286.dp).coerceIn(90.dp, 380.dp)
         val portraitCover = minOf(maxWidth * 0.72f, maxHeight * 0.31f)
         Column(Modifier.fillMaxSize()) {
@@ -165,8 +181,11 @@ fun NowPlayingScreen(nav: AppNav, onClose: () -> Unit, onOpenAlbum: (String) -> 
                 IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart)) {
                     Icon(Icons.Rounded.KeyboardArrowDown, "收起", tint = Color.White)
                 }
+                if (!phone) SleepButton(nav.player.sleepTimer, Color.White, Modifier.align(Alignment.CenterEnd))
             }
-            if (landscape) {
+            if (phone) {
+                PhonePlayer(nav, song, phonePanel, { phonePanel = it }, hasUpcoming, { confirmClear = true }, onOpenAlbum, dismissSwipe)
+            } else if (landscape) {
                 Row(Modifier.fillMaxSize().padding(start = 32.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight().then(dismissSwipe),
@@ -221,6 +240,47 @@ fun NowPlayingScreen(nav: AppNav, onClose: () -> Unit, onOpenAlbum: (String) -> 
         },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
     )
+}
+
+/** A phone held upright: the cover, the lyrics or the queue fills what the controls leave. */
+@Composable
+private fun PhonePlayer(
+    nav: AppNav, song: AudioItem, panel: PhonePanel, show: (PhonePanel) -> Unit, canClear: Boolean, onClear: () -> Unit,
+    onOpenAlbum: (String) -> Unit, dismissSwipe: Modifier,
+) {
+    Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
+        val area = Modifier.weight(1f).fillMaxWidth()
+        when (panel) {
+            PhonePanel.COVER -> BoxWithConstraints(area.then(dismissSwipe).padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                Artwork(nav.repo.imageUrl(song, 800), Modifier.size(minOf(maxWidth, maxHeight)), shape = RoundedCornerShape(14.dp), sizePx = 800)
+            }
+            PhonePanel.LYRICS -> LyricsPanel(nav, area)
+            PhonePanel.QUEUE -> Column(area) {
+                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("播放队列", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (canClear) TextButton(onClick = onClear) { Text("清空待播", color = Color.White) }
+                }
+                QueuePanel(nav, Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        PlayerControls(nav, onOpenAlbum, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            PanelButton(Icons.Rounded.Lyrics, "歌词", panel == PhonePanel.LYRICS) { on -> show(if (on) PhonePanel.LYRICS else PhonePanel.COVER) }
+            SleepButton(nav.player.sleepTimer, Color.White.copy(alpha = 0.7f))
+            PanelButton(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列", panel == PhonePanel.QUEUE) { on ->
+                show(if (on) PhonePanel.QUEUE else PhonePanel.COVER)
+            }
+        }
+    }
+}
+
+/** Opens its panel, and a second tap brings the cover back. */
+@Composable
+private fun PanelButton(icon: ImageVector, label: String, selected: Boolean, onChange: (Boolean) -> Unit) {
+    IconToggleButton(checked = selected, onCheckedChange = onChange) {
+        Icon(icon, label, tint = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f))
+    }
 }
 
 @Composable

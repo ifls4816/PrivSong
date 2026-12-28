@@ -1,8 +1,8 @@
 package com.privsong.app
 
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.EmbyClient
-import com.privsong.app.data.EmbySession
+import com.privsong.app.data.ServerSession
 import com.privsong.app.data.EmbyUserData
 import com.privsong.app.data.LibrarySnapshot
 import com.privsong.app.data.LibraryState
@@ -31,7 +31,7 @@ import java.io.IOException
 class LibraryManagementTest {
     @Test
     fun exactMatchBeatsPrefixAndSuggestionsDoNotDuplicateNames() {
-        val exact = EmbyAudioItem(id = "2", name = "Love", album = "Live")
+        val exact = AudioItem(id = "2", name = "Love", album = "Live")
         val first = exact.copy(id = "1", name = "Love Again")
         val duplicate = first.copy(id = "3", name = "LOVE AGAIN")
         val songs = listOf(first, duplicate, exact)
@@ -44,7 +44,7 @@ class LibraryManagementTest {
 
     @Test
     fun historyAndPlaylistOrderingIgnoreMissingIds() {
-        val song = EmbyAudioItem(id = "old", name = "Old")
+        val song = AudioItem(id = "old", name = "Old")
         val newer = song.copy(id = "new", userData = EmbyUserData(lastPlayedDate = "2026-12-09T09:00:00Z"))
         assertEquals(listOf(song, newer), listOf(newer, song).recentlyPlayed(listOf("missing", "old")))
         val first = MusicPlaylist("p1", "First")
@@ -70,9 +70,9 @@ class LibraryManagementTest {
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
         val client = EmbyClient(http, "test")
-        val session = EmbySession("http://localhost/", "test", "test", "test")
+        val session = ServerSession("http://localhost/", "test", "test", "test")
         val previous = LibrarySnapshot(
-            audiobookEpisodes = listOf(EmbyAudioItem(id = "episode", type = "AudioBook")),
+            audiobookEpisodes = listOf(AudioItem(id = "episode", type = "AudioBook")),
             playlists = listOf(MusicPlaylist("p1", "Mix")),
             savedAt = 1_000L,
         )
@@ -99,8 +99,8 @@ class LibraryManagementTest {
 
     @Test
     fun heartsChangeInEveryListThatHoldsTheSong() {
-        val song = EmbyAudioItem(id = "song", userData = EmbyUserData(playCount = 3))
-        val episode = EmbyAudioItem(id = "episode", type = "AudioBook")
+        val song = AudioItem(id = "song", userData = EmbyUserData(playCount = 3))
+        val episode = AudioItem(id = "episode", type = "AudioBook")
         val snapshot = LibrarySnapshot(songs = listOf(song, song.copy(id = "other")), audiobookEpisodes = listOf(episode),
             randomSongs = listOf(song), recentlyAdded = listOf(song))
 
@@ -147,7 +147,7 @@ class LibraryManagementTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message(status.toString())
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
-        val session = EmbySession("http://localhost/", "test", "test", "test")
+        val session = ServerSession("http://localhost/", "test", "test", "test")
         val result = runCatching { EmbyClient(http, "test").replacePlaylistSongs(session, "playlist", listOf("a", "b", "a"), listOf("c", "b")) }
         assertTrue(result.exceptionOrNull() is IOException)
         assertEquals(listOf("a", "b", "a"), ids)

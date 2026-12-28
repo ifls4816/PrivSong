@@ -32,7 +32,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.load
 import coil.request.Disposable
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.clockText
 import com.privsong.app.netease.NeteaseSongList
 import kotlinx.coroutines.CancellationException
@@ -51,7 +51,7 @@ internal fun NeteaseTrackList(list: NeteaseSongList, currentId: String?, nav: Ap
     val scope = rememberCoroutineScope()
     val first = rememberSaveable { mutableIntStateOf(0) }
     val offset = rememberSaveable { mutableIntStateOf(0) }
-    val onFavorite: (EmbyAudioItem, Boolean) -> Unit = { song, liked ->
+    val onFavorite: (AudioItem, Boolean) -> Unit = { song, liked ->
         scope.launch {
             try { nav.actions.setFavorite(song, liked) }
             catch (e: CancellationException) { throw e }
@@ -97,10 +97,10 @@ private class NeteaseTrackAdapter(private val context: Context) : BaseAdapter() 
     private var likes = NeteaseLikes()
     private lateinit var colors: TrackPalette
     private lateinit var nav: AppNav
-    private lateinit var favorite: (EmbyAudioItem, Boolean) -> Unit
+    private lateinit var favorite: (AudioItem, Boolean) -> Unit
 
     fun update(list: NeteaseSongList, currentId: String?, likes: NeteaseLikes, colors: TrackPalette, nav: AppNav,
-               favorite: (EmbyAudioItem, Boolean) -> Unit) {
+               favorite: (AudioItem, Boolean) -> Unit) {
         val changed = !this::colors.isInitialized || this.list !== list || this.currentId != currentId ||
             this.likes != likes || this.colors != colors
         this.list = list
@@ -125,15 +125,15 @@ private class NeteaseTrackAdapter(private val context: Context) : BaseAdapter() 
         return row
     }
 
-    private fun play(song: EmbyAudioItem) {
+    private fun play(song: AudioItem) {
         val playable = list.playableSongs
         val index = playable.indexOfFirst { it.id == song.id }
         if (index >= 0) nav.player.play(playable, index)
     }
 
-    private fun isLiked(song: EmbyAudioItem) = if (song.netease == null) song.isFavorite else likes.isLiked(song)
+    private fun isLiked(song: AudioItem) = if (song.netease == null) song.isFavorite else likes.isLiked(song)
 
-    private fun openMenu(anchor: View, song: EmbyAudioItem) {
+    private fun openMenu(anchor: View, song: AudioItem) {
         val theme = if (colors.dark) android.R.style.Theme_Material else android.R.style.Theme_Material_Light
         val popup = PopupMenu(ContextThemeWrapper(context, theme), anchor)
         val liked = isLiked(song)
@@ -147,7 +147,7 @@ private class NeteaseTrackAdapter(private val context: Context) : BaseAdapter() 
     }
 }
 
-private class TrackRow(context: Context, play: (EmbyAudioItem) -> Unit, openMenu: (View, EmbyAudioItem) -> Unit) : LinearLayout(context) {
+private class TrackRow(context: Context, play: (AudioItem) -> Unit, openMenu: (View, AudioItem) -> Unit) : LinearLayout(context) {
     private val coverSize = context.dp(44)
     private val coverShape = GradientDrawable().apply { cornerRadius = context.dp(6).toFloat() }
     private val cover = ImageView(context).apply {
@@ -158,7 +158,7 @@ private class TrackRow(context: Context, play: (EmbyAudioItem) -> Unit, openMenu
     }
     private val title = label(16f)
     private val artist = label(12f)
-    private val badge = label(11f).apply { text = "EMBY" }
+    private val badge = label(11f).apply { text = "资料库" }
     private val heart = label(16f).apply {
         gravity = Gravity.CENTER
         text = "♥"
@@ -166,7 +166,7 @@ private class TrackRow(context: Context, play: (EmbyAudioItem) -> Unit, openMenu
     }
     private val time = label(12f).apply { maxLines = 2; gravity = Gravity.END or Gravity.CENTER_VERTICAL }
     private val more = label(22f).apply { text = "⋮"; gravity = Gravity.CENTER }
-    private var item: EmbyAudioItem? = null
+    private var item: AudioItem? = null
     private var coverUrl: String? = null
     private var artwork: Disposable? = null
 
@@ -194,7 +194,7 @@ private class TrackRow(context: Context, play: (EmbyAudioItem) -> Unit, openMenu
         addView(more, LayoutParams(context.dp(44), LayoutParams.MATCH_PARENT))
     }
 
-    fun bind(song: EmbyAudioItem, available: Boolean, current: Boolean, fromLibrary: Boolean,
+    fun bind(song: AudioItem, available: Boolean, current: Boolean, fromLibrary: Boolean,
              liked: Boolean, palette: TrackPalette, url: String?) {
         if (item !== song) {
             item = song

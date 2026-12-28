@@ -48,7 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.LibraryRepository
 import com.privsong.app.data.MusicPlaylist
 import com.privsong.app.lyrics.LyricsRepository
@@ -74,11 +74,13 @@ sealed interface Route {
     data class Playlist(val playlist: MusicPlaylist) : Route
     data object Playlists : Route
     data class EditPlaylist(val playlist: MusicPlaylist) : Route
-    data class AddToPlaylist(val song: EmbyAudioItem) : Route
+    data class AddToPlaylist(val song: AudioItem) : Route
     data object RecentlyPlayed : Route
     data class Audiobook(val id: String) : Route
-    data class Songs(val title: String, val songs: List<EmbyAudioItem>) : Route
+    data class Songs(val title: String, val songs: List<AudioItem>) : Route
     data object Favorites : Route
+    /** Null for the list of music libraries. */
+    data class Folder(val folder: AudioItem?) : Route
 }
 
 /** Everything a screen needs to reach the rest of the app. */
@@ -113,7 +115,7 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
     val likedIds by netease.likedIds.collectAsStateWithLifecycle()
     val likeChanges by netease.likeChanges.collectAsStateWithLifecycle()
     val songsRevision by repo.songsRevision.collectAsStateWithLifecycle()
-    val favorites = remember(repo, songsRevision) { EmbyFavorites(repo, songsRevision) }
+    val favorites = remember(repo, songsRevision) { LibraryFavorites(repo, songsRevision) }
     val actions = remember(repo, player, stack) {
         SongActions(
             play = { songs, index -> player.play(songs, index) },
@@ -141,10 +143,10 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
 
     CompositionLocalProvider(
         LocalNeteaseLikes provides NeteaseLikes(likedIds, likeChanges),
-        LocalEmbyFavorites provides favorites,
+        LocalLibraryFavorites provides favorites,
     ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 600.dp
+        val wide = maxWidth >= PHONE_WIDTH_DP.dp
         // The CC reports resized app bounds instead of IME insets on its Android 8.1 ROM.
         val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0 ||
             maxHeight + 140.dp < LocalConfiguration.current.screenHeightDp.dp
@@ -206,7 +208,7 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
     if (expired) {
         AlertDialog(
             onDismissRequest = repo::dismissSessionExpired,
-            title = { Text("Emby 登录已过期") },
+            title = { Text("${session?.kind?.title.orEmpty()} 登录已过期") },
             text = { Text("服务器不再接受当前的登录，需要重新登录才能播放和同步。已缓存的资料库仍可浏览。") },
             confirmButton = { TextButton(onClick = { player.stopAndClear(); repo.signOut() }) { Text("重新登录") } },
             dismissButton = { TextButton(onClick = repo::dismissSessionExpired) { Text("稍后") } },
@@ -228,6 +230,7 @@ private fun TabContent(tab: AppTab, route: Route?, nav: AppNav, tabStates: Savea
             is Route.Audiobook -> AudiobookScreen(route.id, nav)
             is Route.Songs -> SongListScreen(route.title, route.songs, nav)
             Route.Favorites -> FavoritesScreen(nav)
+            is Route.Folder -> FolderScreen(route.folder, nav)
             null -> tabStates.SaveableStateProvider(tab.name) {
                 when (tab) {
                     AppTab.HOME -> HomeScreen(nav)

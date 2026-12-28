@@ -2,7 +2,7 @@ package com.privsong.app.lyrics
 
 import android.util.Log
 import android.util.LruCache
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.LibraryRepository
 import com.privsong.app.netease.NeteaseStore
 import kotlinx.coroutines.CancellationException
@@ -31,7 +31,8 @@ data class LyricsState(
 
 /**
  * Lyrics for the song now playing, read on demand when the lyrics panel opens: NetEase serves
- * LRC text of its own; an Emby song carries lyrics in its file's tags.
+ * LRC text of its own; a library song's come from its server when it keeps any, else from the
+ * file's tags.
  */
 class LyricsRepository(
     private val repo: LibraryRepository,
@@ -45,7 +46,7 @@ class LyricsRepository(
     private val _state = MutableStateFlow(LyricsState())
     val state: StateFlow<LyricsState> = _state.asStateFlow()
 
-    fun loadIfNeeded(song: EmbyAudioItem) {
+    fun loadIfNeeded(song: AudioItem) {
         val current = _state.value
         if (current.songId == song.id && (current.isLoading || !current.failed)) return
         job?.cancel()
@@ -67,13 +68,24 @@ class LyricsRepository(
     }
 
     /** Empty when the song has none; null when they couldn't be read. */
-    private suspend fun read(song: EmbyAudioItem): List<LyricLine>? {
+    private suspend fun read(song: AudioItem): List<LyricLine>? {
         if (song.netease != null) {
             // NetEase answers null both on failure and for a song without lyrics: asked again next time.
             return netease.lyrics(song)?.let { LrcParser.parse(it) }
         }
         val session = repo.session.value ?: return null
-        val url = repo.client.originalFileUrl(session, song) ?: return null
+        val served = try {
+            repo.serverLyrics(session, song)
+        } catch (e: IOException) {
+            // The file may still have them.
+            Log.w(TAG, "server lyrics for ${song.id} failed: ${e.message}")
+            null
+        }
+        if (served != null) {
+            val lines = LrcParser.parse(served.text)
+            if (lines.isNotEmpty()) return lines.map { line -> line.copy(timeMs = line.timeMs?.let { maxOf(it - served.offsetMs, 0) }) }
+        }
+        val url = repo.originalFileUrl(session, song) ?: return null
         return withContext(Dispatchers.IO) {
             EmbeddedLyrics.read(HttpByteSource(http, url))?.let { LrcParser.parse(it) } ?: emptyList()
         }

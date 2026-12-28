@@ -9,7 +9,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.LibraryRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,11 +22,11 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 data class PlayerUiState(
-    val current: EmbyAudioItem? = null,
+    val current: AudioItem? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val durationMs: Long = 0,
-    val queue: List<EmbyAudioItem> = emptyList(),
+    val queue: List<AudioItem> = emptyList(),
     val currentIndex: Int = -1,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
@@ -41,6 +41,7 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: MediaController? = null
     private var connecting = false
+    val sleepTimer = SleepTimer()
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -96,7 +97,7 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
         _positionMs.value = c.currentPosition.coerceAtLeast(0)
     }
 
-    fun play(songs: List<EmbyAudioItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0L) {
+    fun play(songs: List<AudioItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0L) {
         val c = controller ?: run { connect(); return }
         if (songs.isEmpty()) return
         repo.registerQueued(songs)
@@ -107,16 +108,16 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
         c.play()
     }
 
-    internal fun playAudiobookChapter(episodes: List<EmbyAudioItem>, index: Int, positionMs: Long, restart: Boolean = false) {
+    internal fun playAudiobookChapter(episodes: List<AudioItem>, index: Int, positionMs: Long, restart: Boolean = false) {
         val current = controller
         if (!restart && current?.isPlaying == true && current.currentMediaItem?.mediaId == episodes[index].id) return
         play(episodes, index, startPositionMs = positionMs)
     }
 
-    fun playNext(song: EmbyAudioItem) = insert(song, next = true)
-    fun addToQueue(song: EmbyAudioItem) = insert(song, next = false)
+    fun playNext(song: AudioItem) = insert(song, next = true)
+    fun addToQueue(song: AudioItem) = insert(song, next = false)
 
-    private fun insert(song: EmbyAudioItem, next: Boolean) {
+    private fun insert(song: AudioItem, next: Boolean) {
         val c = controller ?: return
         repo.registerQueued(listOf(song))
         if (c.mediaItemCount == 0) { play(listOf(song)); return }
@@ -167,9 +168,10 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
 
     fun stopAndClear() {
         controller?.run { stop(); clearMediaItems() }
+        sleepTimer.cancel()
     }
 
-    private fun placeholder(item: MediaItem) = EmbyAudioItem(
+    private fun placeholder(item: MediaItem) = AudioItem(
         id = item.mediaId,
         name = item.mediaMetadata.title?.toString() ?: "",
         artists = item.mediaMetadata.artist?.toString()?.let { listOf(it) },
@@ -177,7 +179,7 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
     )
 
     companion object {
-        fun mediaItemFor(song: EmbyAudioItem, repo: LibraryRepository): MediaItem = MediaItem.Builder()
+        fun mediaItemFor(song: AudioItem, repo: LibraryRepository): MediaItem = MediaItem.Builder()
             .setMediaId(song.id)
             .setMediaMetadata(
                 MediaMetadata.Builder()

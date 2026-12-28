@@ -29,6 +29,12 @@ foreach ($path in @(
 )) {
     if (!(Read-ProjectFile $path).Contains($fixture)) { throw "Cloud login test data differs in $path" }
 }
+$protocol = (Read-ProjectFile 'tests/fixtures/fnos-protocol.json').Trim()
+foreach ($path in @(
+    'androidpad/app/src/test/java/com/privsong/app/FnosTest.kt'
+)) {
+    if (!(Read-ProjectFile $path).Contains($protocol)) { throw "fnOS protocol test data differs in $path" }
+}
 if ($OutputFile) {
     if ($appVersion -notmatch '^\d+\.\d+$') { throw "Invalid version $appVersion" }
     Add-Content -LiteralPath $OutputFile -Value @("version=$appVersion", "build=$appBuild") -Encoding utf8

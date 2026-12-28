@@ -7,3 +7,6 @@ local/
 *.iml
 .idea/
 captures/
+build-e2e-server.log
+e2e.log
+e2e-logcat.log

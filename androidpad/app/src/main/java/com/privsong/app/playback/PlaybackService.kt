@@ -13,11 +13,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
@@ -25,10 +27,13 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.privsong.app.MainActivity
 import com.privsong.app.PrivSongApp
 import com.privsong.app.data.AppJson
-import com.privsong.app.data.EmbyAudioItem
-import com.privsong.app.data.EmbyClient
-import com.privsong.app.data.EmbySession
+import com.privsong.app.data.AudioItem
+import com.privsong.app.data.ServerSession
 import com.privsong.app.data.EpisodeProgress
+import com.privsong.app.data.PlaybackEvent
+import com.privsong.app.data.PlaybackQuality
+import com.privsong.app.data.StreamCandidate
+import com.privsong.app.data.newPlaySessionId
 import com.privsong.app.netease.NeteasePlayback
 import android.net.Uri
 import kotlinx.coroutines.runBlocking
@@ -68,12 +73,12 @@ internal fun skipsPastFailure(skippedInARow: Int, queueSize: Int): Boolean =
  * Plays the queue in the background with a media notification, the counterpart of the iOS
  * PlayerController + NowPlayingCoordinator + RemoteCommandCoordinator.
  *
- * - Each song resolves to a list of stream URLs (EmbyClient.streamCandidates); a URL that fails
+ * - Each song resolves to a list of stream URLs (MusicSource.streamCandidates); a URL that fails
  *   moves on to the next one, like the iOS app's failover.
- * - Start, progress and stop are reported to Emby so play counts and "continue listening" work.
+ * - Start, progress and stop are reported to the server so play counts and "continue listening" work.
  * - The queue and position are saved per account and restored, paused, on the next start.
  * - NetEase songs are queued as netease:// URIs and get their stream URL from NetEase only when
- *   ExoPlayer opens them (the URLs expire); they aren't reported to Emby.
+ *   ExoPlayer opens them (the URLs expire); they aren't reported to the server.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -84,16 +89,18 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private var mediaSession: MediaSession? = null
 
-    private class Resolved(val candidates: List<String>, val playSessionId: String, val accountId: String) {
+    private class Resolved(
+        val candidates: List<StreamCandidate>, val quality: PlaybackQuality, val playSessionId: String, val accountId: String,
+    ) {
         var index = 0
-        val url: String get() = candidates[index]
-        val isTranscode: Boolean get() = url.contains("/universal")
+        val url: String get() = candidates[index].url
+        val isTranscode: Boolean get() = candidates[index].isHls
     }
 
     private val resolved = HashMap<String, Resolved>()
 
     // Report state for the song now playing.
-    private var reportedItem: EmbyAudioItem? = null
+    private var reportedItem: AudioItem? = null
     private var reportedSessionId: String? = null
     private var reportedTranscode = false
     private var lastPositionMs = 0L
@@ -107,7 +114,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val httpFactory = OkHttpDataSource.Factory(app.http)
-        val resolving = ResolvingDataSource.Factory(httpFactory) { spec -> resolveNetease(spec) }
+        val resolving = ResolvingDataSource.Factory(httpFactory) { spec -> resolveSource(spec) }
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(DefaultDataSource.Factory(this, resolving))
         player = ExoPlayer.Builder(this)
@@ -129,10 +136,13 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setCallback(sessionCallback)
             .setSessionActivity(openApp)
+            // The notification's cover, through the client that signs requests to the server.
+            .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader(DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get(), httpFactory)))
             .build()
 
         restoreQueue()
         startTicker()
+        scope.launch { app.player.sleepTimer.at.collect { player.pauseAtEndOfMediaItems = it is SleepAt.SongEnd } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -147,6 +157,7 @@ class PlaybackService : MediaSessionService() {
         saveAudiobookPosition()
         saveQueue()
         reportStopped()
+        repo.releaseStreams(keep = emptySet())
         tickerJob?.cancel()
         mediaSession?.run {
             player.release()
@@ -175,10 +186,11 @@ class PlaybackService : MediaSessionService() {
             return item.buildUpon().setUri(NETEASE_SCHEME + "://play/" + Uri.encode(song.id)).setMimeType(MimeTypes.AUDIO_MPEG).build()
         }
         val session = repo.session.value ?: return null
-        val playSessionId = EmbyClient.newPlaySessionId()
-        val candidates = repo.client.streamCandidates(session, song, repo.quality.value.bitrate, playSessionId)
+        val playSessionId = newPlaySessionId()
+        val quality = repo.currentQuality
+        val candidates = repo.streamCandidates(session, song, quality, playSessionId)
         if (candidates.isEmpty()) return null
-        val r = Resolved(candidates, playSessionId, session.accountId)
+        val r = Resolved(candidates, quality, playSessionId, session.accountId)
         resolved[song.id] = r
         return item.withStream(r)
     }
@@ -188,6 +200,18 @@ class PlaybackService : MediaSessionService() {
         // The transcode URL has no .m3u8 extension; tell ExoPlayer it's HLS.
         .setMimeType(if (r.isTranscode) MimeTypes.APPLICATION_M3U8 else null)
         .build()
+
+    /**
+     * Streams are resolved when songs are queued. The next song is resolved again if the quality
+     * setting, or the network it goes by, has changed since.
+     */
+    private fun refreshNextQuality() {
+        val index = player.nextMediaItemIndex
+        if (index == C.INDEX_UNSET || index == player.currentMediaItemIndex) return
+        val item = player.getMediaItemAt(index)
+        val r = resolved[item.mediaId] ?: return
+        if (r.quality != repo.currentQuality) resolve(item)?.let { player.replaceMediaItem(index, it) }
+    }
 
     // ---- NetEase streams ----
 
@@ -202,8 +226,13 @@ class PlaybackService : MediaSessionService() {
     private var skippedInARow = 0
 
     /** Runs on ExoPlayer's loading thread, so it may block on the network. */
+    private fun resolveSource(spec: DataSpec): DataSpec {
+        if (spec.uri.scheme == NETEASE_SCHEME) return resolveNetease(spec)
+        repo.prepareStream(spec.uri.toString())
+        return spec
+    }
+
     private fun resolveNetease(spec: DataSpec): DataSpec {
-        if (spec.uri.scheme != NETEASE_SCHEME) return spec
         val songId = spec.uri.lastPathSegment ?: throw IOException("bad NetEase uri")
         neteaseStreams[songId]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return spec.withUri(Uri.parse(it.url)) }
         val song = repo.song(songId) ?: throw IOException("unknown song $songId")
@@ -226,6 +255,8 @@ class PlaybackService : MediaSessionService() {
             historyItemId = null
             reportStopped()
             reportStarted(mediaItem)
+            releaseStreams()
+            refreshNextQuality()
             if (playingEpisode?.id != mediaItem?.mediaId) playingEpisode = null
             if (player.isPlaying) {
                 trackAudiobookPlayback()
@@ -247,6 +278,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) releaseStreams()
             if ((events.contains(Player.EVENT_TIMELINE_CHANGED) && player.currentTimeline.windowCount > 0)
                 || events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
                 || events.contains(Player.EVENT_REPEAT_MODE_CHANGED)
@@ -278,7 +310,14 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) saveAudiobookPosition(ended = true)
+            if (playbackState == Player.STATE_ENDED) {
+                saveAudiobookPosition(ended = true)
+                app.player.sleepTimer.cancel()
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) app.player.sleepTimer.cancel()
         }
 
         /** Tries what's left to try. Whether it then plays stays as it was: a paused queue stays paused. */
@@ -323,6 +362,12 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /** The song playing and the one ExoPlayer may be loading ahead keep what the server prepared. */
+    private fun releaseStreams() {
+        val inUse = listOf(player.currentMediaItemIndex, player.nextMediaItemIndex).filter { it in 0 until player.mediaItemCount }
+        repo.releaseStreams(inUse.mapTo(HashSet()) { player.getMediaItemAt(it).mediaId })
+    }
+
     /** No connection to the server, as opposed to a server that answered with an error. */
     private fun isConnectionFailure(error: PlaybackException): Boolean =
         error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
@@ -337,6 +382,10 @@ class PlaybackService : MediaSessionService() {
             while (isActive) {
                 delay(1_000)
                 if (player.currentMediaItem != null) lastPositionMs = player.currentPosition
+                if (app.player.sleepTimer.isDue) {
+                    app.player.sleepTimer.cancel()
+                    player.pause()
+                }
                 ticks++
                 if (player.isPlaying && ticks % 10 == 0) reportProgress()
                 if (ticks % 30 == 0 && player.isPlaying) {
@@ -383,7 +432,7 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
-    // ---- Emby play reporting ----
+    // ---- Play reporting ----
 
     private fun reportStarted(mediaItem: MediaItem?) {
         val song = mediaItem?.mediaId?.let { repo.song(it) } ?: return
@@ -392,30 +441,29 @@ class PlaybackService : MediaSessionService() {
         reportedSessionId = r.playSessionId
         reportedTranscode = r.isTranscode
         lastPositionMs = player.currentPosition.coerceAtLeast(0)
-        send("Sessions/Playing", song, r.playSessionId, r.isTranscode, lastPositionMs, !player.playWhenReady, start = true)
+        send(PlaybackEvent.STARTED, song, r.playSessionId, r.isTranscode, lastPositionMs, !player.playWhenReady)
     }
 
     private fun reportProgress() {
         val song = reportedItem ?: return
         val id = reportedSessionId ?: return
-        send("Sessions/Playing/Progress", song, id, reportedTranscode, player.currentPosition, !player.isPlaying, start = false)
+        send(PlaybackEvent.PROGRESS, song, id, reportedTranscode, player.currentPosition, !player.isPlaying)
     }
 
     private fun reportStopped() {
         val song = reportedItem ?: return
         val id = reportedSessionId ?: return
-        send("Sessions/Playing/Stopped", song, id, reportedTranscode, lastPositionMs, true, start = false)
+        send(PlaybackEvent.STOPPED, song, id, reportedTranscode, lastPositionMs, true)
         reportedItem = null
         reportedSessionId = null
     }
 
-    private fun send(path: String, song: EmbyAudioItem, playSessionId: String, transcode: Boolean, positionMs: Long, paused: Boolean, start: Boolean) {
-        val session = repo.session.value ?: return
+    private fun send(event: PlaybackEvent, song: AudioItem, playSessionId: String, transcode: Boolean, positionMs: Long, paused: Boolean) {
         // App-wide scope: a stopped report sent while the service is going away still goes out.
         reportScope.launch {
             runCatching {
-                repo.client.reportPlayback(session, path, song, playSessionId, transcode, positionMs, paused, start)
-            }.onFailure { Log.d(TAG, "report $path failed: ${it.message}") }
+                repo.reportPlayback(event, song, playSessionId, transcode, positionMs, paused)
+            }.onFailure { Log.d(TAG, "report $event failed: ${it.message}") }
         }
     }
 
@@ -423,14 +471,14 @@ class PlaybackService : MediaSessionService() {
 
     @Serializable
     private data class SavedQueue(
-        val songs: List<EmbyAudioItem>,
+        val songs: List<AudioItem>,
         val index: Int,
         val positionMs: Long,
         val shuffle: Boolean = false,
         val repeatMode: Int = Player.REPEAT_MODE_OFF,
     )
 
-    private fun queueFile(session: EmbySession) = File(filesDir, "queue-${session.accountId}.json")
+    private fun queueFile(session: ServerSession) = File(filesDir, "queue-${session.accountId}.json")
 
     private fun saveQueue() {
         val session = repo.session.value ?: return
@@ -490,6 +538,6 @@ class PlaybackService : MediaSessionService() {
         private val queueWrites = Mutex()
 
         @Suppress("unused")
-        private val savedQueueListSerializer = ListSerializer(EmbyAudioItem.serializer())
+        private val savedQueueListSerializer = ListSerializer(AudioItem.serializer())
     }
 }

@@ -1,7 +1,7 @@
 package com.privsong.app
 
 import com.privsong.app.data.AppJson
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.netease.NeteaseClient
 import com.privsong.app.netease.NeteaseCredentials
 import com.privsong.app.netease.NeteaseCrypto
@@ -187,7 +187,7 @@ class NeteaseTest {
         assertEquals(listOf("mp3 320k", "VIP"), vip.toItem(NeteaseSource.DAILY).withNeteaseSource(NeteaseSource.LIKES).infoTags)
     }
 
-    private fun emby(json: String) = AppJson.decodeFromString(EmbyAudioItem.serializer(), json)
+    private fun emby(json: String) = AppJson.decodeFromString(AudioItem.serializer(), json)
 
     @Test fun vipLikesPlayFromTheLibraryOrAreUnavailable() {
         val library = listOf(
@@ -234,7 +234,7 @@ class NeteaseTest {
     @Test fun neteaseItemSurvivesQueueRoundTrip() {
         val item = song("""{"id":42,"name":"Song","ar":[{"name":"Artist"}],"al":{"name":"Album","picUrl":"https://p1.music.126.net/c.jpg"},"dt":180000,"fee":1}""")!!
             .toItem(NeteaseSource.RADAR)
-        val serializer = ListSerializer(EmbyAudioItem.serializer())
+        val serializer = ListSerializer(AudioItem.serializer())
         val restored = AppJson.decodeFromString(serializer, AppJson.encodeToString(serializer, listOf(item)))
         assertEquals(listOf(item), restored)
         assertEquals(NeteaseSource.RADAR, restored.first().netease?.source)

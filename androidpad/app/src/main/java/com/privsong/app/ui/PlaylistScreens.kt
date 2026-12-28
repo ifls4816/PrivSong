@@ -2,6 +2,8 @@ package com.privsong.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.MusicPlaylist
 import com.privsong.app.data.orderedPlaylists
 import kotlinx.coroutines.CancellationException
@@ -129,20 +131,21 @@ internal fun PlaylistManager(nav: AppNav) {
         }
     }
 
-    if (create) PlaylistNameDialog("新建歌单", "", onDismiss = { create = false }) { name ->
+    val nameLimit = nav.repo.features?.playlistNameLimit ?: 120
+    if (create) PlaylistNameDialog("新建歌单", "", nameLimit, onDismiss = { create = false }) { name ->
         val p = nav.repo.createPlaylist(name)
         create = false
         nav.push(Route.Playlist(p))
         nav.push(Route.EditPlaylist(p))
     }
     rename?.let { p ->
-        PlaylistNameDialog("重命名歌单", p.name, onDismiss = { rename = null }) { name ->
+        PlaylistNameDialog("重命名歌单", p.name, nameLimit, onDismiss = { rename = null }) { name ->
             nav.repo.renamePlaylist(p.id, name)
             rename = null
         }
     }
     delete?.let { p ->
-        PlaylistDeleteDialog(p, onDismiss = { delete = null }) {
+        PlaylistDeleteDialog(p, nav.repo.session.value?.kind?.title.orEmpty(), onDismiss = { delete = null }) {
             nav.repo.deletePlaylist(p.id)
             delete = null
         }
@@ -150,7 +153,7 @@ internal fun PlaylistManager(nav: AppNav) {
 }
 
 @Composable
-private fun PlaylistNameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: suspend (String) -> Unit) {
+private fun PlaylistNameDialog(title: String, initial: String, limit: Int, onDismiss: () -> Unit, onSave: suspend (String) -> Unit) {
     var name by rememberSaveable(initial) { mutableStateOf(initial) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -172,7 +175,7 @@ private fun PlaylistNameDialog(title: String, initial: String, onDismiss: () -> 
         onDismissRequest = { if (!working) onDismiss() },
         title = { Text(title) },
         text = {
-            OutlinedTextField(value = name, onValueChange = { name = it.take(120); error = null }, singleLine = true,
+            OutlinedTextField(value = name, onValueChange = { name = it.take(limit); error = null }, singleLine = true,
                 enabled = !working, label = { Text("名称") }, isError = error != null,
                 supportingText = error?.let { message -> { Text(message) } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
@@ -184,14 +187,14 @@ private fun PlaylistNameDialog(title: String, initial: String, onDismiss: () -> 
 }
 
 @Composable
-private fun PlaylistDeleteDialog(playlist: MusicPlaylist, onDismiss: () -> Unit, onDelete: suspend () -> Unit) {
+private fun PlaylistDeleteDialog(playlist: MusicPlaylist, server: String, onDismiss: () -> Unit, onDelete: suspend () -> Unit) {
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!working) onDismiss() },
         title = { Text("删除歌单？") },
-        text = { Text(error ?: "将从 Emby 删除「${playlist.name}」。歌单中的音频文件会保留。") },
+        text = { Text(error ?: "将从${server}删除「${playlist.name}」。歌单中的音频文件会保留。") },
         confirmButton = {
             TextButton(enabled = !working, onClick = {
                 working = true
@@ -206,7 +209,7 @@ private fun PlaylistDeleteDialog(playlist: MusicPlaylist, onDismiss: () -> Unit,
 }
 
 private enum class PlaylistEditTab(val title: String) { CONTENTS("歌单曲目"), LIBRARY("从曲库添加"), FOLDERS("从文件夹添加") }
-private data class DraftTrack(val key: Int, val song: EmbyAudioItem)
+private data class DraftTrack(val key: Int, val song: AudioItem)
 
 @Composable
 internal fun PlaylistEditor(playlist: MusicPlaylist, nav: AppNav) {
@@ -219,6 +222,7 @@ internal fun PlaylistEditor(playlist: MusicPlaylist, nav: AppNav) {
     var error by remember { mutableStateOf<String?>(null) }
     var confirmLeave by remember { mutableStateOf(false) }
     var loadAttempt by remember { mutableStateOf(0) }
+    val canOrder = nav.repo.features?.ordersPlaylists != false
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -243,7 +247,7 @@ internal fun PlaylistEditor(playlist: MusicPlaylist, nav: AppNav) {
         if (saving) return
         if (changed) confirmLeave = true else nav.back()
     }
-    fun add(songs: List<EmbyAudioItem>) {
+    fun add(songs: List<AudioItem>) {
         val additions = songs.distinctBy { it.id }.filterNot { it.id in ids }
         draft = draft + additions.map { DraftTrack(nextKey++, it) }
     }
@@ -279,7 +283,8 @@ internal fun PlaylistEditor(playlist: MusicPlaylist, nav: AppNav) {
             return@Column
         }
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlaylistEditTab.entries.forEach { option ->
                 FilterChip(selected = tab == option, enabled = !saving, onClick = {
                     focus.clearFocus()
@@ -293,7 +298,7 @@ internal fun PlaylistEditor(playlist: MusicPlaylist, nav: AppNav) {
                 itemsIndexed(draft, key = { _, track -> track.key }) { index, track ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 55.dp), verticalAlignment = Alignment.CenterVertically) {
                         TrackLabel(track.song, Modifier.weight(1f))
-                        OrderButtons(index, draft.lastIndex, enabled = !saving) { target ->
+                        if (canOrder) OrderButtons(index, draft.lastIndex, enabled = !saving) { target ->
                             val moved = draft.toMutableList()
                             moved.add(target, moved.removeAt(index))
                             draft = moved
@@ -318,7 +323,7 @@ internal fun PlaylistEditor(playlist: MusicPlaylist, nav: AppNav) {
 }
 
 @Composable
-private fun PlaylistLibraryPicker(songs: List<EmbyAudioItem>, ids: Set<String>, enabled: Boolean, add: (EmbyAudioItem) -> Unit) {
+private fun PlaylistLibraryPicker(songs: List<AudioItem>, ids: Set<String>, enabled: Boolean, add: (AudioItem) -> Unit) {
     var search by rememberSaveable { mutableStateOf("") }
     val display = remember(search, songs) {
         val term = search.trim()
@@ -335,23 +340,23 @@ private fun PlaylistLibraryPicker(songs: List<EmbyAudioItem>, ids: Set<String>, 
 }
 
 @Composable
-private fun PlaylistFolderPicker(nav: AppNav, ids: Set<String>, enabled: Boolean, add: (List<EmbyAudioItem>) -> Unit) {
-    var path by remember { mutableStateOf(emptyList<EmbyAudioItem>()) }
-    var children by remember { mutableStateOf<List<EmbyAudioItem>?>(null) }
+private fun PlaylistFolderPicker(nav: AppNav, ids: Set<String>, enabled: Boolean, add: (List<AudioItem>) -> Unit) {
+    var path by remember { mutableStateOf(emptyList<AudioItem>()) }
+    var children by remember { mutableStateOf<List<AudioItem>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
     val parent = path.lastOrNull()
     LaunchedEffect(parent?.id, retry) {
         children = null
         error = null
-        try { children = nav.repo.playlistFolderChildren(parent?.id) }
+        try { children = nav.repo.folderChildren(parent?.id) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "无法载入文件夹" }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             if (parent != null) IconButton(onClick = { path = path.dropLast(1) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "上一级文件夹") }
-            Text(parent?.name ?: "Emby 音乐资料库", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(parent?.name ?: "音乐资料库", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             val available = children.orEmpty().filter { it.isFolder != true && it.id !in ids }
             if (available.isNotEmpty()) TextButton(onClick = { add(available) }, enabled = enabled) { Text("加入本目录 ${available.size} 首") }
         }
@@ -377,7 +382,7 @@ private fun PlaylistFolderPicker(nav: AppNav, ids: Set<String>, enabled: Boolean
 }
 
 @Composable
-internal fun AddSongToPlaylist(song: EmbyAudioItem, nav: AppNav) {
+internal fun AddSongToPlaylist(song: AudioItem, nav: AppNav) {
     val library by nav.repo.library.collectAsStateWithLifecycle()
     val order by nav.repo.activity.playlistOrder.collectAsStateWithLifecycle()
     val playlists = remember(library.snapshot.playlists, order) { orderedPlaylists(library.snapshot.playlists, order) }
@@ -416,7 +421,7 @@ internal fun AddSongToPlaylist(song: EmbyAudioItem, nav: AppNav) {
             }
         }
     }
-    if (create) PlaylistNameDialog("新建歌单", "", onDismiss = { create = false }) { name ->
+    if (create) PlaylistNameDialog("新建歌单", "", nav.repo.features?.playlistNameLimit ?: 120, onDismiss = { create = false }) { name ->
         val playlist = nav.repo.createPlaylist(name)
         create = false
         add(playlist)
@@ -434,7 +439,7 @@ private fun PlaylistPageHeader(title: String, back: () -> Unit, actions: @Compos
 }
 
 @Composable
-private fun TrackLabel(song: EmbyAudioItem, modifier: Modifier) {
+private fun TrackLabel(song: AudioItem, modifier: Modifier) {
     Column(modifier.padding(vertical = 5.dp)) {
         Text(song.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -443,7 +448,7 @@ private fun TrackLabel(song: EmbyAudioItem, modifier: Modifier) {
 }
 
 @Composable
-private fun PickTrack(song: EmbyAudioItem, added: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun PickTrack(song: AudioItem, added: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(enabled = enabled && !added, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically) {
         TrackLabel(song, Modifier.weight(1f))

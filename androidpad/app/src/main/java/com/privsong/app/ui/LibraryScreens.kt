@@ -50,11 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privsong.app.data.AudiobookListeningState
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.MusicPlaylist
 import com.privsong.app.data.clockText
 import com.privsong.app.data.recentlyPlayed
@@ -72,6 +73,8 @@ fun LibraryScreen(nav: AppNav) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("资料库", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            Text("文件夹", color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { nav.push(Route.Folder(null)) }.padding(8.dp))
             Text("我喜欢的", color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { nav.push(Route.Favorites) }.padding(8.dp))
         }
@@ -131,8 +134,8 @@ private fun <T> CardGrid(items: List<T>, key: (T) -> Any, content: @Composable (
 }
 
 @Composable
-private fun SongList(
-    songs: List<EmbyAudioItem>,
+internal fun SongList(
+    songs: List<AudioItem>,
     nav: AppNav,
     currentId: String?,
     modifier: Modifier = Modifier,
@@ -169,7 +172,7 @@ private fun DetailScaffold(
     subtitle: String,
     meta: String,
     imageUrl: String?,
-    songs: List<EmbyAudioItem>,
+    songs: List<AudioItem>,
     nav: AppNav,
     loading: Boolean = false,
     circle: Boolean = false,
@@ -265,7 +268,7 @@ fun AudiobookScreen(id: String, nav: AppNav) {
     val local by nav.repo.audiobookProgress.progress.collectAsStateWithLifecycle()
     val session by nav.repo.session.collectAsStateWithLifecycle()
     val player by nav.player.state.collectAsStateWithLifecycle()
-    var refreshed by remember(id, session) { mutableStateOf(emptyMap<String, EmbyAudioItem>()) }
+    var refreshed by remember(id, session) { mutableStateOf(emptyMap<String, AudioItem>()) }
     LaunchedEffect(book, session) {
         try {
             refreshed = nav.repo.refreshAudiobookEpisodes(book)
@@ -294,7 +297,7 @@ fun AudiobookScreen(id: String, nav: AppNav) {
 fun PlaylistScreen(playlist: MusicPlaylist, nav: AppNav) {
     val library by nav.repo.library.collectAsStateWithLifecycle()
     val latest = library.snapshot.playlists.firstOrNull { it.id == playlist.id } ?: playlist
-    var songs by remember(playlist.id) { mutableStateOf<List<EmbyAudioItem>>(emptyList()) }
+    var songs by remember(playlist.id) { mutableStateOf<List<AudioItem>>(emptyList()) }
     var loading by remember(playlist.id) { mutableStateOf(true) }
     var error by remember(playlist.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(latest.id, latest.songCount) {
@@ -324,7 +327,7 @@ fun RecentlyPlayedScreen(nav: AppNav) {
 
 @Composable
 fun FavoritesScreen(nav: AppNav) {
-    var songs by remember { mutableStateOf<List<EmbyAudioItem>>(emptyList()) }
+    var songs by remember { mutableStateOf<List<AudioItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         try { songs = nav.repo.favoriteSongs() } catch (_: Exception) {
@@ -338,13 +341,14 @@ fun FavoritesScreen(nav: AppNav) {
 }
 
 @Composable
-fun SongListScreen(title: String, songs: List<EmbyAudioItem>, nav: AppNav) {
+fun SongListScreen(title: String, songs: List<AudioItem>, nav: AppNav) {
     val playerState by nav.player.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, top = 4.dp, end = 16.dp)) {
             IconButton(onClick = nav.back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            PlayShuffleButtons(onPlay = { nav.player.play(songs, 0) }, onShuffle = { nav.player.play(songs, shuffle = true) })
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            PlayShuffleButtons(onPlay = { nav.player.play(songs, 0) }, onShuffle = { nav.player.play(songs, shuffle = true) },
+                compact = LocalConfiguration.current.screenWidthDp < PHONE_WIDTH_DP)
         }
         SongList(songs, nav, playerState.current?.id)
     }

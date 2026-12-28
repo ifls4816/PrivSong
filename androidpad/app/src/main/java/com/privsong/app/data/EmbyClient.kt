@@ -1,6 +1,5 @@
 package com.privsong.app.data
 
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -25,36 +24,16 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.UUID
 import java.util.concurrent.TimeUnit
-
-sealed class EmbyException(message: String) : IOException(message) {
-    class InvalidUrl : EmbyException("服务器地址无效")
-    class InvalidCredentials : EmbyException("用户名或密码错误")
-    class Unauthorized : EmbyException("Emby 登录已过期")
-    class Server(val status: Int) : EmbyException("服务器返回错误 $status")
-    class NoPlayableLibrary(names: List<String>) :
-        EmbyException("没有找到音乐或有声书资料库" + if (names.isEmpty()) "" else "（${names.joinToString()}）")
-}
-
-/**
- * What the first screens need, fetched together after sign-in and on every refresh. A part that
- * couldn't be fetched is null, which is not the same as the server having none of it.
- */
-data class LibraryContent(
-    val songs: List<EmbyAudioItem>,
-    val audiobookEpisodes: List<EmbyAudioItem>?,
-    val playlists: List<MusicPlaylist>?,
-    val recentlyAdded: List<EmbyAudioItem>?,
-) {
-    val isPartial: Boolean get() = audiobookEpisodes == null || playlists == null || recentlyAdded == null
-}
 
 /**
  * Emby REST API, ported from the iOS app's EmbyClient: the same endpoints, query parameters and
  * fallbacks, so the server sees the same requests from both apps.
  */
-class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
+class EmbyClient(private val http: OkHttpClient, private val deviceId: String) : MusicSource {
+    override val kind = ServerKind.EMBY
+    override val features = SourceFeatures(ordersPlaylists = true, keepsPositions = true, playlistNameLimit = 120)
+
     private val itemFields = "Album,AlbumId,AlbumArtist,AlbumPrimaryImageTag,Artists,Bitrate,Container," +
         "DateCreated,ImageTags,IndexNumber,MediaType,ParentId,ParentIndexNumber,PrimaryImageItemId," +
         "ProductionYear,RunTimeTicks,SortName,UserData"
@@ -74,7 +53,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
 
     // ---- Auth ----
 
-    suspend fun authenticate(server: String, username: String, password: String): EmbySession {
+    override suspend fun authenticate(server: String, username: String, password: String): ServerSession {
         val base = normalizedServerUrl(server)
         val body = buildJsonObject { put("Username", username); put("Pw", password) }.toString()
         val request = request(base, "Users/AuthenticateByName", null)
@@ -82,28 +61,22 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
             .build()
         val response = try {
             send(request, EmbyAuthResponse.serializer())
-        } catch (_: EmbyException.Unauthorized) {
+        } catch (_: ServerException.Unauthorized) {
             // Here a 401 turns down the name and password, not a session.
-            throw EmbyException.InvalidCredentials()
+            throw ServerException.InvalidCredentials()
         }
-        return EmbySession(base.toString(), response.user.id, response.user.name.ifEmpty { username }, response.accessToken)
-    }
-
-    suspend fun isSessionAuthorized(session: EmbySession): Boolean = try {
-        sendRaw(request(session, "Users/${session.userId}").build()); true
-    } catch (_: EmbyException.Unauthorized) {
-        false
+        return ServerSession(base.toString(), response.user.id, response.user.name.ifEmpty { username }, response.accessToken, ServerKind.EMBY)
     }
 
     // ---- Library ----
 
-    suspend fun views(session: EmbySession): List<EmbyLibraryView> =
+    suspend fun views(session: ServerSession): List<EmbyLibraryView> =
         send(
             request(session, "Users/${session.userId}/Views", mapOf("IncludeExternalContent" to "false")).build(),
             EmbyViewsResponse.serializer(),
         ).items
 
-    suspend fun libraryContent(session: EmbySession): LibraryContent = coroutineScope {
+    override suspend fun libraryContent(session: ServerSession): LibraryContent = coroutineScope {
         val views = views(session)
         val musicViews = views.filter { it.isMusicLibrary }
         val bookViews = views.filter { it.isAudiobookLibrary }
@@ -112,7 +85,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
             val anywhere = allSongs(session, null, "IncludeItemTypes", "Audio")
                 .ifEmpty { allSongs(session, null, "MediaTypes", "Audio") }
                 .filter { it.isAudio && !it.isAudiobookAudio }
-            if (anywhere.isEmpty()) throw EmbyException.NoPlayableLibrary(views.map { "${it.name}(${it.collectionType ?: "unknown"})" })
+            if (anywhere.isEmpty()) throw ServerException.NoPlayableLibrary(views.map { "${it.name}(${it.collectionType ?: "unknown"})" })
             return@coroutineScope LibraryContent(anywhere, emptyList(), orNull("playlists") { playlists(session) },
                 anywhere.sortedByDescending { it.dateCreatedMillis }.take(50))
         }
@@ -123,19 +96,9 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         LibraryContent(songs, books.await(), playlists.await(), recent.await())
     }
 
-    /** Null when [part] of the library couldn't be fetched: the songs still show without it. */
-    private suspend fun <T> orNull(part: String, fetch: suspend () -> T): T? = try {
-        fetch()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w("EmbyClient", "$part not fetched", e)
-        null
-    }
-
     /** Audio in each library, by type filter first, then by media type. */
-    private suspend fun audioIn(session: EmbySession, views: List<EmbyLibraryView>, types: String): List<EmbyAudioItem> {
-        val songs = mutableListOf<EmbyAudioItem>()
+    private suspend fun audioIn(session: ServerSession, views: List<EmbyLibraryView>, types: String): List<AudioItem> {
+        val songs = mutableListOf<AudioItem>()
         for (view in views) {
             val primary = allSongs(session, view.id, "IncludeItemTypes", types)
             if (primary.isNotEmpty()) { songs += primary; continue }
@@ -144,14 +107,14 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         return songs.distinctBy { it.id }
     }
 
-    suspend fun audiobookEpisodes(session: EmbySession, ids: List<String>): List<EmbyAudioItem> =
+    override suspend fun audiobookEpisodes(session: ServerSession, ids: List<String>): List<AudioItem> =
         ids.chunked(80).flatMap { chunk ->
             val query = mapOf("Ids" to chunk.joinToString(","), "Fields" to "UserData,RunTimeTicks", "Limit" to chunk.size.toString())
             send(request(session, "Users/${session.userId}/Items", query).build(), EmbyItemsResponse.serializer()).items
         }
 
     /** Every page of a listing; once the total is known the rest is fetched four pages at a time. */
-    suspend fun allSongs(session: EmbySession, parentId: String?, filterName: String?, filterValue: String?): List<EmbyAudioItem> {
+    suspend fun allSongs(session: ServerSession, parentId: String?, filterName: String?, filterValue: String?): List<AudioItem> {
         val pageLimit = 200
         suspend fun page(start: Int) = songPage(session, parentId, filterName, filterValue, start, pageLimit, "SortName", "Ascending")
         val first = page(0)
@@ -174,7 +137,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
     }
 
     suspend fun songPage(
-        session: EmbySession,
+        session: ServerSession,
         parentId: String?,
         filterName: String?,
         filterValue: String?,
@@ -200,8 +163,8 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
     }
 
     private suspend fun recentSongs(
-        session: EmbySession, views: List<EmbyLibraryView>, limit: Int,
-    ): List<EmbyAudioItem> {
+        session: ServerSession, views: List<EmbyLibraryView>, limit: Int,
+    ): List<AudioItem> {
         val songs = views.flatMap { view ->
             songPage(session, view.id, "IncludeItemTypes", "Audio", 0, limit, "DateCreated", "Descending").items
                 .filter { it.isAudio && !it.isAudiobookAudio }
@@ -209,14 +172,14 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         return songs.sortedByDescending { it.dateCreatedMillis }.take(limit)
     }
 
-    suspend fun searchSongs(session: EmbySession, term: String, limit: Int = 50): List<EmbyAudioItem> {
+    override suspend fun searchSongs(session: ServerSession, term: String, limit: Int): List<AudioItem> {
         val views = views(session).filter { it.isMusicLibrary }
         return views.flatMap { view ->
             songPage(session, view.id, "IncludeItemTypes", "Audio", 0, limit, "SortName", "Ascending", searchTerm = term).items
         }.filter { it.isAudio && !it.isAudiobookAudio }.distinctBy { it.id }.take(limit)
     }
 
-    suspend fun playlists(session: EmbySession): List<MusicPlaylist> {
+    suspend fun playlists(session: ServerSession): List<MusicPlaylist> {
         val items = paginate(100) { start, limit ->
             send(
                 request(session, "Users/${session.userId}/Items", linkedMapOf(
@@ -235,10 +198,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
             .sortedWith(compareBy(TitleComparator) { it.name })
     }
 
-    suspend fun playlistSongs(session: EmbySession, playlistId: String): List<EmbyAudioItem> =
-        playlistEntries(session, playlistId).filter { it.isAudio }
-
-    internal suspend fun playlistEntries(session: EmbySession, playlistId: String): List<EmbyAudioItem> =
+    override suspend fun playlistEntries(session: ServerSession, playlistId: String): List<AudioItem> =
         paginate(200) { start, limit ->
             send(
                 request(session, "Playlists/$playlistId/Items", linkedMapOf(
@@ -251,7 +211,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
             )
         }
 
-    internal suspend fun createPlaylist(session: EmbySession, name: String): MusicPlaylist {
+    override suspend fun createPlaylist(session: ServerSession, name: String): MusicPlaylist {
         require(name.isNotBlank()) { "请输入歌单名称" }
         val query = mapOf("UserId" to session.userId, "Name" to name.trim(), "MediaType" to "Audio")
         val response = AppJson.parseToJsonElement(sendRaw(request(session, "Playlists", query).post(EMPTY_BODY).build())).jsonObject
@@ -260,7 +220,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         return MusicPlaylist(id, name.trim(), 0)
     }
 
-    internal suspend fun renamePlaylist(session: EmbySession, id: String, name: String) {
+    override suspend fun renamePlaylist(session: ServerSession, id: String, name: String) {
         require(name.isNotBlank()) { "请输入歌单名称" }
         suspend fun readItem(): JsonObject = AppJson.parseToJsonElement(
             sendRaw(request(session, "Users/${session.userId}/Items/$id").header("Cache-Control", "no-cache").build()),
@@ -271,13 +231,13 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         if (readItem()["Name"]?.jsonPrimitive?.contentOrNull != name.trim()) throw IOException("服务器未保存歌单名称")
     }
 
-    internal suspend fun deletePlaylist(session: EmbySession, id: String) {
+    override suspend fun deletePlaylist(session: ServerSession, id: String) {
         val params = mapOf("Ids" to id)
         sendRaw(request(session, "Items/Delete", params).post(EMPTY_BODY).build())
         if (playlists(session).any { it.id == id }) throw IOException("服务器未删除此歌单，请检查 Emby 权限")
     }
 
-    internal suspend fun replacePlaylistSongs(session: EmbySession, id: String, expected: List<String>, replacement: List<String>) {
+    override suspend fun replacePlaylistSongs(session: ServerSession, id: String, expected: List<String>, replacement: List<String>) {
         val original = playlistEntries(session, id)
         val originalIds = original.map { it.id }
         if (originalIds != expected) throw IOException("歌单已在其他设备修改，请重新打开后再编辑")
@@ -304,10 +264,10 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         }
     }
 
-    private fun editableEntryIds(items: List<EmbyAudioItem>): List<String> =
+    private fun editableEntryIds(items: List<AudioItem>): List<String> =
         items.map { it.playlistItemId?.takeIf(String::isNotBlank) ?: throw IOException("此服务器未返回歌单条目编号") }
 
-    private suspend fun mutatePlaylistItems(session: EmbySession, id: String, ids: List<String>, remove: Boolean) {
+    private suspend fun mutatePlaylistItems(session: ServerSession, id: String, ids: List<String>, remove: Boolean) {
         for (chunk in ids.chunked(80)) {
             val params = mapOf("UserId" to session.userId, (if (remove) "EntryIds" else "Ids") to chunk.joinToString(","))
             val builder = request(session, "Playlists/$id/Items", params)
@@ -315,14 +275,17 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         }
     }
 
-    internal suspend fun playlistFolderChildren(session: EmbySession, parentId: String): List<EmbyAudioItem> =
+    override suspend fun musicFolders(session: ServerSession): List<AudioItem> =
+        views(session).filter { it.isMusicLibrary }.map { AudioItem(id = it.id, name = it.name, isFolder = true) }
+
+    override suspend fun folderChildren(session: ServerSession, parentId: String): List<AudioItem> =
         paginate(200) { start, limit ->
             val query = mapOf("ParentId" to parentId, "Recursive" to "false", "SortBy" to "IsFolder,SortName",
                 "StartIndex" to start.toString(), "Limit" to limit.toString(), "Fields" to itemFields)
             send(request(session, "Users/${session.userId}/Items", query).build(), EmbyItemsResponse.serializer())
         }.filter { it.isFolder == true || (it.isAudio && !it.isAudiobookAudio) }
 
-    suspend fun favoriteSongs(session: EmbySession): List<EmbyAudioItem> {
+    override suspend fun favoriteSongs(session: ServerSession): List<AudioItem> {
         val views = views(session).filter { it.isMusicLibrary }
         val parents: List<String?> = views.map { it.id }.ifEmpty { listOf(null) }
         return parents.flatMap { parent ->
@@ -333,29 +296,33 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         }.filter { it.isAudio && !it.isAudiobookAudio }.distinctBy { it.id }
     }
 
-    suspend fun setFavorite(session: EmbySession, itemId: String, favorite: Boolean) {
+    override suspend fun setFavorite(session: ServerSession, itemId: String, favorite: Boolean) {
         val builder = request(session, "Users/${session.userId}/FavoriteItems/$itemId")
         sendRaw((if (favorite) builder.post(EMPTY_BODY) else builder.delete()).build())
     }
 
     // ---- Playback ----
 
-    /**
-     * Stream URLs for `item`, best first, as the iOS app orders them: the transcode when the quality
-     * asks for one, then the original file, then its download. The token also travels in the URL:
-     * HLS segment URLs are generated by Emby from the playlist URL's query.
-     */
-    /** The original file, for reading its tags (lyrics). */
-    fun originalFileUrl(session: EmbySession, item: EmbyAudioItem): String? =
+    /** Emby songs carry their lyrics in the file. */
+    override suspend fun lyrics(session: ServerSession, item: AudioItem): ServerLyrics? = null
+
+    override fun originalFileUrl(session: ServerSession, item: AudioItem): String? =
         session.serverUrl.toHttpUrlOrNull()?.newBuilder()?.addPathSegments("Audio/${item.id}/stream")
             ?.addQueryParameter("Static", "true")
             ?.addQueryParameter("api_key", session.accessToken)
             ?.build()?.toString()
 
-    fun streamCandidates(session: EmbySession, item: EmbyAudioItem, transcodeBitrate: Int?, playSessionId: String): List<String> {
+    /**
+     * Stream URLs for `item`, best first, as the iOS app orders them: the transcode when the quality
+     * asks for one, then the original file, then its download. The token also travels in the URL:
+     * HLS segment URLs are generated by Emby from the playlist URL's query.
+     */
+    override fun streamCandidates(
+        session: ServerSession, item: AudioItem, bitrate: Int?, playSessionId: String,
+    ): List<StreamCandidate> {
         val base = session.serverUrl.toHttpUrlOrNull() ?: return emptyList()
-        val list = mutableListOf<String>()
-        val transcode = transcodeBitrate ?: if (needsTranscode(item)) 320_000 else null
+        val list = mutableListOf<StreamCandidate>()
+        val transcode = bitrate ?: if (needsTranscode(item)) 320_000 else null
         if (transcode != null) {
             val b = base.newBuilder().addPathSegments("Audio/${item.id}/universal")
                 .addQueryParameter("UserId", session.userId)
@@ -374,16 +341,18 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
                 .addQueryParameter("EnableDirectStream", "false")
                 .addQueryParameter("api_key", session.accessToken)
             item.mediaSources?.firstOrNull()?.id?.takeIf { it.isNotEmpty() }?.let { b.addQueryParameter("MediaSourceId", it) }
-            list += b.build().toString()
+            list += StreamCandidate(b.build().toString(), isHls = true)
         }
-        list += base.newBuilder().addPathSegments("Audio/${item.id}/stream")
+        val original = base.newBuilder().addPathSegments("Audio/${item.id}/stream")
             .addQueryParameter("Static", "true")
             .addQueryParameter("PlaySessionId", playSessionId)
             .addQueryParameter("api_key", session.accessToken)
             .build().toString()
-        list += base.newBuilder().addPathSegments("Items/${item.id}/Download")
+        val download = base.newBuilder().addPathSegments("Items/${item.id}/Download")
             .addQueryParameter("api_key", session.accessToken)
             .build().toString()
+        list += StreamCandidate(original, isHls = false)
+        list += StreamCandidate(download, isHls = false)
         // The transcode last as well, for a file this device turns out not to decode.
         if (transcode == null) {
             list += streamCandidates(session, item, 320_000, playSessionId).first()
@@ -391,19 +360,15 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         return list.distinct()
     }
 
-    /**
-     * Formats Android 8.1's decoders don't take (the Tmall Genie CC has FLAC, AAC, MP3, Opus and
-     * Vorbis, but no ALAC): those go straight to the AAC transcode instead of failing first.
-     */
-    private fun needsTranscode(item: EmbyAudioItem): Boolean {
-        val codec = (item.mediaSources?.firstOrNull()?.audioStream?.codec ?: item.audioFormat)?.lowercase() ?: return false
-        return codec in setOf("alac", "ape", "dsf", "dff", "dsd", "wma", "wmav2", "tta", "wv", "mpc")
-    }
-
-    suspend fun reportPlayback(
-        session: EmbySession, path: String, item: EmbyAudioItem, playSessionId: String, transcoding: Boolean,
-        positionMs: Long, isPaused: Boolean, includeStartFields: Boolean,
+    override suspend fun reportPlayback(
+        session: ServerSession, event: PlaybackEvent, item: AudioItem, playSessionId: String, transcoding: Boolean,
+        positionMs: Long, isPaused: Boolean,
     ) {
+        val path = when (event) {
+            PlaybackEvent.STARTED -> "Sessions/Playing"
+            PlaybackEvent.PROGRESS -> "Sessions/Playing/Progress"
+            PlaybackEvent.STOPPED -> "Sessions/Playing/Stopped"
+        }
         val body = buildJsonObject {
             put("ItemId", item.id)
             put("PlaySessionId", playSessionId)
@@ -413,7 +378,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
             put("IsMuted", false)
             put("VolumeLevel", 100)
             item.mediaSources?.firstOrNull()?.id?.takeIf { it.isNotEmpty() }?.let { put("MediaSourceId", it) }
-            if (includeStartFields) {
+            if (event == PlaybackEvent.STARTED) {
                 put("CanSeek", true)
                 put("QueueableMediaTypes", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("Audio")) })
             }
@@ -421,12 +386,12 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         val request = request(session, path).post(body.toRequestBody(JSON)).build()
         withContext(Dispatchers.IO) {
             reportClient.newCall(request).execute().use { r ->
-                if (r.code == 401) throw EmbyException.Unauthorized()
+                if (r.code == 401) throw ServerException.Unauthorized()
             }
         }
     }
 
-    fun imageUrl(session: EmbySession, item: EmbyAudioItem, size: Int = 400): String? {
+    override fun imageUrl(session: ServerSession, item: AudioItem, size: Int): String? {
         val (imageItemId, tag) = when {
             !item.imageTags?.get("Primary").isNullOrEmpty() -> item.id to item.imageTags!!["Primary"]
             !item.primaryImageItemId.isNullOrEmpty() ->
@@ -437,7 +402,10 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         return imageUrl(session, imageItemId!!, tag, size)
     }
 
-    fun imageUrl(session: EmbySession, itemId: String, tag: String?, size: Int = 400): String? {
+    override fun imageUrl(session: ServerSession, playlist: MusicPlaylist, size: Int): String? =
+        playlist.imageTag?.let { imageUrl(session, playlist.id, it, size) }
+
+    private fun imageUrl(session: ServerSession, itemId: String, tag: String?, size: Int): String? {
         val b = session.serverUrl.toHttpUrlOrNull()?.newBuilder() ?: return null
         b.addPathSegments("Items/$itemId/Images/Primary")
             .addQueryParameter("maxHeight", "$size")
@@ -449,8 +417,8 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
 
     // ---- Plumbing ----
 
-    private fun request(session: EmbySession, path: String, query: Map<String, String> = emptyMap()): Request.Builder =
-        request(session.serverUrl.toHttpUrlOrNull() ?: throw EmbyException.InvalidUrl(), path, session.accessToken, query)
+    private fun request(session: ServerSession, path: String, query: Map<String, String> = emptyMap()): Request.Builder =
+        request(session.serverUrl.toHttpUrlOrNull() ?: throw ServerException.InvalidUrl(), path, session.accessToken, query)
 
     private fun request(base: HttpUrl, path: String, token: String?, query: Map<String, String> = emptyMap()): Request.Builder {
         val url = base.newBuilder().addPathSegments(path).apply {
@@ -476,15 +444,15 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
     private suspend fun sendRaw(request: Request): String = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use { response ->
             when {
-                response.code == 401 -> throw EmbyException.Unauthorized()
-                !response.isSuccessful -> throw EmbyException.Server(response.code)
+                response.code == 401 -> throw ServerException.Unauthorized()
+                !response.isSuccessful -> throw ServerException.Server(response.code)
                 else -> response.body?.string().orEmpty()
             }
         }
     }
 
-    private suspend fun paginate(pageSize: Int, fetch: suspend (Int, Int) -> EmbyItemsResponse): List<EmbyAudioItem> {
-        val items = mutableListOf<EmbyAudioItem>()
+    private suspend fun paginate(pageSize: Int, fetch: suspend (Int, Int) -> EmbyItemsResponse): List<AudioItem> {
+        val items = mutableListOf<AudioItem>()
         while (true) {
             val page = fetch(items.size, pageSize)
             items += page.items
@@ -498,14 +466,12 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) {
         private val JSON = "application/json".toMediaType()
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
 
-        fun newPlaySessionId(): String = UUID.randomUUID().toString().replace("-", "")
-
         /** Defaults to HTTPS like the iOS app; http:// must be typed out. */
         fun normalizedServerUrl(raw: String): HttpUrl {
             var value = raw.trim()
             if (!value.contains("://")) value = "https://$value"
-            val url = value.toHttpUrlOrNull() ?: throw EmbyException.InvalidUrl()
-            if (url.username.isNotEmpty() || url.query != null || url.fragment != null) throw EmbyException.InvalidUrl()
+            val url = value.toHttpUrlOrNull() ?: throw ServerException.InvalidUrl()
+            if (url.username.isNotEmpty() || url.query != null || url.fragment != null) throw ServerException.InvalidUrl()
             return if (url.encodedPath.endsWith("/")) url else url.newBuilder().addPathSegment("").build()
         }
     }

@@ -1,6 +1,8 @@
 package com.privsong.app.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import coil.imageLoader
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +31,7 @@ data class LibraryState(
     val isRefreshing: Boolean = false,
     val error: String? = null,
 ) {
-    val songs: List<EmbyAudioItem> get() = snapshot.songs
+    val songs: List<AudioItem> get() = snapshot.songs
     val isEmpty: Boolean get() = snapshot.songs.isEmpty() && snapshot.audiobookEpisodes.isEmpty()
 }
 
@@ -41,12 +43,12 @@ data class LibraryState(
 class LibraryRepository(
     private val context: Context,
     private val sessionStore: SessionStore,
-    val client: EmbyClient,
+    private val sources: Map<ServerKind, MusicSource>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _session = MutableStateFlow(sessionStore.load())
-    val session: StateFlow<EmbySession?> = _session.asStateFlow()
+    val session: StateFlow<ServerSession?> = _session.asStateFlow()
     internal val audiobookProgress = AudiobookProgressStore(context, _session.value?.accountId)
     internal val activity = AccountActivity(context, _session.value?.accountId)
 
@@ -58,6 +60,9 @@ class LibraryRepository(
 
     private val _quality = MutableStateFlow(sessionStore.quality)
     val quality: StateFlow<PlaybackQuality> = _quality.asStateFlow()
+
+    private val _mobileQuality = MutableStateFlow(sessionStore.mobileQuality)
+    val mobileQuality: StateFlow<PlaybackQuality?> = _mobileQuality.asStateFlow()
 
     private val _darkTheme = MutableStateFlow(sessionStore.darkTheme)
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
@@ -73,7 +78,7 @@ class LibraryRepository(
      * The latest version of every song seen anywhere (library, playlists, search): the player
      * resolves queued songs here, and hearts are read here (see [isFavorite]).
      */
-    private val knownSongs = HashMap<String, EmbyAudioItem>()
+    private val knownSongs = HashMap<String, AudioItem>()
 
     /** Moves on whenever known songs may have changed, so what shows their hearts reads them again. */
     private val _songsRevision = MutableStateFlow(0)
@@ -89,8 +94,13 @@ class LibraryRepository(
         }
     }
 
-    suspend fun signIn(server: String, username: String, password: String) {
-        val session = client.authenticate(server, username, password)
+    private fun source(session: ServerSession): MusicSource = sources.getValue(session.kind)
+
+    /** What the signed-in server can do. */
+    val features: SourceFeatures? get() = _session.value?.let { source(it).features }
+
+    suspend fun signIn(kind: ServerKind, server: String, username: String, password: String) {
+        val session = sources.getValue(kind).authenticate(server, username, password)
         sessionStore.save(session)
         _sessionExpired.value = false
         // Refreshing from the start: between sign-in and the first page the home screen otherwise
@@ -110,6 +120,7 @@ class LibraryRepository(
 
     fun signOut() {
         refreshJob?.cancel()
+        releaseStreams(keep = emptySet())
         sessionStore.clearToken()
         _session.value = null
         audiobookEpisodeIds = emptySet()
@@ -124,6 +135,17 @@ class LibraryRepository(
     fun dismissSessionExpired() { _sessionExpired.value = false }
 
     fun setQuality(value: PlaybackQuality) { sessionStore.quality = value; _quality.value = value }
+
+    fun setMobileQuality(value: PlaybackQuality?) { sessionStore.mobileQuality = value; _mobileQuality.value = value }
+
+    /** The quality for the network in use now. */
+    val currentQuality: PlaybackQuality
+        get() {
+            val mobile = _mobileQuality.value ?: return _quality.value
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+            val onMobile = manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            return if (onMobile == true) mobile else _quality.value
+        }
 
     fun setDarkTheme(value: Boolean) { sessionStore.darkTheme = value; _darkTheme.value = value }
 
@@ -142,7 +164,7 @@ class LibraryRepository(
             val playlistRevisionAtStart = playlistRevision
             _library.update { it.copy(isRefreshing = true, error = null) }
             try {
-                val content = client.libraryContent(session)
+                val content = source(session).libraryContent(session)
                 val previous = _library.value.snapshot
                 val snapshot = content.toSnapshot(previous, System.currentTimeMillis())
                 var state: LibraryState
@@ -161,7 +183,7 @@ class LibraryRepository(
                     publish(current)
                     saveSnapshot(session, current.snapshot)
                 }
-            } catch (e: EmbyException.Unauthorized) {
+            } catch (e: ServerException.Unauthorized) {
                 if (_session.value == session) {
                     _sessionExpired.value = true
                     _library.update { it.copy(isRefreshing = false) }
@@ -190,14 +212,14 @@ class LibraryRepository(
         scope.launch { saveSnapshot(session, updated) }
     }
 
-    suspend fun playlistSongs(playlistId: String): List<EmbyAudioItem> {
+    suspend fun playlistSongs(playlistId: String): List<AudioItem> {
         val session = _session.value ?: return emptyList()
-        return client.playlistSongs(session, playlistId).also { register(it) }
+        return source(session).playlistEntries(session, playlistId).filter { it.isAudio }.also { register(it) }
     }
 
-    internal suspend fun editablePlaylistSongs(id: String): List<EmbyAudioItem> {
+    internal suspend fun editablePlaylistSongs(id: String): List<AudioItem> {
         val session = requireSession()
-        return client.playlistEntries(session, id).also { entries ->
+        return source(session).playlistEntries(session, id).also { entries ->
             if (entries.any { !it.isAudio }) throw IllegalStateException("此歌单含有非音频条目，无法在这里编辑曲目")
             checkAccount(session)
             register(entries)
@@ -206,64 +228,62 @@ class LibraryRepository(
 
     internal suspend fun createPlaylist(name: String): MusicPlaylist = playlistWrites.withLock {
         val session = requireSession()
-        val playlist = client.createPlaylist(session, name)
+        val playlist = source(session).createPlaylist(session, name)
         changePlaylists(session) { it + playlist }
         playlist
     }
 
     internal suspend fun renamePlaylist(id: String, name: String) = playlistWrites.withLock {
         val session = requireSession()
-        client.renamePlaylist(session, id, name)
+        source(session).renamePlaylist(session, id, name)
         changePlaylists(session) { playlists -> playlists.map { if (it.id == id) it.copy(name = name.trim()) else it } }
     }
 
     internal suspend fun deletePlaylist(id: String) = playlistWrites.withLock {
         val session = requireSession()
-        client.deletePlaylist(session, id)
+        source(session).deletePlaylist(session, id)
         changePlaylists(session) { playlists -> playlists.filterNot { it.id == id } }
         activity.setPlaylistOrder(activity.playlistOrder.value.filterNot { it == id })
     }
 
-    internal suspend fun replacePlaylistSongs(id: String, expected: List<String>, songs: List<EmbyAudioItem>) = playlistWrites.withLock {
+    internal suspend fun replacePlaylistSongs(id: String, expected: List<String>, songs: List<AudioItem>) = playlistWrites.withLock {
         val session = requireSession()
-        client.replacePlaylistSongs(session, id, expected, songs.map { it.id })
+        source(session).replacePlaylistSongs(session, id, expected, songs.map { it.id })
         setPlaylistCount(session, id, songs.size)
     }
 
-    internal suspend fun appendToPlaylist(id: String, song: EmbyAudioItem) = playlistWrites.withLock {
+    internal suspend fun appendToPlaylist(id: String, song: AudioItem) = playlistWrites.withLock {
         val session = requireSession()
-        val existing = client.playlistEntries(session, id).map { it.id }
+        val existing = source(session).playlistEntries(session, id).map { it.id }
         checkAccount(session)
         if (song.id in existing) return@withLock
-        client.replacePlaylistSongs(session, id, existing, existing + song.id)
+        source(session).replacePlaylistSongs(session, id, existing, existing + song.id)
         setPlaylistCount(session, id, existing.size + 1)
     }
 
-    internal suspend fun playlistFolderChildren(parentId: String?): List<EmbyAudioItem> {
+    /** What's in a folder, or the music libraries' own folders for a null [parentId]. */
+    internal suspend fun folderChildren(parentId: String?): List<AudioItem> {
         val session = requireSession()
-        val items = if (parentId == null) {
-            client.views(session).filter { it.isMusicLibrary }.map { EmbyAudioItem(id = it.id, name = it.name, isFolder = true) }
-        } else {
-            client.playlistFolderChildren(session, parentId)
-        }
+        val items = source(session).let { if (parentId == null) it.musicFolders(session) else it.folderChildren(session, parentId) }
         checkAccount(session)
+        register(items.filter { it.isFolder != true })
         return items
     }
 
-    internal fun recordMusicPlayback(item: EmbyAudioItem, accountId: String) {
+    internal fun recordMusicPlayback(item: AudioItem, accountId: String) {
         if (_session.value?.accountId == accountId && item.netease == null && !isAudiobookEpisode(item)) activity.recordPlayback(item.id)
     }
 
-    private fun requireSession(): EmbySession = _session.value ?: throw EmbyException.Unauthorized()
+    private fun requireSession(): ServerSession = _session.value ?: throw ServerException.Unauthorized()
 
-    private fun checkAccount(session: EmbySession) {
-        if (_session.value != session) throw kotlinx.coroutines.CancellationException("Emby account changed")
+    private fun checkAccount(session: ServerSession) {
+        if (_session.value != session) throw kotlinx.coroutines.CancellationException("Account changed")
     }
 
-    private fun setPlaylistCount(session: EmbySession, id: String, count: Int) =
+    private fun setPlaylistCount(session: ServerSession, id: String, count: Int) =
         changePlaylists(session) { playlists -> playlists.map { if (it.id == id) it.copy(songCount = count) else it } }
 
-    private fun changePlaylists(session: EmbySession, change: (List<MusicPlaylist>) -> List<MusicPlaylist>) {
+    private fun changePlaylists(session: ServerSession, change: (List<MusicPlaylist>) -> List<MusicPlaylist>) {
         checkAccount(session)
         playlistRevision++
         val snapshot = _library.value.snapshot.let { it.copy(playlists = change(it.playlists)) }
@@ -271,29 +291,29 @@ class LibraryRepository(
         scope.launch { saveSnapshot(session, snapshot) }
     }
 
-    suspend fun searchServer(term: String): List<EmbyAudioItem> {
+    suspend fun searchServer(term: String): List<AudioItem> {
         val session = _session.value ?: return emptyList()
-        return client.searchSongs(session, term).also { register(it) }
+        return source(session).searchSongs(session, term).also { register(it) }
     }
 
-    internal fun isAudiobookEpisode(item: EmbyAudioItem): Boolean =
+    internal fun isAudiobookEpisode(item: AudioItem): Boolean =
         item.isAudiobookAudio || item.id in audiobookEpisodeIds
 
-    internal suspend fun refreshAudiobookEpisodes(book: Audiobook): Map<String, EmbyAudioItem> {
+    internal suspend fun refreshAudiobookEpisodes(book: Audiobook): Map<String, AudioItem> {
         val account = _session.value ?: return emptyMap()
-        val episodes = client.audiobookEpisodes(account, book.episodes.map { it.id })
+        val episodes = source(account).audiobookEpisodes(account, book.episodes.map { it.id })
         return if (_session.value == account) episodes.associateBy { it.id } else emptyMap()
     }
 
-    suspend fun favoriteSongs(): List<EmbyAudioItem> {
+    suspend fun favoriteSongs(): List<AudioItem> {
         val session = _session.value ?: return emptyList()
-        return client.favoriteSongs(session).also { register(it) }
+        return source(session).favoriteSongs(session).also { register(it) }
     }
 
     /** Flips the favorite on the server, then in every list that holds the song. */
-    suspend fun setFavorite(item: EmbyAudioItem, favorite: Boolean) {
+    suspend fun setFavorite(item: AudioItem, favorite: Boolean) {
         val session = _session.value ?: return
-        client.setFavorite(session, item.id, favorite)
+        source(session).setFavorite(session, item.id, favorite)
         checkAccount(session)
         if (refreshJob?.isActive == true) favoritesDuringRefresh[item.id] = favorite
         // Known songs first: the player re-reads them when the library below is published. This is
@@ -316,35 +336,57 @@ class LibraryRepository(
     }
 
     /** Whether the song is a favorite now; a page may still hold the copy it loaded earlier. */
-    fun isFavorite(song: EmbyAudioItem): Boolean = (song(song.id) ?: song).isFavorite
+    fun isFavorite(song: AudioItem): Boolean = (song(song.id) ?: song).isFavorite
 
-    fun imageUrl(item: EmbyAudioItem?, size: Int = 400): String? {
+    fun imageUrl(item: AudioItem?, size: Int = 400): String? {
         item?.netease?.let { return it.artworkUrl(size) }
         val session = _session.value ?: return null
-        return item?.let { client.imageUrl(session, it, size) }
+        return item?.let { source(session).imageUrl(session, it, size) }
     }
 
     fun playlistImageUrl(playlist: MusicPlaylist, size: Int = 400): String? {
         val session = _session.value ?: return null
-        return playlist.imageTag?.let { client.imageUrl(session, playlist.id, it, size) }
+        return source(session).imageUrl(session, playlist, size)
     }
 
-    fun register(songs: Collection<EmbyAudioItem>) {
+    // ---- Playback ----
+
+    suspend fun serverLyrics(session: ServerSession, song: AudioItem): ServerLyrics? = source(session).lyrics(session, song)
+
+    fun originalFileUrl(session: ServerSession, song: AudioItem): String? = source(session).originalFileUrl(session, song)
+
+    fun streamCandidates(session: ServerSession, song: AudioItem, quality: PlaybackQuality, playSessionId: String): List<StreamCandidate> =
+        source(session).streamCandidates(session, song, quality.bitrate, playSessionId)
+
+    /** On the player's loading thread, before each request. */
+    fun prepareStream(url: String) { _session.value?.let { source(it).prepareStream(it, url) } }
+
+    /** Songs outside [keep] are done with: their transcodes can end. */
+    fun releaseStreams(keep: Set<String>) { _session.value?.let { source(it).releaseStreams(it, keep) } }
+
+    suspend fun reportPlayback(
+        event: PlaybackEvent, song: AudioItem, playSessionId: String, transcoding: Boolean, positionMs: Long, isPaused: Boolean,
+    ) {
+        val session = _session.value ?: return
+        source(session).reportPlayback(session, event, song, playSessionId, transcoding, positionMs, isPaused)
+    }
+
+    fun register(songs: Collection<AudioItem>) {
         synchronized(knownSongs) { songs.forEach { knownSongs[it.id] = it } }
     }
 
     /**
-     * Songs about to be queued. What a page or a saved queue holds of an Emby song can be older
+     * Songs about to be queued. What a page or a saved queue holds of a library song can be older
      * than the version known here, so it only fills gaps. A NetEase song keeps the entry point it
      * is played from.
      */
-    fun registerQueued(songs: Collection<EmbyAudioItem>) {
+    fun registerQueued(songs: Collection<AudioItem>) {
         synchronized(knownSongs) {
             songs.forEach { if (it.netease != null || it.id !in knownSongs) knownSongs[it.id] = it }
         }
     }
 
-    fun song(id: String): EmbyAudioItem? = synchronized(knownSongs) { knownSongs[id] }
+    fun song(id: String): AudioItem? = synchronized(knownSongs) { knownSongs[id] }
 
     private fun publish(state: LibraryState) {
         val snapshot = state.snapshot
@@ -366,7 +408,7 @@ class LibraryRepository(
 
     // Serialize with atomic snapshot replacements. The image cache is shared by all accounts.
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
-    suspend fun manageCache(account: EmbySession, clear: Boolean): Long =
+    suspend fun manageCache(account: ServerSession, clear: Boolean): Long =
         snapshotWrites.withLock {
             withContext(Dispatchers.IO) {
                 check(account == _session.value)
@@ -376,9 +418,9 @@ class LibraryRepository(
             }
         }
 
-    private fun snapshotFile(session: EmbySession) = libraryFile(context.filesDir, session.accountId)
+    private fun snapshotFile(session: ServerSession) = libraryFile(context.filesDir, session.accountId)
 
-    private suspend fun loadSnapshot(session: EmbySession): Boolean {
+    private suspend fun loadSnapshot(session: ServerSession): Boolean {
         val initialSnapshot = _library.value.snapshot
         val snapshot = withContext(Dispatchers.IO) {
             runCatching {
@@ -398,7 +440,7 @@ class LibraryRepository(
         return !state.isEmpty
     }
 
-    private suspend fun saveSnapshot(session: EmbySession, snapshot: LibrarySnapshot) {
+    private suspend fun saveSnapshot(session: ServerSession, snapshot: LibrarySnapshot) {
         snapshotWrites.withLock {
             withContext(Dispatchers.IO) {
                 runCatching {

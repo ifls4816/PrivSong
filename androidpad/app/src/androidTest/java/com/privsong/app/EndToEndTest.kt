@@ -1,0 +1,218 @@
+package com.privsong.app
+
+import android.graphics.Bitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.privsong.app.data.AppJson
+import com.privsong.app.data.AudioItem
+import com.privsong.app.data.PlaybackQuality
+import com.privsong.app.data.ServerKind
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.net.URL
+
+/**
+ * The app against tests/media-server, which has to be running on the machine that hosts the emulator:
+ * signing in, playing and editing through the real screens, then what the server saw of it.
+ */
+@RunWith(AndroidJUnit4::class)
+class EndToEndTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private val server = InstrumentationRegistry.getArguments().getString("server") ?: "http://10.0.2.2:5666"
+    private val app get() = PrivSongApp.instance
+
+    @Before fun reset() {
+        URL("$server/__mock__/reset").readText()
+        compose.runOnUiThread { app.player.stopAndClear(); app.repository.signOut(); app.repository.setQuality(PlaybackQuality.LOSSLESS) }
+    }
+
+    @After fun stop() = compose.runOnUiThread { app.player.stopAndClear(); app.repository.signOut() }
+
+    @Test fun fnosPlaysAndEdits() {
+        signIn(ServerKind.FNOS)
+        screenshot("home")
+        playFromSearch("出发")
+        screenshot("search")
+
+        // The player, its lyrics and the queue.
+        openPlayer()
+        screenshot("player")
+        showLyrics()
+        waitForText("第二句")
+        screenshot("lyrics")
+        compose.onNodeWithText("第二句").performClick()
+        // The server's offset moves the line at 5 s half a second forward.
+        waitUntil("the lyric seeks") { app.player.positionMs.value in 4_400..9_000 }
+        compose.onNodeWithContentDescription("收起").performClick()
+
+        // Songs that can't be played as they are: a track of a disc, a format no phone decodes, a redirect.
+        for (title in listOf("现场 第一首", "母带", "云端")) {
+            val song = song(title)
+            compose.runOnUiThread { app.player.play(listOf(song)) }
+            waitUntil("$title plays") { app.player.state.value.current?.id == song.id && app.player.state.value.isPlaying && app.player.positionMs.value > 1_500 }
+        }
+        val transcoded = listOf(song("现场 第一首").id, song("母带").id)
+        waitUntil("finished transcodes are let go") { strings("quits").containsAll(transcoded) }
+        assertEquals(transcoded, state().getValue("transcodes").jsonArray.map { it.jsonObject.getValue("guid").jsonPrimitive.content })
+
+        waitUntil("every play is reported") { strings("plays").containsAll(listOf("出发", "现场 第一首", "母带", "云端").map { song(it).id }) }
+        assertEquals("The cloud drive never sees the token", "0", state().getValue("leakedCookies").jsonPrimitive.content)
+
+        editsPlaylists(ordered = false)
+        browsesFolders("晨光")
+        assertEquals("Every request was signed", emptyList<String>(), strings("badSignatures"))
+    }
+
+    @Test fun embyPlaysAndEdits() {
+        signIn(ServerKind.EMBY)
+        playFromSearch("海风")
+        waitUntil("the play is reported") { song("海风").id in strings("plays") }
+        editsPlaylists(ordered = true)
+        browsesFolders("晨光")
+    }
+
+    @Test fun aLowerQualityPlaysTheTranscode() {
+        signIn(ServerKind.FNOS)
+        val song = song("海风")
+        compose.runOnUiThread { app.repository.setQuality(PlaybackQuality.LOW); app.player.play(listOf(song)) }
+        waitUntil("the transcode plays") { app.player.state.value.isPlaying && app.player.positionMs.value > 1_500 }
+        assertTrue("${song.id}#opus" in strings("streams"))
+        waitUntil("the transcode is kept alive", 20_000) { state().getValue("heartbeats").jsonObject.containsKey(song.id) }
+    }
+
+    @Test fun aWrongPasswordAndAnExpiredLoginAreSaid() {
+        fillSignIn(ServerKind.FNOS, "wrong")
+        waitForText("用户名或密码错误")
+        compose.onNode(hasSetTextAction() and hasText("密码")).performTextReplacement("demo-pass")
+        compose.onNode(hasText("登录") and hasClickAction()).performClick()
+        waitForText("每日推荐")
+        URL("$server/__mock__/expire").readText()
+        compose.runOnUiThread { app.repository.refresh() }
+        waitForText("飞牛音乐 登录已过期")
+    }
+
+    // ---- Steps ----
+
+    private fun fillSignIn(kind: ServerKind, password: String) {
+        waitForText("连接音乐服务器")
+        compose.onNode(hasText(kind.title) and hasClickAction()).performClick()
+        compose.onNode(hasSetTextAction() and hasText("服务器")).performTextReplacement(server)
+        compose.onNode(hasSetTextAction() and hasText("用户")).performTextReplacement("demo")
+        compose.onNode(hasSetTextAction() and hasText("密码")).performTextInput(password)
+        if (kind == ServerKind.FNOS) screenshot("sign-in")
+        compose.onNode(hasText("登录") and hasClickAction()).performClick()
+    }
+
+    private fun signIn(kind: ServerKind) {
+        fillSignIn(kind, "demo-pass")
+        waitForText("每日推荐")
+        waitUntil("the library is loaded") { !app.repository.library.value.isRefreshing && app.repository.library.value.songs.size > 30 }
+        assertEquals("Chapters are kept apart", 1, app.repository.library.value.audiobooks.size)
+    }
+
+    private fun playFromSearch(title: String) {
+        tab("搜索")
+        compose.onNode(hasSetTextAction()).performTextInput(title)
+        waitUntil("the search finds $title") { compose.onAllNodesWithText("最佳匹配").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("歌曲 · 林一").onFirst().performClick()
+        waitUntil("$title plays") { app.player.state.value.let { it.isPlaying && it.current?.name == title } && app.player.positionMs.value > 1_500 }
+    }
+
+    private fun openPlayer() {
+        // The mini player's row; its title is the last of the same name on screen.
+        compose.onAllNodes(hasText("出发") and hasClickAction()).let { nodes -> nodes[nodes.fetchSemanticsNodes().lastIndex].performClick() }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription("收起")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Tablets show them at once; a phone has a button. */
+    private fun showLyrics() {
+        val button = compose.onAllNodes(hasContentDescription("歌词") and hasClickAction())
+        if (button.fetchSemanticsNodes().isNotEmpty()) button.onFirst().performClick()
+    }
+
+    private fun editsPlaylists(ordered: Boolean) {
+        val repo = app.repository
+        val first = song("海风")
+        val second = song("Lift")
+        runBlocking {
+            val playlist = repo.createPlaylist("测试歌单")
+            repo.replacePlaylistSongs(playlist.id, emptyList(), listOf(first, second))
+            repo.renamePlaylist(playlist.id, "测试歌单 2")
+            val wanted = if (ordered) listOf(second, first) else listOf(second)
+            repo.replacePlaylistSongs(playlist.id, listOf(first.id, second.id), wanted)
+            assertEquals(wanted.map { it.id }, repo.playlistSongs(playlist.id).map { it.id })
+            repo.setFavorite(second, !repo.isFavorite(second))
+        }
+        assertTrue("Lift was a favorite before", second.id !in strings("favorites"))
+        tab("资料库")
+        compose.onNode(hasText("歌单") and hasClickAction()).performClick()
+        waitForText("测试歌单 2")
+        screenshot(if (ordered) "playlists-emby" else "playlists")
+        runBlocking { repo.deletePlaylist(repo.library.value.snapshot.playlists.first { it.name == "测试歌单 2" }.id) }
+        assertTrue(state().getValue("playlists").jsonArray.none { it.jsonObject.getValue("name").jsonPrimitive.content == "测试歌单 2" })
+    }
+
+    private fun browsesFolders(album: String) {
+        tab("资料库")
+        compose.onNode(hasText("文件夹") and hasClickAction()).performClick()
+        waitForText("音乐")
+        compose.onAllNodes(hasText("音乐") and hasClickAction()).onFirst().performClick()
+        // fnOS has artists in between; Emby's library folder lists albums.
+        waitUntil("the folder opens") {
+            listOf(album, "林一").any { compose.onAllNodes(hasText(it) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        }
+        compose.onNodeWithContentDescription("返回").assertIsDisplayed()
+        screenshot("folders")
+    }
+
+    private fun tab(title: String) = compose.onAllNodes(hasText(title) and hasClickAction()).onFirst().performClick()
+
+    // ---- Looking ----
+
+    private fun song(name: String): AudioItem = app.repository.library.value.songs.first { it.name == name }
+
+    private fun state(): JsonObject = AppJson.parseToJsonElement(URL("$server/__mock__/state").readText()).jsonObject
+    private fun strings(key: String): List<String> = state().getValue(key).jsonArray.map { it.jsonPrimitive.content }
+
+    private fun waitForText(text: String) =
+        waitUntil("「$text」 shows") { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitUntil(what: String, timeoutMs: Long = 45_000, condition: () -> Boolean) = try {
+        compose.waitUntil(timeoutMs, condition)
+    } catch (e: Throwable) {
+        screenshot("failed")
+        throw AssertionError("Waited $timeoutMs ms until $what; player: ${app.player.state.value.copy(queue = emptyList())} at ${app.player.positionMs.value}", e)
+    }
+
+    private fun screenshot(name: String) {
+        compose.waitForIdle()
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        val directory = File(app.getExternalFilesDir(null), "screens").apply { mkdirs() }
+        File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}

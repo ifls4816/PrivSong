@@ -42,7 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.orderedPlaylists
 import com.privsong.app.data.recentlyPlayed
 import com.privsong.app.data.musicAlbums
@@ -56,7 +56,7 @@ fun HomeScreen(nav: AppNav) {
     val s = library.snapshot
     val recentIds by nav.repo.activity.playedIds.collectAsStateWithLifecycle()
     val playlistOrder by nav.repo.activity.playlistOrder.collectAsStateWithLifecycle()
-    val recentlyPlayed by produceState(emptyList<EmbyAudioItem>(), nav.repo, s.songs, recentIds) {
+    val recentlyPlayed by produceState(emptyList<AudioItem>(), nav.repo, s.songs, recentIds) {
         value = withContext(Dispatchers.Default) { s.songs.recentlyPlayed(recentIds) }
     }
     val playlists = remember(s.playlists, playlistOrder) { orderedPlaylists(s.playlists, playlistOrder) }
@@ -187,7 +187,7 @@ private fun HomeSkeleton() {
 
 /** Songs as cards in a row; a tap plays the shelf from that song. */
 @Composable
-private fun SongShelf(songs: List<EmbyAudioItem>, nav: AppNav) {
+private fun SongShelf(songs: List<AudioItem>, nav: AppNav) {
     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         itemsIndexed(songs.take(30), key = { _, s -> s.id }, contentType = { _, _ -> "card" }) { index, song ->
             MediaCard(song.name, song.artistLine, nav.repo.imageUrl(song, CARD_IMAGE_PX)) { nav.player.play(songs, index) }

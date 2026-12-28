@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privsong.app.BuildConfig
+import android.content.pm.PackageManager
 import android.widget.Toast
 import com.privsong.app.data.PlaybackQuality
 import java.text.DateFormat
@@ -47,11 +48,13 @@ fun SettingsScreen(nav: AppNav) {
     val session by nav.repo.session.collectAsStateWithLifecycle()
     val library by nav.repo.library.collectAsStateWithLifecycle()
     val quality by nav.repo.quality.collectAsStateWithLifecycle()
+    val mobileQuality by nav.repo.mobileQuality.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val dark by nav.repo.darkTheme.collectAsStateWithLifecycle()
     var confirmSignOut by remember { mutableStateOf(false) }
     val neteaseSignedIn by nav.netease.isSignedIn.collectAsStateWithLifecycle()
     val neteaseProfile by nav.netease.profile.collectAsStateWithLifecycle()
-    val vipFromEmby by nav.netease.playsVipLikesFromEmby.collectAsStateWithLifecycle()
+    val vipFromLibrary by nav.netease.playsVipLikesFromLibrary.collectAsStateWithLifecycle()
     var confirmNeteaseSignOut by remember { mutableStateOf(false) }
 
     LaunchedEffect(neteaseSignedIn) {
@@ -66,6 +69,7 @@ fun SettingsScreen(nav: AppNav) {
             Text("设置", style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Group("连接信息") {
+                InfoRow("类型", session?.kind?.title ?: "")
                 InfoRow("服务器", session?.serverUrl ?: "")
                 InfoRow("用户", session?.username ?: "")
                 InfoRow("资料库", "${library.songs.size} 首歌曲 · ${library.albums.size} 张专辑 · ${library.snapshot.playlists.size} 个歌单")
@@ -75,7 +79,6 @@ fun SettingsScreen(nav: AppNav) {
                 ActionRow(if (library.isRefreshing) "正在刷新资料库…" else "刷新资料库") { nav.repo.refresh() }
             }
             session?.let { account ->
-                val context = LocalContext.current
                 val scope = rememberCoroutineScope()
                 var bytes by remember(account) { mutableStateOf<Long?>(null) }
                 var confirming by remember(account) { mutableStateOf(false) }
@@ -117,17 +120,16 @@ fun SettingsScreen(nav: AppNav) {
                     )
                 }
             }
-            Group("播放音质") {
-                PlaybackQuality.entries.forEach { q ->
-                    Row(Modifier.fillMaxWidth().clickable { nav.repo.setQuality(q) }.padding(horizontal = 12.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = q == quality, onClick = { nav.repo.setQuality(q) })
-                        Text(q.title)
-                    }
-                }
-                Text("「无损」直接播放原始文件；本机不支持的格式（如 ALAC）会自动转码为 AAC。新音质从下一首开始生效。",
+            val hasMobileData = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) }
+            Group(if (hasMobileData) "Wi-Fi 音质" else "播放音质") {
+                PlaybackQuality.entries.forEach { q -> QualityRow(q.title, q == quality) { nav.repo.setQuality(q) } }
+                Text("「无损」直接播放原始文件；本机不支持的格式（如 ALAC）会由服务器转码。新音质从下一首开始生效。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp))
+            }
+            if (hasMobileData) Group("移动网络音质") {
+                QualityRow("与 Wi-Fi 相同", mobileQuality == null) { nav.repo.setMobileQuality(null) }
+                PlaybackQuality.entries.forEach { q -> QualityRow(q.title, q == mobileQuality) { nav.repo.setMobileQuality(q) } }
             }
             Group("外观") {
                 Row(Modifier.fillMaxWidth().clickable { nav.repo.setDarkTheme(!dark) }.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -139,12 +141,12 @@ fun SettingsScreen(nav: AppNav) {
             Group("云音乐") {
                 if (neteaseSignedIn) {
                     InfoRow("账号", neteaseProfile?.let { "${it.nickname}（ID ${it.userId}）" } ?: "云音乐用户")
-                    Row(Modifier.fillMaxWidth().clickable { nav.netease.setPlaysVipLikesFromEmby(!vipFromEmby) }
+                    Row(Modifier.fillMaxWidth().clickable { nav.netease.setPlaysVipLikesFromLibrary(!vipFromLibrary) }
                         .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("VIP 歌曲用 Emby 音源", modifier = Modifier.weight(1f))
-                        Switch(checked = vipFromEmby, onCheckedChange = nav.netease::setPlaysVipLikesFromEmby)
+                        Text("VIP 歌曲用资料库音源", modifier = Modifier.weight(1f))
+                        Switch(checked = vipFromLibrary, onCheckedChange = nav.netease::setPlaysVipLikesFromLibrary)
                     }
-                    Text("「我喜欢的」里的 VIP 歌曲改为播放 Emby 资料库中歌名和歌手相同的歌曲，并标上「EMBY」；资料库里没有的会置灰，不能播放。非 VIP 歌曲不受影响。",
+                    Text("「我喜欢的」里的 VIP 歌曲改为播放资料库中歌名和歌手相同的歌曲，并标上「资料库」；资料库里没有的会置灰，不能播放。非 VIP 歌曲不受影响。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     ActionRow("退出云音乐", color = MaterialTheme.colorScheme.error) { confirmNeteaseSignOut = true }
@@ -178,7 +180,7 @@ fun SettingsScreen(nav: AppNav) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("断开连接？") },
-            text = { Text("将退出当前 Emby 账号并停止播放。") },
+            text = { Text("将退出当前${session?.kind?.title.orEmpty()}账号并停止播放。") },
             confirmButton = {
                 TextButton(onClick = { confirmSignOut = false; nav.player.stopAndClear(); nav.repo.signOut() }) { Text("断开连接") }
             },
@@ -194,6 +196,15 @@ private fun Group(title: String, content: @Composable () -> Unit) {
         modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { content() }
+    }
+}
+
+@Composable
+private fun QualityRow(title: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(title)
     }
 }
 

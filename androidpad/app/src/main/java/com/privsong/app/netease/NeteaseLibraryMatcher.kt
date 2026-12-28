@@ -1,20 +1,20 @@
 package com.privsong.app.netease
 
 import android.os.Build
-import com.privsong.app.data.EmbyAudioItem
+import com.privsong.app.data.AudioItem
 import java.text.Normalizer
 
 /**
  * A NetEase list ready to show: [songs] in order, [unavailableIds] marking rows that can't be
- * played and [libraryIds] the songs swapped in from the Emby library.
+ * played and [libraryIds] the songs swapped in from the library.
  */
 data class NeteaseSongList(
-    val songs: List<EmbyAudioItem>,
+    val songs: List<AudioItem>,
     val unavailableIds: Set<String> = emptySet(),
     val libraryIds: Set<String> = emptySet(),
 ) {
     /** What plays when the list is played: everything but the unavailable songs. */
-    val playableSongs: List<EmbyAudioItem> =
+    val playableSongs: List<AudioItem> =
         if (unavailableIds.isEmpty()) songs else songs.filter { it.id !in unavailableIds }
 
     companion object {
@@ -23,8 +23,8 @@ data class NeteaseSongList(
          * [librarySong] has none. A library song two NetEase songs match is listed once, and
          * [excluded] songs (deleted from the server) count as missing.
          */
-        fun resolving(songs: List<EmbyAudioItem>, excluded: Set<String>, librarySong: (EmbyAudioItem) -> EmbyAudioItem?): NeteaseSongList {
-            val list = ArrayList<EmbyAudioItem>(songs.size)
+        fun resolving(songs: List<AudioItem>, excluded: Set<String>, librarySong: (AudioItem) -> AudioItem?): NeteaseSongList {
+            val list = ArrayList<AudioItem>(songs.size)
             val unavailable = HashSet<String>()
             val fromLibrary = HashSet<String>()
             val listed = HashSet<String>()
@@ -46,18 +46,18 @@ data class NeteaseSongList(
 }
 
 /**
- * Finds NetEase songs in the Emby library: the same title (ignoring case, width, spaces,
+ * Finds NetEase songs in the library: the same title (ignoring case, width, spaces,
  * punctuation and, on Android 10+, Traditional versus Simplified Chinese; then also without
  * bracketed parts such as 「(Live)」) and at least one shared artist.
  */
-class NeteaseLibraryMatcher(library: List<EmbyAudioItem>) {
-    class SongKeys(song: EmbyAudioItem) {
+class NeteaseLibraryMatcher(library: List<AudioItem>) {
+    class SongKeys(song: AudioItem) {
         val title = key(song.name)
         val baseTitle = withoutBrackets(song.name).let { if (it == song.name) title else key(it) }
         val artists = artistKeys(song.artists.orEmpty() + listOfNotNull(song.albumArtist))
     }
 
-    private class Candidate(val song: EmbyAudioItem, val artists: Set<String>)
+    private class Candidate(val song: AudioItem, val artists: Set<String>)
 
     private val byTitle = HashMap<String, MutableList<Candidate>>()
     private val byBaseTitle = HashMap<String, MutableList<Candidate>>()
@@ -73,13 +73,13 @@ class NeteaseLibraryMatcher(library: List<EmbyAudioItem>) {
         }
     }
 
-    fun librarySong(keys: SongKeys): EmbyAudioItem? = match(byTitle[keys.title], keys) ?: match(byBaseTitle[keys.baseTitle], keys)
+    fun librarySong(keys: SongKeys): AudioItem? = match(byTitle[keys.title], keys) ?: match(byBaseTitle[keys.baseTitle], keys)
 
-    fun resolve(songs: List<EmbyAudioItem>, excluded: Set<String> = emptySet()): NeteaseSongList =
+    fun resolve(songs: List<AudioItem>, excluded: Set<String> = emptySet()): NeteaseSongList =
         NeteaseSongList.resolving(songs, excluded) { librarySong(SongKeys(it)) }
 
     companion object {
-        private fun match(candidates: List<Candidate>?, keys: SongKeys): EmbyAudioItem? {
+        private fun match(candidates: List<Candidate>?, keys: SongKeys): AudioItem? {
             candidates ?: return null
             candidates.firstOrNull { sharesArtist(it.artists, keys.artists) }?.let { return it.song }
             // Without artists to compare, only a title the library has once is trusted.

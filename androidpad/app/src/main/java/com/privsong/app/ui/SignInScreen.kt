@@ -3,7 +3,7 @@ package com.privsong.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -41,6 +42,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.clip
 import com.privsong.app.R
 import com.privsong.app.data.LibraryRepository
+import com.privsong.app.data.ServerKind
 import com.privsong.app.data.SessionStore
 import com.privsong.app.PrivSongApp
 import kotlinx.coroutines.launch
@@ -48,6 +50,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SignInScreen(repo: LibraryRepository) {
     val store: SessionStore = remember { PrivSongApp.instance.sessionStore }
+    var kind by rememberSaveable { mutableStateOf(store.lastKind) }
     var server by rememberSaveable { mutableStateOf(store.lastServer) }
     var username by rememberSaveable { mutableStateOf(store.lastUsername) }
     var password by remember { mutableStateOf("") }
@@ -63,7 +66,7 @@ fun SignInScreen(repo: LibraryRepository) {
         error = null
         scope.launch {
             try {
-                repo.signIn(server, username, password)
+                repo.signIn(kind, server, username, password)
             } catch (e: Exception) {
                 error = e.message ?: "无法连接服务器"
             } finally {
@@ -80,12 +83,15 @@ fun SignInScreen(repo: LibraryRepository) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)))
-                Text("连接 Emby", style = MaterialTheme.typography.headlineMedium)
-                Text("登录你的 Emby 服务器以浏览和播放音乐", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
+                Text("连接音乐服务器", style = MaterialTheme.typography.headlineMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ServerKind.entries.forEach { option ->
+                        FilterChip(selected = option == kind, onClick = { kind = option; error = null }, enabled = !busy, label = { Text(option.title) })
+                    }
+                }
                 OutlinedTextField(
                     value = server, onValueChange = { server = it }, label = { Text("服务器") },
-                    placeholder = { Text("https://music.example.com") }, singleLine = true,
+                    placeholder = { Text(kind.addressHint) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -108,7 +114,10 @@ fun SignInScreen(repo: LibraryRepository) {
                     else Text("登录")
                 }
                 Text(
-                    "地址默认使用 HTTPS。局域网内只支持 HTTP 的服务器请输入完整的 http:// 地址（HTTP 会以明文发送登录信息）。",
+                    when (kind) {
+                        ServerKind.FNOS -> "使用飞牛音乐里的账号和密码。局域网 IP 可以只填地址，默认端口是 5666；其他地址默认使用 HTTPS（HTTP 会以明文传输）。"
+                        ServerKind.EMBY -> "地址默认使用 HTTPS。局域网内只支持 HTTP 的服务器请输入完整的 http:// 地址（HTTP 会以明文发送登录信息）。"
+                    },
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

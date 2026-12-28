@@ -54,7 +54,7 @@ internal fun orderedPlaylists(playlists: List<MusicPlaylist>, order: List<String
     return ordered + playlists.filterNot { it.id in placed }
 }
 
-internal fun List<EmbyAudioItem>.recentlyPlayed(ids: List<String>): List<EmbyAudioItem> {
+internal fun List<AudioItem>.recentlyPlayed(ids: List<String>): List<AudioItem> {
     val byId = associateBy { it.id }
     val local = ids.mapNotNull(byId::get)
     val recorded = local.mapTo(HashSet()) { it.id }

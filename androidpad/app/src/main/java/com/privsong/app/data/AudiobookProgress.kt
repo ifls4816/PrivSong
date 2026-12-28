@@ -14,7 +14,7 @@ internal data class EpisodeProgress(
     val updatedAt: Long,
     val finished: Boolean,
 ) {
-    fun resumePosition(episode: EmbyAudioItem): Long {
+    fun resumePosition(episode: AudioItem): Long {
         val duration = maxOf(durationMs, episode.durationMs)
         if (finished || positionMs <= MINIMUM_RESUME_MS) return 0
         if (duration > 0 && positionMs >= maxOf(duration - 30_000L, duration * 98 / 100)) return 0
@@ -35,7 +35,7 @@ internal data class EpisodeProgress(
             return EpisodeProgress(if (finished && durationMs > 0) durationMs else position, durationMs, now, finished)
         }
 
-        fun fromServer(episode: EmbyAudioItem): EpisodeProgress? {
+        fun fromServer(episode: AudioItem): EpisodeProgress? {
             val data = episode.userData ?: return null
             val position = (data.playbackPositionTicks ?: 0) / 10_000L
             val finished = data.played == true
@@ -46,11 +46,11 @@ internal data class EpisodeProgress(
     }
 }
 
-/** Book and episode resume choices share the same local and Emby progress. */
+/** Book and episode resume choices share the same local and server progress. */
 internal class AudiobookListeningState(
     private val book: Audiobook,
     local: Map<String, EpisodeProgress>,
-    refreshed: Map<String, EmbyAudioItem> = emptyMap(),
+    refreshed: Map<String, AudioItem> = emptyMap(),
     currentEpisodeId: String? = null,
 ) {
     private val progress = book.episodes.map { episode ->

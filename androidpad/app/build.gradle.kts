@@ -25,6 +25,7 @@ android {
         // The Tmall Genie CC is 32-bit ARM only; keep the one native library Compose ships for it,
         // plus arm64 for ordinary tablets.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     androidResources {
@@ -36,6 +37,8 @@ android {
     }
 
     buildTypes {
+        // The emulators the end-to-end tests run on.
+        debug { ndk { abiFilters += listOf("x86", "x86_64") } }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -96,4 +99,9 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
