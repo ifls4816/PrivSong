@@ -57,8 +57,6 @@ struct TVPlayerView: View {
                 .background(.black)
                 .ignoresSafeArea()
         }
-        // The app's red is lost on a red cover.
-        .tint(.white)
         .defaultFocus($isPlayPauseFocused, true)
         .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
         .environment(\.colorScheme, .dark)

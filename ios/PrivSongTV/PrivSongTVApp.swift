@@ -24,7 +24,7 @@ struct PrivSongTVApp: App {
                 .id(store.session?.account.id)
                 .environment(store)
                 .environment(player)
-                .tint(.musicRed)
+                // No tint: tvOS 26 fills every button without the focus with it, over its label.
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

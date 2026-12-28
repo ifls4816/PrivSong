@@ -78,7 +78,7 @@ struct TVAlbumsView: View {
                         NavigationLink(value: album) {
                             TVCardLabel(title: album.title, detail: album.artist, artwork: album.representativeSong.flatMap { store.imageURL(for: $0) })
                         }
-                        .buttonStyle(.borderless)
+                        .tvCard()
                     }
                 }
                 .padding(.vertical, 20)
@@ -104,7 +104,7 @@ struct TVArtistsView: View {
                                 artwork: artist.representativeSong.flatMap { store.imageURL(for: $0) }, isRound: true
                             )
                         }
-                        .buttonStyle(.borderless)
+                        .tvCard(isRound: true)
                     }
                 }
                 .padding(.vertical, 20)
@@ -125,7 +125,7 @@ struct TVPlaylistCard: View {
                 artwork: playlist.songs.first.flatMap { store.imageURL(for: $0) }
             )
         }
-        .buttonStyle(.borderless)
+        .tvCard()
     }
 }
 
@@ -158,7 +158,7 @@ struct TVAudiobookCard: View {
                 artwork: audiobook.representativeEpisode.flatMap { store.imageURL(for: $0) }
             )
         }
-        .buttonStyle(.borderless)
+        .tvCard()
     }
 }
 
@@ -208,7 +208,7 @@ struct TVSearchView: View {
                                         artwork: artist.representativeSong.flatMap { store.imageURL(for: $0) }, isRound: true
                                     )
                                 }
-                                .buttonStyle(.borderless)
+                                .tvCard(isRound: true)
                             }
                         }
                     }
@@ -221,7 +221,7 @@ struct TVSearchView: View {
                                         artwork: album.representativeSong.flatMap { store.imageURL(for: $0) }
                                     )
                                 }
-                                .buttonStyle(.borderless)
+                                .tvCard()
                             }
                         }
                     }

@@ -30,6 +30,13 @@ struct TVCardLabel: View {
     }
 }
 
+extension View {
+    /// For the button or link around a `TVCardLabel`: the cover alone lifts, in its own shape.
+    func tvCard(isRound: Bool = false) -> some View {
+        buttonStyle(.borderless).buttonBorderShape(isRound ? .circle : .roundedRectangle(radius: 14))
+    }
+}
+
 /// A titled row of cards that scrolls sideways.
 struct TVShelf<Content: View>: View {
     let title: String
@@ -62,7 +69,7 @@ struct TVSongCard: View {
         } label: {
             TVCardLabel(title: song.name, detail: song.artistLine, artwork: store.imageURL(for: song))
         }
-        .buttonStyle(.borderless)
+        .tvCard()
         .contextMenu { TVSongMenu(song: song) }
     }
 }
