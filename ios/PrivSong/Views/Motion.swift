@@ -255,8 +255,8 @@ struct SkeletonBlock: View {
                             Color.white.opacity(colorScheme == .dark ? 0.08 : 0.34),
                             .clear
                         ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        startPoint: SkeletonShimmer.gradientStart,
+                        endPoint: SkeletonShimmer.gradientEnd
                     )
                     // The same band on every block, whatever its size: stretched past the block's
                     // top and bottom so the lean leaves no gaps there.
@@ -287,6 +287,9 @@ enum SkeletonShimmer {
     static let speed: CGFloat = 1300
     static let spacing: CGFloat = 2400
     static let bandWidth: CGFloat = 340
+    /// Soft on both sides: at this size a band with edges looks like a pane of glass.
+    static let gradientStart = UnitPoint.leading
+    static let gradientEnd = UnitPoint.trailing
     #else
     /// How fast the band crosses the screen, in points a second.
     static let speed: CGFloat = 360
@@ -294,6 +297,8 @@ enum SkeletonShimmer {
     /// with a short pause before the next; a wider screen has two on it at once.
     static let spacing: CGFloat = 600
     static let bandWidth: CGFloat = 96
+    static let gradientStart = UnitPoint.top
+    static let gradientEnd = UnitPoint.bottom
     #endif
     /// How far the band leans, its top ahead of its foot.
     static let tilt = Angle.degrees(18)

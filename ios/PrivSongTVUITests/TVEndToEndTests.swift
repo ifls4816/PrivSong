@@ -65,6 +65,63 @@ final class TVEndToEndTests: XCTestCase {
         keep("settings")
     }
 
+    /// Everything on the player page, with the pauses it takes to see it move: the recording of this
+    /// test is what to look at after changing an animation.
+    func testPlayerFollowsTheRemote() throws {
+        try launch("fnos")
+        signIn()
+        openLibrary("albums")
+        let album = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "晨光")).firstMatch
+        focus(album)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["播放"].waitForExistence(timeout: 15))
+        press(.left, until: { self.app.buttons["播放"].hasFocus || self.app.buttons["随机"].hasFocus })
+        focus(app.buttons["播放"])
+        remote.press(.select)
+        let elapsed = app.staticTexts["elapsed"]
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 20))
+        // Long enough for the lyrics to move on a line, twice.
+        wait("the lyrics have moved on") { ["0:11", "0:12", "0:13"].contains(elapsed.label) }
+        let first = playingTitle
+
+        focus(app.buttons["下一首"])
+        remote.press(.select)
+        wait("the next song plays") { self.playingTitle != first && ["0:04", "0:05", "0:06"].contains(elapsed.label) }
+        focus(app.buttons["上一首"])
+        remote.press(.select)
+        wait("上一首 goes back a song at once") { self.playingTitle == first }
+        Thread.sleep(forTimeInterval: 2)
+
+        focus(app.buttons["play-pause"])
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+
+        focus(app.buttons["播放队列"])
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 2)
+        keep("queue")
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("cover")
+        focus(app.buttons["歌词"])
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 2)
+        // Up over the progress bar into the lyrics, which hold still for the remote.
+        remote.press(.up)
+        Thread.sleep(forTimeInterval: 1)
+        remote.press(.up)
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("lyrics-focused")
+        remote.press(.menu)
+        wait("the player closes") { !elapsed.exists || !elapsed.isHittable }
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("album-playing")
+    }
+
+    private var playingTitle: String { app.staticTexts["playing-title"].firstMatch.label }
+
     func testSignsInToEmbyAndOpensAnAlbum() throws {
         try launch("emby")
         signIn()

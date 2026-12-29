@@ -79,7 +79,7 @@ struct TVPlayerView: View {
     private func titles(_ song: AudioItem) -> some View {
         ZStack {
             VStack(spacing: 6) {
-                Text(song.name).font(.title3.weight(.bold)).lineLimit(1)
+                Text(song.name).font(.title3.weight(.bold)).lineLimit(1).accessibilityIdentifier("playing-title")
                 Text(song.subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -148,7 +148,10 @@ struct TVPlayerView: View {
                 panel = panel == value ? .none : value
             }
         } label: {
-            Image(systemName: systemImage).foregroundStyle(panel == value ? Color.musicRed : .primary)
+            Image(systemName: systemImage)
+                .symbolVariant(panel == value ? .fill : .none)
+                .contentTransition(.symbolEffect(.replace))
+                .opacity(panel == value ? 1 : 0.6)
         }
         .accessibilityLabel(label)
     }
