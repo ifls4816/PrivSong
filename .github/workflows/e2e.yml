@@ -74,7 +74,8 @@ jobs:
           docker run -d --name privsong --add-host host.docker.internal:host-gateway -p 5180:5180 privsong-web
           for _ in $(seq 20); do curl -sf http://127.0.0.1:5180/api/health && break; sleep 1; done
           curl -sf http://127.0.0.1:5180/ | grep -q 私音
-          curl -sf -c jar -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:5180' \
+          curl -sf --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:5666/__mock__/state > /dev/null
+          curl -s --fail-with-body -c jar -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:5180' \
             -d '{"kind":"fnos","server":"http://host.docker.internal:5666","username":"demo","password":"demo-pass"}' \
             http://127.0.0.1:5180/api/session
           curl -sf -b jar http://127.0.0.1:5180/api/library | jq -e '.songs // .tracks | length > 30'

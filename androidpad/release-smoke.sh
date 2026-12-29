@@ -50,8 +50,10 @@ expect "every request was signed" '.badSignatures == []'
 
 # A film of how it moves, to be looked at: the tests themselves run with the system's animations off.
 for scale in animator_duration_scale transition_animation_scale window_animation_scale; do adb shell settings put global $scale 1; done
-tap() { adb shell input tap "$1" "$2"; sleep "$3"; }
-adb shell screenrecord --size 720x1560 --bit-rate 8000000 --time-limit 60 /sdcard/motion.mp4 &
+# A quarter of the pixels, which the emulator's software renderer can move more often.
+adb shell wm size 540x1170; adb shell wm density 210; sleep 3
+tap() { adb shell input tap $(($1 / 2)) $(($2 / 2)); sleep "$3"; }
+adb shell screenrecord --bit-rate 8000000 --time-limit 60 /sdcard/motion.mp4 &
 film=$!
 sleep 1.5
 tap 400 1983 2.5   # the bar opens the page
@@ -65,8 +67,8 @@ shot queue
 tap 808 2156 1.5   # and back to the cover
 tap 540 1972 1.5   # pause
 tap 540 1972 2     # play
-adb shell input swipe 540 700 540 1150 700; sleep 1.5   # let go too soon: it opens again
-adb shell input swipe 540 700 540 1900 500; sleep 1.5   # pulled down into the bar
+adb shell input swipe 270 350 270 575 700; sleep 1.5   # let go too soon: it opens again
+adb shell input swipe 270 350 270 950 500; sleep 1.5   # pulled down into the bar
 tap 405 2222 1.5   # 资料库
 tap 330 290 1.5    # 专辑
 tap 300 600 2      # the first album

@@ -529,7 +529,7 @@ internal fun QueuePanel(nav: AppNav, modifier: Modifier) {
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(song.name, color = if (current) MaterialTheme.colorScheme.primary else Color.White,
+                            Text(song.name, color = if (current && !motion) MaterialTheme.colorScheme.primary else Color.White,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
                             Text(song.artistLine, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)

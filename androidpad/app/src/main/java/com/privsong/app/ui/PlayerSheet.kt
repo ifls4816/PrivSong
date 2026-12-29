@@ -1,5 +1,6 @@
 package com.privsong.app.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as BitmapCanvas
 import android.graphics.ColorMatrix
@@ -130,6 +131,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 /**
  * The phone's player page, which grows out of the bar at the bottom and shrinks back into it. One value
@@ -402,26 +405,43 @@ fun PhoneMiniPlayer(sheet: PlayerSheet, nav: AppNav) {
  */
 @Composable
 private fun FlyingCover(sheet: PlayerSheet, nav: AppNav, song: AudioItem, isPlaying: Boolean, isBuffering: Boolean, isFront: Boolean) {
-    var shownId by remember { mutableStateOf(song.id) }
+    val covers = rememberCovers(nav)
+    val context = LocalContext.current
+    // Whose cover shows. The last one stays until the next is there to take its place.
+    var shown by remember { mutableStateOf(song) }
+    var hasGrown by remember { mutableStateOf(true) }
     val growth = remember { Animatable(if (isPlaying) 1f else PAUSED) }
+    LaunchedEffect(song.id) {
+        if (shown.id == song.id) return@LaunchedEffect
+        covers.small(song)?.let { withTimeoutOrNull(500) { context.imageLoader.execute(it) } }
+        hasGrown = false
+        growth.snapTo(PAUSED)
+        shown = song
+        // Long enough to be seen small.
+        delay(180)
+        hasGrown = true
+    }
     val isSounding = isPlaying && !isBuffering
-    LaunchedEffect(song.id, isPlaying, isSounding) {
-        if (shownId != song.id) {
-            growth.snapTo(PAUSED)
-            // Long enough to be seen small; then only once the song sounds.
-            if (!isSounding) return@LaunchedEffect
-            delay(180)
-            shownId = song.id
-        }
+    LaunchedEffect(shown.id, hasGrown, isPlaying, isSounding) {
+        // A new song's waits until it can be heard; one that only buffers for a moment stays as it is.
+        if (!hasGrown || (isPlaying && !isSounding && growth.value < 1f)) return@LaunchedEffect
         growth.animateTo(if (isPlaying) 1f else PAUSED, swiftSpring(0.4f))
+    }
+    val state by nav.player.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state.currentIndex, state.queue) {
+        // The songs either side, so that their covers are there when they're wanted.
+        for (offset in listOf(1, -1)) state.queue.getOrNull(state.currentIndex + offset)?.let { next ->
+            covers.small(next)?.let(context.imageLoader::enqueue)
+            covers.large(next)?.let { context.imageLoader.enqueue(it.newBuilder().size(720).build()) }
+        }
     }
     val presence by animateFloatAsState(if (isFront) 1f else 0f, tween(220), label = "cover")
     var place by remember { mutableStateOf(Rect.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val side = minOf(maxWidth, maxHeight, 400.dp)
         Box(Modifier.size(side).onGloballyPositioned { place = it.boundsInRoot() }) {
-            SongCover(
-                nav, song, Modifier.fillMaxSize().graphicsLayer {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
                     val p = sheet.progress
                     val from = if (sheet.cover.isEmpty) place else sheet.cover
                     if (!place.isEmpty) {
@@ -433,9 +453,16 @@ private fun FlyingCover(sheet: PlayerSheet, nav: AppNav, song: AudioItem, isPlay
                     }
                     alpha = mix(1f, presence, p)
                     shape = RoundedCornerShape(COVER_CORNER)
+                    clip = true
                     shadowElevation = 22.dp.toPx() * p * presence
                 },
-            )
+            ) {
+                Artwork(null, Modifier.fillMaxSize(), RoundedCornerShape(COVER_CORNER))
+                // The bar's small cover is in memory already, so there's a picture from the first frame. A
+                // little larger than its place, since its own round corners are coarser than these.
+                AsyncImage(covers.small(shown), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.1f; scaleY = 1.1f }, contentScale = ContentScale.Crop)
+                AsyncImage(covers.large(shown), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
         }
     }
 }
@@ -446,30 +473,24 @@ private val COVER_CORNER = 16.dp
 val MINI_COVER = 46.dp
 val MINI_CORNER = 6.dp
 
-/** The large cover over the bar's small one, so there's a picture from the first frame. */
+/** The two pictures of a song's cover that the page draws. */
+private class Covers(private val nav: AppNav, private val context: Context, density: Density) {
+    private val side = with(density) { MINI_COVER.roundToPx() }
+    private val corner = with(density) { MINI_CORNER.toPx() }
+
+    /** Asked for just as the bar asks, so that it's the same picture in the cache. */
+    fun small(song: AudioItem): ImageRequest? = nav.repo.imageUrl(song, 160)?.let {
+        ImageRequest.Builder(context).data(it).size(side).transformations(RoundedCornersTransformation(corner)).build()
+    }
+
+    fun large(song: AudioItem): ImageRequest? = nav.repo.imageUrl(song, 800)?.let { ImageRequest.Builder(context).data(it).crossfade(220).build() }
+}
+
 @Composable
-private fun SongCover(nav: AppNav, song: AudioItem, modifier: Modifier) {
+private fun rememberCovers(nav: AppNav): Covers {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val small = remember(song.id, density) {
-        nav.repo.imageUrl(song, 160)?.let {
-            with(density) {
-                ImageRequest.Builder(context).data(it).size(MINI_COVER.roundToPx())
-                    .transformations(RoundedCornersTransformation(MINI_CORNER.toPx())).build()
-            }
-        }
-    }
-    val large = remember(song.id, density) {
-        nav.repo.imageUrl(song, 800)?.let {
-            ImageRequest.Builder(context).data(it).crossfade(220)
-                .transformations(RoundedCornersTransformation(with(density) { COVER_CORNER.toPx() })).build()
-        }
-    }
-    Box(modifier) {
-        Artwork(null, Modifier.fillMaxSize(), RoundedCornerShape(COVER_CORNER))
-        AsyncImage(small, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        AsyncImage(large, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    }
+    return remember(nav, context, density) { Covers(nav, context, density) }
 }
 
 // ---- The backdrop ----
@@ -551,6 +572,8 @@ private fun Titles(sheet: PlayerSheet, nav: AppNav, song: AudioItem, direction: 
                         scaleY = scale
                         translationX = (from.left - place.left) * left
                         translationY = (from.top - place.top) * left
+                        // Out of sight while the cover crosses their way.
+                        alpha = smoothStep(abs(sheet.progress - 0.17f) / 0.15f)
                     }
                     .clipToBounds(),
                 transitionSpec = {
@@ -583,7 +606,7 @@ private fun HeartButton(nav: AppNav, song: AudioItem, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val bounce = remember { Animatable(1f) }
     val tap = rememberTap()
-    val tint by animateColorAsState(if (liked) MaterialTheme.colorScheme.primary else Color.White, tween(180), label = "heart")
+    val tint by animateColorAsState(if (liked) Color.White else Color.White.copy(alpha = 0.75f), tween(180), label = "heart")
     IconButton(
         modifier = modifier,
         onClick = {
@@ -631,11 +654,12 @@ private fun Progress(nav: AppNav, song: AudioItem, modifier: Modifier) {
 @Composable
 private fun Transport(nav: AppNav, modifier: Modifier, onPrevious: () -> Unit) {
     val state by nav.player.state.collectAsStateWithLifecycle()
-    val dim = Color.White.copy(alpha = 0.6f)
+    // White on the cover's colours, where the app's red would be lost.
+    val dim = Color.White.copy(alpha = 0.5f)
     val accent = MaterialTheme.colorScheme.primary
     Row(modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
         SpringButton(nav.player::toggleShuffle, 48) {
-            Icon(Icons.Rounded.Shuffle, "随机", tint = animateColorAsState(if (state.shuffle) accent else dim, tween(180), label = "shuffle").value)
+            Icon(Icons.Rounded.Shuffle, "随机", tint = animateColorAsState(if (state.shuffle) Color.White else dim, tween(180), label = "shuffle").value)
         }
         SpringButton(onPrevious, 60) { Icon(Icons.Rounded.SkipPrevious, "上一首", Modifier.size(42.dp), Color.White) }
         SpringButton(nav.player::togglePlay, 72, color = accent) {
@@ -646,7 +670,7 @@ private fun Transport(nav: AppNav, modifier: Modifier, onPrevious: () -> Unit) {
             AnimatedContent(state.repeatMode == Player.REPEAT_MODE_ONE, label = "repeat", transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) }) { one ->
                 Icon(
                     if (one) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "循环",
-                    tint = animateColorAsState(if (state.repeatMode == Player.REPEAT_MODE_OFF) dim else accent, tween(180), label = "repeat").value,
+                    tint = animateColorAsState(if (state.repeatMode == Player.REPEAT_MODE_OFF) dim else Color.White, tween(180), label = "repeat").value,
                 )
             }
         }
@@ -667,6 +691,6 @@ fun SpringButton(onClick: () -> Unit, size: Int, modifier: Modifier = Modifier, 
 /** Opens its panel, and a second tap brings the cover back. */
 @Composable
 private fun PanelButton(icon: ImageVector, label: String, isSelected: Boolean, onClick: () -> Unit) {
-    val tint by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f), tween(180), label = label)
+    val tint by animateColorAsState(if (isSelected) Color.White else Color.White.copy(alpha = 0.55f), tween(180), label = label)
     SpringButton(onClick, 48) { Icon(icon, label, tint = tint) }
 }
