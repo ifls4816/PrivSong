@@ -314,67 +314,6 @@ private struct SongTag: View {
     }
 }
 
-/// Covers the artwork of the song that's playing: a light scrim under four bars that rise and
-/// fall while it plays and settle into short even pills when it pauses.
-private struct NowPlayingArtworkMarker: View {
-    let isPlaying: Bool
-    let cornerRadius: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color.black.opacity(0.36))
-            .overlay {
-                NowPlayingBars(isPlaying: isPlaying, isAnimated: !reduceMotion)
-            }
-            // The row says it's playing through its selected trait.
-            .accessibilityHidden(true)
-    }
-}
-
-/// The level meter on the playing song's artwork. Each bar mixes two slow waves of its own, so
-/// the four never move in step and the motion doesn't read as a loop.
-private struct NowPlayingBars: View {
-    let isPlaying: Bool
-    /// Off under Reduce Motion: the bars hold still at uneven heights while playing.
-    let isAnimated: Bool
-    /// The full player hides the bars completely, but the tabs under it stay live.
-    @Environment(\.isCoveredByPlayer) private var isCoveredByPlayer
-
-    private static let height: CGFloat = 16
-    /// Each bar's speed (radians per second) and phase.
-    private static let waves: [(speed: Double, phase: Double)] = [(5.2, 0.0), (6.9, 1.9), (4.4, 3.5), (6.1, 0.9)]
-    private static let stillLevels: [CGFloat] = [0.45, 0.85, 0.6, 0.35]
-    private static let pausedLevel: CGFloat = 0.2
-
-    var body: some View {
-        // 30 updates a second is plenty for bars 16 points tall; this sets only how often they
-        // redraw, not the screen's rate. Paused while the full player covers them.
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !(isPlaying && isAnimated) || isCoveredByPlayer)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .bottom, spacing: 2.5) {
-                ForEach(Self.waves.indices, id: \.self) { index in
-                    Capsule()
-                        .fill(.white)
-                        .frame(width: 3, height: Self.height * level(of: index, at: time))
-                }
-            }
-            .frame(height: Self.height, alignment: .bottom)
-            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-        }
-        // Eases between the moving bars and the paused pills; frame-to-frame motion is unanimated.
-        .animation(.smooth(duration: 0.35), value: isPlaying)
-    }
-
-    private func level(of index: Int, at time: TimeInterval) -> CGFloat {
-        guard isPlaying else { return Self.pausedLevel }
-        guard isAnimated else { return Self.stillLevels[index] }
-        let wave = Self.waves[index]
-        let mixed = 0.65 * sin(time * wave.speed + wave.phase) + 0.35 * sin(time * wave.speed * 1.7 + wave.phase * 2)
-        return 0.28 + 0.72 * CGFloat((mixed + 1) / 2)
-    }
-}
-
 /// A pushed page listing songs, with play and shuffle buttons. Long lists show their rows a page
 /// at a time (see `ListPager`).
 struct SongListView: View {

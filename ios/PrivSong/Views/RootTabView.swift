@@ -207,13 +207,6 @@ private enum AppTab: Hashable {
     case search
 }
 
-extension EnvironmentValues {
-    /// True while the full player covers the tabs completely. The tabs stay live under it (it's an
-    /// overlay, and hiding them would break the mini player's measurements), so animations in them
-    /// pause on this and pick up again as soon as the player starts to move off.
-    @Entry var isCoveredByPlayer = false
-}
-
 /// Whether the full player covers the tabs completely, as `NowPlayingView` reports it. An object of
 /// its own, read only by `PlayerCoverEnvironment`, so a change reaches just the views that read
 /// `isCoveredByPlayer` instead of rebuilding `RootTabView` and every tab as a drag begins.

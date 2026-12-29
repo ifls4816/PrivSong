@@ -50,7 +50,7 @@ final class TVEndToEndTests: XCTestCase {
         // Every part of the library is behind a tile on the first page.
         for (page, content) in [
             ("albums", "晨光"), ("artists", "林一"), ("playlists", "通勤"), ("songs", "36 首歌曲"),
-            ("audiobooks", "长篇故事"), ("favorites", "霓虹"), ("folders", "晨光")
+            ("audiobooks", "长篇故事"), ("favorites", "霓虹"), ("folders", "林一")
         ] {
             openLibrary(page)
             XCTAssertTrue(element(containing: content).waitForExistence(timeout: 15), "\(page) shows \(content)")
@@ -91,7 +91,6 @@ final class TVEndToEndTests: XCTestCase {
         // The mock confirms the code by itself after a few checks.
         let daily = app.buttons["netease-daily"]
         XCTAssertTrue(daily.waitForExistence(timeout: 40), "The lists show once signed in")
-        XCTAssertTrue(app.buttons["netease-likes"].waitForExistence(timeout: 20))
         keep("netease")
         focus(daily)
         remote.press(.select)

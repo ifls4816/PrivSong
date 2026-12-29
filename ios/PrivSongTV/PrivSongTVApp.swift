@@ -21,8 +21,12 @@ struct PrivSongTVApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TVRootView()
-                .id(store.session?.account.id)
+            ZStack {
+                TVRootView()
+                    .id(store.session?.account.id)
+                    .transition(.opacity)
+            }
+                .animation(.easeInOut(duration: 0.35), value: store.session?.account.id)
                 .environment(store)
                 .environment(player)
                 // No tint: tvOS 26 fills every button without the focus with it, over its label.

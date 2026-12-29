@@ -13,11 +13,15 @@ struct TVRootView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        if store.session == nil || store.isReauthenticating {
-            TVSignInView()
-        } else {
-            TVMainView()
+        let needsSignIn = store.session == nil || store.isReauthenticating
+        ZStack {
+            if needsSignIn {
+                TVSignInView().transition(.opacity)
+            } else {
+                TVMainView().transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.35), value: needsSignIn)
     }
 }
 

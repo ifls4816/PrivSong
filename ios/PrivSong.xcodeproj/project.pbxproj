@@ -57,6 +57,8 @@
 		1A0000010000000000000034 /* FnosClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000134 /* FnosClient.swift */; };
 		1A0000010000000000000035 /* FnosTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000135 /* FnosTests.swift */; };
 		1A0000010000000000000036 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000136 /* AppTheme.swift */; };
+		1A0000010000000000000039 /* LyricsPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000139 /* LyricsPanelView.swift */; };
+		1A0000010000000000000038 /* Motion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000138 /* Motion.swift */; };
 		1B0000010000000000010001 /* EmbyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000102 /* EmbyModels.swift */; };
 		1B0000010000000000010002 /* EmbyClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000103 /* EmbyClient.swift */; };
 		1B0000010000000000010003 /* FnosClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000134 /* FnosClient.swift */; };
@@ -85,6 +87,8 @@
 		1B000001000000000001001A /* FavoritesSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000122 /* FavoritesSync.swift */; };
 		1B000001000000000001001B /* NeteaseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011D /* NeteaseStore.swift */; };
 		1B000001000000000001001C /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000136 /* AppTheme.swift */; };
+		1B0000010000000000010021 /* LyricsPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000139 /* LyricsPanelView.swift */; };
+		1B0000010000000000010020 /* Motion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000138 /* Motion.swift */; };
 		1B000001000000000001001D /* ArtworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000010C /* ArtworkView.swift */; };
 		1B000001000000000001001E /* DiskCacheMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000131 /* DiskCacheMaintenance.swift */; };
 		1B000001000000000001001F /* NeteaseLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000137 /* NeteaseLogin.swift */; };
@@ -180,6 +184,8 @@
 		1A0000010000000000000134 /* FnosClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FnosClient.swift; sourceTree = "<group>"; };
 		1A0000010000000000000135 /* FnosTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FnosTests.swift; sourceTree = "<group>"; };
 		1A0000010000000000000136 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
+		1A0000010000000000000139 /* LyricsPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsPanelView.swift; sourceTree = "<group>"; };
+		1A0000010000000000000138 /* Motion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Motion.swift; sourceTree = "<group>"; };
 		1A0000010000000000000137 /* NeteaseLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseLogin.swift; sourceTree = "<group>"; };
 		1B0000010000000000020001 /* PrivSongTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivSongTVApp.swift; sourceTree = "<group>"; };
 		1B0000010000000000020002 /* TVBrowseViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVBrowseViews.swift; sourceTree = "<group>"; };
@@ -314,6 +320,8 @@
 				1A0000010000000000000131 /* DiskCacheMaintenance.swift */,
 				1A000001000000000000010F /* MainPageChrome.swift */,
 				1A0000010000000000000136 /* AppTheme.swift */,
+				1A0000010000000000000139 /* LyricsPanelView.swift */,
+				1A0000010000000000000138 /* Motion.swift */,
 				1A0000010000000000000114 /* LibraryIndexViews.swift */,
 				1A000001000000000000011E /* NeteaseViews.swift */,
 			);
@@ -573,6 +581,8 @@
 				1A000001000000000000000C /* ArtworkView.swift in Sources */,
 				1A000001000000000000000F /* MainPageChrome.swift in Sources */,
 				1A0000010000000000000036 /* AppTheme.swift in Sources */,
+				1A0000010000000000000039 /* LyricsPanelView.swift in Sources */,
+				1A0000010000000000000038 /* Motion.swift in Sources */,
 				1A0000010000000000000014 /* LibraryIndexViews.swift in Sources */,
 				1A0000010000000000000015 /* CarPlaySceneDelegate.swift in Sources */,
 				1A0000010000000000000016 /* CarPlayCoordinator.swift in Sources */,
@@ -643,6 +653,8 @@
 				1B000001000000000001001A /* FavoritesSync.swift in Sources */,
 				1B000001000000000001001B /* NeteaseStore.swift in Sources */,
 				1B000001000000000001001C /* AppTheme.swift in Sources */,
+				1B0000010000000000010021 /* LyricsPanelView.swift in Sources */,
+				1B0000010000000000010020 /* Motion.swift in Sources */,
 				1B000001000000000001001D /* ArtworkView.swift in Sources */,
 				1B000001000000000001001E /* DiskCacheMaintenance.swift in Sources */,
 				1B000001000000000001001F /* NeteaseLogin.swift in Sources */,

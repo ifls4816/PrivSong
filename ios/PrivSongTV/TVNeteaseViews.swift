@@ -7,9 +7,14 @@ struct TVNeteaseView: View {
 
     var body: some View {
         let netease = store.netease
-        Group {
-            if netease.isSignedIn { lists(netease) } else { TVNeteaseSignInView() }
+        ZStack {
+            if netease.isSignedIn {
+                lists(netease).transition(.opacity)
+            } else {
+                TVNeteaseSignInView().transition(.opacity)
+            }
         }
+        .fadesIn(when: netease.isSignedIn)
         .alert("云音乐登录提示", isPresented: Binding(
             get: { netease.loginNotice != nil },
             set: { if !$0 { netease.loginNotice = nil } }
@@ -60,16 +65,17 @@ private struct TVNeteaseShelf: View {
         let songs = store.netease.songList(for: source).playableSongs
         TVShelf(title: source.title) {
             if state.songs.isEmpty {
-                TVNeteaseEmptyState(source: source).frame(height: TVLayout.card)
+                TVNeteaseEmptyState(source: source).frame(minHeight: TVLayout.card).transition(.opacity)
             } else {
                 NavigationLink(value: source) {
                     TVCardLabel(title: "查看全部", detail: "\(state.songs.count) 首", artwork: nil, badge: source.badge)
                 }
                 .tvCard()
                 .accessibilityIdentifier("netease-\(source.rawValue)")
-                ForEach(songs.prefix(20)) { TVSongCard(song: $0, songs: songs) }
+                ForEach(songs.prefix(20)) { TVSongCard(song: $0, songs: songs).transition(.opacity) }
             }
         }
+        .fadesIn(when: state.songs.isEmpty)
     }
 }
 
@@ -107,7 +113,7 @@ struct TVNeteaseListView: View {
                 .disabled(state.isLoading)
         } content: {
             if list.songs.isEmpty {
-                TVNeteaseEmptyState(source: source).frame(maxWidth: .infinity, maxHeight: .infinity)
+                TVNeteaseEmptyState(source: source).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
             } else {
                 TVSongList(songs: list.songs, unavailableIds: list.unavailableIds, libraryIds: list.libraryIds)
             }
@@ -124,7 +130,7 @@ private struct TVNeteaseEmptyState: View {
     var body: some View {
         let state = store.netease.state(for: source)
         if state.isLoading || (!state.hasLoaded && state.errorMessage == nil) {
-            ProgressView().frame(width: TVLayout.card)
+            TVCardsSkeleton().skeletonShimmer().accessibilityLabel("正在载入")
         } else {
             HStack(spacing: 32) {
                 Text(state.errorMessage ?? (source == .likes ? "还没有红心歌曲。" : "云音乐这次没有返回歌曲。"))
@@ -152,6 +158,7 @@ private struct TVNeteaseSignInView: View {
                         .scaledToFit()
                         .padding(36)
                         .opacity(login.needsNewCode ? 0.15 : 1)
+                        .transition(.opacity)
                         .accessibilityLabel("云音乐登录二维码")
                 } else if login.errorMessage == nil {
                     ProgressView().tint(.gray)
@@ -160,12 +167,16 @@ private struct TVNeteaseSignInView: View {
                 }
             }
             .frame(width: 520, height: 520)
+            .animation(.easeInOut(duration: 0.3), value: login.image)
+            .animation(.easeInOut(duration: 0.3), value: login.needsNewCode)
             VStack(alignment: .leading, spacing: 32) {
                 Text("登录云音乐").font(.title2.weight(.bold))
                 Text("用手机上的网易云音乐扫描二维码并确认，就能在电视上听你的每日推荐、私人雷达和「我喜欢的」。")
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(login.statusText).font(.headline)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.25), value: login.statusText)
                     if let note = login.connectionNote, login.errorMessage == nil {
                         Text(note).font(.caption).foregroundStyle(.secondary)
                     }

@@ -55,30 +55,39 @@ struct TVLibraryPageView: View {
 struct TVHomeView: View {
     @Environment(AppStore.self) private var store
 
+    private var hasContent: Bool { store.hasHomeContent || store.hasBrowseContent }
+
     var body: some View {
-        if store.hasHomeContent || store.hasBrowseContent {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 48) {
-                    tiles
-                    if !store.recentlyPlayedSongs.isEmpty {
-                        TVSongShelf(title: "最近播放", songs: store.recentlyPlayedSongs)
-                    }
-                    if !store.playlists.isEmpty {
-                        TVShelf(title: "我的歌单") {
-                            ForEach(store.orderedPlaylists.prefix(20)) { TVPlaylistCard(playlist: $0) }
+        ZStack {
+            if hasContent {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 48) {
+                        tiles
+                        if !store.recentlyPlayedSongs.isEmpty {
+                            TVSongShelf(title: "最近播放", songs: store.recentlyPlayedSongs).transition(.opacity)
+                        }
+                        if !store.playlists.isEmpty {
+                            TVShelf(title: "我的歌单") {
+                                ForEach(store.orderedPlaylists.prefix(20)) { TVPlaylistCard(playlist: $0) }
+                            }
+                            .transition(.opacity)
+                        }
+                        if !store.audiobooks.isEmpty {
+                            TVShelf(title: "有声书") {
+                                ForEach(store.audiobooks.prefix(20)) { TVAudiobookCard(audiobook: $0) }
+                            }
+                            .transition(.opacity)
                         }
                     }
-                    if !store.audiobooks.isEmpty {
-                        TVShelf(title: "有声书") {
-                            ForEach(store.audiobooks.prefix(20)) { TVAudiobookCard(audiobook: $0) }
-                        }
-                    }
+                    .fadesIn(when: [store.recentlyPlayedSongs.isEmpty, store.playlists.isEmpty, store.audiobooks.isEmpty])
                 }
+                .scrollClipDisabled()
+                .transition(.opacity)
+            } else {
+                TVEmptyState(title: "资料库里还没有歌曲", systemImage: "music.note.house").transition(.opacity)
             }
-            .scrollClipDisabled()
-        } else {
-            TVEmptyState(title: "资料库里还没有歌曲", systemImage: "music.note.house")
         }
+        .fadesIn(when: hasContent)
     }
 
     private var tiles: some View {
@@ -91,6 +100,8 @@ struct TVHomeView: View {
                         Spacer(minLength: 0)
                         if let count = count(page) {
                             Text("\(count)").font(.callout).monospacedDigit().opacity(0.6)
+                                .contentTransition(.numericText(value: Double(count)))
+                                .animation(.default, value: count)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -122,22 +133,32 @@ struct TVDiscoverView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        if store.hasBrowseContent {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 48) {
-                    if !store.dailyRecommendedSongs.isEmpty { daily }
-                    if !store.recentlyAddedSongs.isEmpty { TVSongShelf(title: "最近添加", songs: store.recentlyAddedSongs) }
-                    if !store.mostPlayedSongs.isEmpty { TVSongShelf(title: "最常播放", songs: store.mostPlayedSongs) }
+        ZStack {
+            if store.hasBrowseContent {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 48) {
+                        if !store.dailyRecommendedSongs.isEmpty { daily.transition(.opacity) }
+                        if !store.recentlyAddedSongs.isEmpty {
+                            TVSongShelf(title: "最近添加", songs: store.recentlyAddedSongs).transition(.opacity)
+                        }
+                        if !store.mostPlayedSongs.isEmpty {
+                            TVSongShelf(title: "最常播放", songs: store.mostPlayedSongs).transition(.opacity)
+                        }
+                    }
+                    .fadesIn(when: [store.dailyRecommendedSongs.isEmpty, store.recentlyAddedSongs.isEmpty, store.mostPlayedSongs.isEmpty])
                 }
+                .scrollClipDisabled()
+                .transition(.opacity)
+            } else {
+                TVEmptyState(title: "暂无发现内容", systemImage: "safari").transition(.opacity)
             }
-            .scrollClipDisabled()
-        } else {
-            TVEmptyState(title: "暂无发现内容", systemImage: "safari")
         }
+        .fadesIn(when: store.hasBrowseContent)
     }
 
     private var daily: some View {
         let songs = store.dailyRecommendedSongs
+        let ids = songs.map(\.id)
         return VStack(alignment: .leading, spacing: 32) {
             HStack(spacing: 28) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -149,7 +170,9 @@ struct TVDiscoverView: View {
                 Button("换一批", systemImage: "arrow.triangle.2.circlepath") { Task { await store.refreshDailyRecommendation() } }
             }
             .focusSection()
-            TVSongShelf(title: nil, songs: songs)
+            // Another set crossfades in rather than shuffling the cards about.
+            ZStack { TVSongShelf(title: nil, songs: songs).id(ids).transition(.opacity) }
+                .animation(.easeInOut(duration: 0.35), value: ids)
         }
     }
 }

@@ -1,13 +1,19 @@
 import SwiftUI
 
 /// The song playing, filling the screen: its cover over a blur of itself, with the lyrics or the
-/// queue beside it.
+/// queue beside it. It moves as the iPhone's player does, with the same lyrics.
 struct TVPlayerView: View {
     private enum Panel: Hashable { case lyrics, queue, none }
 
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var panel = Panel.lyrics
+    /// The page comes together as it opens: the cover grows into place and the controls rise.
+    @State private var hasArrived = false
+    /// The side the next song's titles come in from: trailing for 下一首 and an automatic
+    /// advance, leading for 上一首.
+    @State private var titleEntryEdge = Edge.trailing
     @FocusState private var isPlayPauseFocused: Bool
 
     var body: some View {
@@ -23,19 +29,26 @@ struct TVPlayerView: View {
         return VStack(spacing: 36) {
             HStack(spacing: 90) {
                 VStack(spacing: 28) {
-                    ArtworkView(url: artwork, cornerRadius: 28)
-                        .frame(width: panel == .none ? 620 : 560, height: panel == .none ? 620 : 560)
-                        .shadow(color: .black.opacity(0.45), radius: 40, y: 20)
-                    VStack(spacing: 6) {
-                        Text(song.name).font(.title3.weight(.bold)).lineLimit(1)
-                        Text(song.subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    TVPlayerCover(songID: song.id, url: artwork, edge: panel == .none ? 620 : 560)
+                    titles(song)
                 }
                 .frame(maxWidth: .infinity)
-                switch panel {
-                case .lyrics: TVLyricsView(song: song).frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .queue: TVQueueView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .none: EmptyView()
+                .scaleEffect(hasArrived || reduceMotion ? 1 : 0.86)
+                if panel != .none {
+                    Group {
+                        if panel == .lyrics {
+                            LyricsPanelView(
+                                song: song, timeline: player.timeline, fallbackDuration: song.duration,
+                                isPlaybackActive: player.currentSong != nil, scrubElapsed: 0, isScrubbing: false
+                            )
+                        } else {
+                            TVQueueView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(panel)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 30)))
+                    .offset(y: hasArrived || reduceMotion ? 0 : 30)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -45,35 +58,78 @@ struct TVPlayerView: View {
                 controls(song)
             }
             .focusSection()
+            .offset(y: hasArrived || reduceMotion ? 0 : 60)
         }
+        .opacity(hasArrived ? 1 : 0)
         .padding(.horizontal, 40)
-        .background {
-            // Larger than the screen, so the blur's soft edge stays out of sight; black behind it,
-            // so the page the player came up over does too.
-            ArtworkView(url: artwork, cornerRadius: 0)
-                .scaleEffect(1.3)
-                .blur(radius: 90, opaque: true)
-                .overlay(.black.opacity(0.55))
-                .background(.black)
-                .ignoresSafeArea()
-        }
+        .background { PlayerPageBackground(imageURL: artwork) }
         .defaultFocus($isPlayPauseFocused, true)
         .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
         .environment(\.colorScheme, .dark)
-        .animation(.easeInOut(duration: 0.3), value: panel)
+        .onAppear {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.5)) { hasArrived = true }
+        }
+        .onDisappear { hasArrived = false }
+        // Once a song has come in, the next change is a step forward unless 上一首 says otherwise.
+        .onChange(of: song.id) { titleEntryEdge = .trailing }
+    }
+
+    /// A new song's titles push the old ones out. Stacked, so both have the same place while they
+    /// pass, and clipped to the column.
+    private func titles(_ song: AudioItem) -> some View {
+        ZStack {
+            VStack(spacing: 6) {
+                Text(song.name).font(.title3.weight(.bold)).lineLimit(1)
+                Text(song.subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .id(song.id)
+            .transition(reduceMotion ? .opacity : .push(from: titleEntryEdge))
+        }
+        .padding(.vertical, 10)
+        .clipped()
+        .padding(.vertical, -10)
+        .animation(.smooth(duration: 0.35), value: song.id)
+    }
+
+    /// Titles on their way out keep the transition they were last drawn with, so when the side
+    /// changes, they are redrawn with it first and the song changes a moment later.
+    private func goBack() {
+        guard titleEntryEdge != .leading else { return player.previous() }
+        titleEntryEdge = .leading
+        Task {
+            try? await Task.sleep(for: .milliseconds(20))
+            player.previous()
+        }
     }
 
     private func controls(_ song: AudioItem) -> some View {
-        HStack(spacing: 28) {
+        let isFavorite = store.isFavorite(song)
+        let modeIcon = player.isShuffleEnabled ? "shuffle" : player.repeatMode.iconName
+        return HStack(spacing: 28) {
             Button { player.cyclePlaybackMode() } label: {
-                Image(systemName: player.isShuffleEnabled ? "shuffle" : player.repeatMode.iconName)
+                Image(systemName: modeIcon)
+                    .contentTransition(.symbolEffect(.replace, options: .speed(2)))
+                    .animation(.snappy(duration: 0.18), value: modeIcon)
             }
             .accessibilityLabel("播放模式")
-            Button { store.toggleFavorite(song) } label: { Image(systemName: store.isFavorite(song) ? "star.fill" : "star") }
-                .accessibilityLabel(store.isFavorite(song) ? "取消喜欢" : "喜欢")
-            Button { player.previous() } label: { Image(systemName: "backward.fill") }.accessibilityLabel("上一首")
+            Button { store.toggleFavorite(song) } label: {
+                Image(systemName: isFavorite ? "star.fill" : "star")
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: isFavorite)
+                    .animation(.default, value: isFavorite)
+            }
+            .accessibilityLabel(isFavorite ? "取消喜欢" : "喜欢")
+            Button(action: goBack) { Image(systemName: "backward.fill") }.accessibilityLabel("上一首")
             Button { player.togglePlayPause() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").frame(minWidth: 60)
+                PlayButtonLabel(isLoading: player.isBuffering || player.isSeeking, loadingAnimation: reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(.default, value: player.isPlaying)
+                } spinner: {
+                    PlaybackLoadingWave(reduceMotion: reduceMotion).accessibilityHidden(true)
+                }
+                .frame(width: 60, height: 40)
             }
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
             .accessibilityIdentifier("play-pause")
@@ -87,10 +143,61 @@ struct TVPlayerView: View {
     }
 
     private func panelButton(_ value: Panel, _ systemImage: String, _ label: String) -> some View {
-        Button { panel = panel == value ? .none : value } label: {
+        Button {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.4, dampingFraction: 0.86)) {
+                panel = panel == value ? .none : value
+            }
+        } label: {
             Image(systemName: systemImage).foregroundStyle(panel == value ? Color.musicRed : .primary)
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// The cover, shrunk while paused and grown back when playback starts. A new song's cover starts
+/// small and grows once the song is really playing.
+private struct TVPlayerCover: View {
+    @Environment(PlayerController.self) private var player
+    let songID: String
+    let url: AuthenticatedURL?
+    let edge: CGFloat
+    /// The song whose cover was last shown, to tell a change of song from the page opening.
+    @State private var shownSongID: String?
+    @State private var isWaiting = false
+    /// Whether the waiting cover has been small long enough to be seen.
+    @State private var hasShownWaiting = false
+
+    var body: some View {
+        let isExpanded = player.isPlaying && !isWaiting
+        ArtworkView(url: url, cornerRadius: 28)
+            .frame(width: edge, height: edge)
+            .shadow(color: .black.opacity(isExpanded ? 0.45 : 0.3), radius: isExpanded ? 40 : 24, y: isExpanded ? 20 : 12)
+            .scaleEffect(isExpanded ? 1 : 0.84)
+            .animation(.smooth(duration: 0.4, extraBounce: 0), value: isExpanded)
+            .task(id: songID) { await settle() }
+            .onChange(of: player.isPlaying && !player.isBuffering) { release() }
+    }
+
+    private func settle() async {
+        let previous = shownSongID
+        shownSongID = songID
+        guard let previous, previous != songID else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            isWaiting = true
+            hasShownWaiting = false
+        }
+        // A newer song or closing the page cancels it.
+        try? await Task.sleep(for: .milliseconds(180))
+        guard !Task.isCancelled else { return }
+        hasShownWaiting = true
+        release()
+    }
+
+    private func release() {
+        guard isWaiting, hasShownWaiting, player.isPlaying, !player.isBuffering else { return }
+        isWaiting = false
     }
 }
 
@@ -136,65 +243,6 @@ private struct TVProgressBar: View {
     }
 }
 
-/// Synced lyrics, the current line kept in the middle; picking a line goes there.
-private struct TVLyricsView: View {
-    @Environment(PlayerController.self) private var player
-    let song: AudioItem
-
-    var body: some View {
-        Group {
-            if player.lyricsSongId != song.id || player.isLoadingLyrics {
-                ProgressView()
-            } else if player.lyrics.isEmpty {
-                Text("暂无歌词").foregroundStyle(.secondary)
-            } else {
-                lines
-            }
-        }
-        .task(id: song.id) { player.loadLyricsIfNeeded(for: song) }
-    }
-
-    private var lines: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let current = currentLine
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(player.lyrics) { line in
-                            Button { player.seek(toLyric: line) } label: {
-                                Text(line.text)
-                                    .font(line.id == current ? .title3.weight(.bold) : .headline)
-                                    .foregroundStyle(line.id == current || line.time == nil ? .primary : .secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(line.time == nil)
-                            .id(line.id)
-                        }
-                    }
-                    .padding(.vertical, 260)
-                }
-                .scrollIndicators(.hidden)
-                .onChange(of: current, initial: true) { _, line in
-                    guard let line else { return }
-                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(line, anchor: .center) }
-                }
-            }
-        }
-        .mask(LinearGradient(stops: [
-            .init(color: .clear, location: 0), .init(color: .black, location: 0.15),
-            .init(color: .black, location: 0.85), .init(color: .clear, location: 1)
-        ], startPoint: .top, endPoint: .bottom))
-    }
-
-    private var currentLine: Int? {
-        // A little ahead, so a line lights up as it starts.
-        let time = player.precisePlaybackTime + 0.2
-        return player.lyrics.last { $0.time.map { $0 <= time } ?? false }?.id
-    }
-}
-
 private struct TVQueueView: View {
     @Environment(PlayerController.self) private var player
 
@@ -213,8 +261,10 @@ private struct TVQueueView: View {
                     TVSongRow(song: entry.song) { player.playQueued(entryID: entry.id) }
                 }
                 .listStyle(.plain)
+                .transition(.opacity)
             }
         }
+        .animation(.snappy, value: upcoming.map(\.id))
     }
 }
 
@@ -231,6 +281,7 @@ private struct TVSleepMenu: View {
             }
         } label: {
             Image(systemName: player.sleepTimerEndDate == nil ? "moon.zzz" : "moon.zzz.fill")
+                .symbolEffect(.breathe, isActive: player.sleepTimerEndDate != nil)
         }
         .accessibilityLabel("睡眠定时")
     }

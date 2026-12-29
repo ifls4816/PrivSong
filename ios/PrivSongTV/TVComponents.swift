@@ -123,6 +123,7 @@ struct TVSongCard: View {
 struct TVSongRow: View {
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let song: AudioItem
     var number: Int?
     var detail: String?
@@ -137,9 +138,23 @@ struct TVSongRow: View {
         Button(action: action) {
             HStack(spacing: 24) {
                 if let number {
-                    Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(width: 56, alignment: .trailing)
+                    ZStack(alignment: .trailing) {
+                        if isCurrent {
+                            NowPlayingBars(isPlaying: player.isPlaying, isAnimated: !reduceMotion, color: .musicRed).scaleEffect(1.6, anchor: .trailing)
+                        } else {
+                            Text("\(number)").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 56, alignment: .trailing)
                 } else {
                     ArtworkView(url: store.imageURL(for: song, size: ArtworkPixelSize.thumbnail), cornerRadius: 8)
+                        .overlay {
+                            if isCurrent {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.black.opacity(0.4))
+                                    .overlay { NowPlayingBars(isPlaying: player.isPlaying, isAnimated: !reduceMotion).scaleEffect(1.8) }
+                                    .transition(.opacity)
+                            }
+                        }
                         .frame(width: 72, height: 72)
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -150,10 +165,6 @@ struct TVSongRow: View {
                 if isUnavailable || showsLibraryTag {
                     Text(isUnavailable ? "VIP" : "资料库").font(.caption2).foregroundStyle(.secondary)
                 }
-                if isCurrent {
-                    Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "speaker.fill").foregroundStyle(Color.musicRed)
-                        .accessibilityLabel("正在播放")
-                }
                 if store.isFavorite(song) {
                     Image(systemName: "star.fill").foregroundStyle(Color.musicRed).accessibilityLabel("喜欢")
                 }
@@ -161,6 +172,8 @@ struct TVSongRow: View {
             }
         }
         .disabled(isUnavailable)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .animation(.easeInOut(duration: 0.3), value: isCurrent)
         .contextMenu { TVSongMenu(song: song) }
     }
 }
@@ -213,7 +226,7 @@ struct TVEmptyState: View {
 
     var body: some View {
         if store.isLoadingContent {
-            ProgressView("正在载入资料库…")
+            TVShelvesSkeleton().accessibilityLabel("正在载入资料库")
         } else {
             ContentUnavailableView {
                 Label(title, systemImage: systemImage)
@@ -223,5 +236,44 @@ struct TVEmptyState: View {
                 Button("刷新资料库") { Task { await store.refreshLibrary() } }
             }
         }
+    }
+}
+
+/// Two rows of cards while the library loads.
+struct TVShelvesSkeleton: View {
+    var rows = 2
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 56) {
+            ForEach(0..<rows, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 28) {
+                    SkeletonBlock(cornerRadius: 8).frame(width: 240, height: 34)
+                    TVCardsSkeleton()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .skeletonShimmer()
+    }
+}
+
+struct TVCardsSkeleton: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: TVLayout.cardSpacing) {
+            ForEach(0..<6, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 12) {
+                    SkeletonBlock(cornerRadius: 14).frame(width: TVLayout.card, height: TVLayout.card)
+                    SkeletonBlock(cornerRadius: 6).frame(width: 180, height: 22)
+                    SkeletonBlock(cornerRadius: 5).frame(width: 120, height: 16)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// What has loaded fades in over what held its place, instead of replacing it at once.
+    func fadesIn(when value: some Equatable) -> some View {
+        animation(.easeInOut(duration: 0.3), value: value)
     }
 }
