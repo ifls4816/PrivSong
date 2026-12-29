@@ -1,5 +1,11 @@
 package com.privsong.app.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,36 +95,47 @@ fun LibraryScreen(nav: AppNav) {
                     selectedContentColor = MaterialTheme.colorScheme.primary, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        when {
-            tab == LibraryTab.PLAYLISTS -> PlaylistManager(nav)
-            library.isEmpty && library.isRefreshing -> EmptyState("正在载入资料库…")
-            library.isEmpty -> EmptyState(library.error?.let { "载入失败：$it" } ?: "资料库里还没有歌曲")
-            else -> when (tab) {
-                LibraryTab.SONGS -> SongList(library.songs, nav, playerState.current?.id, header = {
-                    item {
-                        PlayShuffleButtons(
-                            onPlay = { nav.player.play(library.songs, 0) },
-                            onShuffle = { nav.player.play(library.songs, shuffle = true) },
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                        )
+        val page: @Composable (LibraryTab) -> Unit = { shown ->
+            when {
+                shown == LibraryTab.PLAYLISTS -> PlaylistManager(nav)
+                library.isEmpty && library.isRefreshing -> EmptyState("正在载入资料库…")
+                library.isEmpty -> EmptyState(library.error?.let { "载入失败：$it" } ?: "资料库里还没有歌曲")
+                else -> when (shown) {
+                    LibraryTab.SONGS -> SongList(library.songs, nav, playerState.current?.id, header = {
+                        item {
+                            PlayShuffleButtons(
+                                onPlay = { nav.player.play(library.songs, 0) },
+                                onShuffle = { nav.player.play(library.songs, shuffle = true) },
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                            )
+                        }
+                    })
+                    LibraryTab.ALBUMS -> CardGrid(library.albums, key = { it.id }) { album ->
+                        MediaCard(album.title, album.artist, nav.repo.imageUrl(album.representativeSong, CARD_IMAGE_PX), width = null) {
+                            nav.push(Route.Album(album.id))
+                        }
                     }
-                })
-                LibraryTab.ALBUMS -> CardGrid(library.albums, key = { it.id }) { album ->
-                    MediaCard(album.title, album.artist, nav.repo.imageUrl(album.representativeSong, CARD_IMAGE_PX), width = null) {
-                        nav.push(Route.Album(album.id))
+                    LibraryTab.ARTISTS -> CardGrid(library.artists, key = { it.id }) { artist ->
+                        MediaCard(artist.name, "${artist.songs.size} 首", nav.repo.imageUrl(artist.representativeSong, CARD_IMAGE_PX),
+                            width = null, circle = true, placeholderIcon = Icons.Rounded.Person) { nav.push(Route.Artist(artist.name)) }
                     }
-                }
-                LibraryTab.ARTISTS -> CardGrid(library.artists, key = { it.id }) { artist ->
-                    MediaCard(artist.name, "${artist.songs.size} 首", nav.repo.imageUrl(artist.representativeSong, CARD_IMAGE_PX),
-                        width = null, circle = true, placeholderIcon = Icons.Rounded.Person) { nav.push(Route.Artist(artist.name)) }
-                }
-                LibraryTab.PLAYLISTS -> Unit
-                LibraryTab.BOOKS -> CardGrid(library.audiobooks, key = { it.id }) { book ->
-                    MediaCard(book.title, book.author, nav.repo.imageUrl(book.representativeEpisode, CARD_IMAGE_PX), width = null,
-                        placeholderIcon = Icons.AutoMirrored.Rounded.MenuBook) { nav.push(Route.Audiobook(book.id)) }
+                    LibraryTab.PLAYLISTS -> Unit
+                    LibraryTab.BOOKS -> CardGrid(library.audiobooks, key = { it.id }) { book ->
+                        MediaCard(book.title, book.author, nav.repo.imageUrl(book.representativeEpisode, CARD_IMAGE_PX), width = null,
+                            placeholderIcon = Icons.AutoMirrored.Rounded.MenuBook) { nav.push(Route.Audiobook(book.id)) }
+                    }
                 }
             }
         }
+        // Towards the tab that was picked.
+        if (LocalMotion.current) AnimatedContent(
+            tab, Modifier.fillMaxSize(), label = "library",
+            transitionSpec = {
+                val way = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(swiftSpring(0.35f)) { way * it / 6 } + fadeIn(tween(200))) togetherWith fadeOut(tween(110))
+            },
+        ) { page(it) }
+        else page(tab)
     }
 }
 

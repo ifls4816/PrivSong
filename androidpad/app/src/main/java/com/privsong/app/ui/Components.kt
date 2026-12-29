@@ -176,7 +176,7 @@ fun MediaCard(
 ) {
     Column(
         (if (width != null) modifier.width(width) else modifier)
-            .clickable(onClick = onClick)
+            .cardClickable(onClick)
             .padding(6.dp)
     ) {
         Artwork(imageUrl, Modifier.fillMaxWidth().aspectRatio(1f),
@@ -251,12 +251,18 @@ fun SongRow(
             .padding(horizontal = 24.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (trackNumber != null) {
+        val motion = LocalMotion.current
+        if (trackNumber != null && motion && isCurrent) {
+            Box(Modifier.width(32.dp)) { PlayingBars(MaterialTheme.colorScheme.primary) }
+        } else if (trackNumber != null) {
             Text("$trackNumber", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(32.dp))
         }
         if (showArtwork) {
-            Artwork(actions.imageUrl(song), Modifier.size(44.dp), shape = RoundedCornerShape(6.dp), sizePx = 120)
+            Box {
+                Artwork(actions.imageUrl(song), Modifier.size(44.dp), shape = RoundedCornerShape(6.dp), sizePx = 120)
+                if (motion && isCurrent) PlayingMarker(Modifier.matchParentSize().clip(RoundedCornerShape(6.dp)))
+            }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {

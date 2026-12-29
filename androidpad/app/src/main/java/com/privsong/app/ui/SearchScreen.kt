@@ -69,6 +69,7 @@ fun SearchScreen(nav: AppNav) {
     var searchingServer by remember { mutableStateOf(false) }
     var serverError by remember { mutableStateOf(false) }
     val term = query.trim()
+    val motion = LocalMotion.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -80,7 +81,7 @@ fun SearchScreen(nav: AppNav) {
     }
 
     LaunchedEffect(term, library.songs, library.albums, library.artists) {
-        if (term.isEmpty()) return@LaunchedEffect
+        if (term.isEmpty()) { resultTerm = ""; return@LaunchedEffect }
         delay(220)
         val matched = withContext(Dispatchers.Default) { searchLibrary(library, term) }
         results = matched
@@ -117,7 +118,7 @@ fun SearchScreen(nav: AppNav) {
 
         if (term.isEmpty()) {
             if (recent.isEmpty()) EmptyState("输入关键字搜索资料库") else LazyColumn(
-                Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp),
+                Modifier.fillMaxSize().risesIn(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp),
             ) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,7 +127,7 @@ fun SearchScreen(nav: AppNav) {
                     }
                 }
                 items(recent, key = { it }) { item ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row((if (motion) Modifier.animateItem() else Modifier).fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { submit(item) },
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -138,7 +139,8 @@ fun SearchScreen(nav: AppNav) {
             }
             return@Column
         }
-        if (resultTerm != term) return@Column
+        // With motion the last results stay until the next are in, which then move into place.
+        if (resultTerm != term && !(motion && resultTerm.isNotEmpty())) return@Column
 
         val songs = results.songs.ifEmpty { serverSongs }
         val albums = results.albums
@@ -162,7 +164,7 @@ fun SearchScreen(nav: AppNav) {
             if (index >= 0) nav.player.play(songs, index) else nav.player.play(listOf(song))
         }
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().risesIn(), contentPadding = PaddingValues(bottom = 12.dp)) {
             results.best?.let { best ->
                 item {
                     SectionHeader("最佳匹配")
@@ -184,7 +186,8 @@ fun SearchScreen(nav: AppNav) {
                     }
                 }
                 itemsIndexed(songs.take(6), key = { _, song -> song.id }) { index, song ->
-                    SongRow(song, nav.actions, isCurrent = song.id == playerState.current?.id, onClick = { play(song, index) })
+                    SongRow(song, nav.actions, isCurrent = song.id == playerState.current?.id, onClick = { play(song, index) },
+                        modifier = if (motion) Modifier.animateItem() else Modifier)
                 }
             }
             if (artists.isNotEmpty()) item {

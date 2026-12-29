@@ -25,6 +25,8 @@ data class PlayerUiState(
     val current: AudioItem? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    /** Playing, or about to once there's enough to play. */
+    val wantsToPlay: Boolean = false,
     val durationMs: Long = 0,
     val queue: List<AudioItem> = emptyList(),
     val currentIndex: Int = -1,
@@ -88,6 +90,7 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
             current = c.currentMediaItem?.let { repo.song(it.mediaId) ?: placeholder(it) },
             isPlaying = c.isPlaying,
             isBuffering = c.playbackState == Player.STATE_BUFFERING,
+            wantsToPlay = c.wantsToPlay,
             durationMs = c.duration.takeIf { it > 0 } ?: (c.currentMediaItem?.let { repo.song(it.mediaId)?.durationMs } ?: 0L),
             queue = queue,
             currentIndex = c.currentMediaItemIndex,
@@ -127,15 +130,21 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
 
     fun togglePlay() {
         val c = controller ?: return
-        if (c.isPlaying) c.pause() else {
+        if (c.wantsToPlay) c.pause() else {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0)
             c.play()
         }
     }
 
+    private val Player.wantsToPlay: Boolean
+        get() = playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+
     fun next() { controller?.seekToNext() }
     fun previous() { controller?.seekToPrevious() }
+    /** Where the song is right now, between the updates of [positionMs]. */
+    val exactPositionMs: Long? get() = controller?.currentPosition
+
     fun seekTo(ms: Long) { controller?.seekTo(ms); _positionMs.value = ms }
     fun playAt(index: Int) { controller?.run { seekTo(index, 0); play() } }
     fun removeAt(index: Int) { controller?.removeMediaItem(index) }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -61,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -72,8 +74,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.ui.text.style.TextAlign
 import com.privsong.app.lyrics.LrcParser
+import com.privsong.app.lyrics.LyricLine
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -170,7 +174,7 @@ fun NowPlayingScreen(nav: AppNav, onClose: () -> Unit, onOpenAlbum: (String) -> 
     }
     val bg = Brush.verticalGradient(listOf(Color(0xFF2A1418), Color(0xFF111114)))
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(bg)
+        Modifier.fillMaxSize().background(bg).then(if (LocalMotion.current) Modifier.safeDrawingPadding() else Modifier)
     ) {
         val landscape = maxWidth > maxHeight * 1.2f
         val phone = !landscape && maxWidth < PHONE_WIDTH_DP.dp
@@ -231,16 +235,17 @@ fun NowPlayingScreen(nav: AppNav, onClose: () -> Unit, onOpenAlbum: (String) -> 
             }
         }
     }
-    if (confirmClear) AlertDialog(
-        onDismissRequest = { confirmClear = false },
-        title = { Text("清空待播？") },
-        text = { Text("当前曲目会继续播放，后面的待播曲目将从队列移除。") },
-        confirmButton = {
-            TextButton(onClick = { nav.player.clearUpcoming(); confirmClear = false }) { Text("清空") }
-        },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
-    )
+    if (confirmClear) ClearUpcomingDialog(nav) { confirmClear = false }
 }
+
+@Composable
+internal fun ClearUpcomingDialog(nav: AppNav, onClose: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text("清空待播？") },
+    text = { Text("当前曲目会继续播放，后面的待播曲目将从队列移除。") },
+    confirmButton = { TextButton(onClick = { nav.player.clearUpcoming(); onClose() }) { Text("清空") } },
+    dismissButton = { TextButton(onClick = onClose) { Text("取消") } },
+)
 
 /** A phone held upright: the cover, the lyrics or the queue fills what the controls leave. */
 @Composable
@@ -363,12 +368,21 @@ private fun PlayerPanelTabs(showLyrics: Boolean, queueSize: Int, selectLyrics: (
     }
 }
 
+/** The line being sung, asked of the player ten times a second: [position] only comes twice a second. */
+@Composable
+private fun rememberExactLine(nav: AppNav, lines: List<LyricLine>, position: Long, isPlaying: Boolean) =
+    produceState(-1, lines, position, isPlaying) {
+        fun find() = LrcParser.currentIndex(lines, (nav.player.exactPositionMs ?: position) + 150)
+        value = find()
+        while (isPlaying) { delay(100); value = find() }
+    }
+
 /**
  * Synced lyrics: the line being sung is highlighted and kept in view, unless the list was just
  * scrolled by hand; tapping a line seeks there. Untimed lyrics are shown as they are.
  */
 @Composable
-private fun LyricsPanel(nav: AppNav, modifier: Modifier) {
+internal fun LyricsPanel(nav: AppNav, modifier: Modifier) {
     val playerState by nav.player.state.collectAsStateWithLifecycle()
     val lyrics by nav.lyrics.state.collectAsStateWithLifecycle()
     val position by nav.player.positionMs.collectAsStateWithLifecycle()
@@ -377,7 +391,8 @@ private fun LyricsPanel(nav: AppNav, modifier: Modifier) {
 
     val lines = if (lyrics.songId == song.id) lyrics.lines else emptyList()
     // A little ahead, so a line lights up as it starts rather than after the next poll.
-    val current by remember(lines) { derivedStateOf { LrcParser.currentIndex(lines, position + 250) } }
+    val current by if (LocalMotion.current) rememberExactLine(nav, lines, position, playerState.isPlaying)
+        else remember(lines) { derivedStateOf { LrcParser.currentIndex(lines, position + 250) } }
     val listState = rememberLazyListState()
     val dragged by listState.interactionSource.collectIsDraggedAsState()
     var lastDragAt by remember(song.id) { mutableStateOf(0L) }
@@ -392,6 +407,10 @@ private fun LyricsPanel(nav: AppNav, modifier: Modifier) {
             lyrics.songId != song.id || lyrics.isLoading -> CircularProgressIndicator(color = Color.White.copy(alpha = 0.6f))
             lines.isEmpty() -> Text(if (lyrics.failed) "歌词加载失败" else "暂无歌词", color = Color.White.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.titleMedium)
+            LocalMotion.current -> GlidingLyrics(
+                lines, current, lyrics.isTimed, modifier = Modifier.fillMaxSize(),
+                onPick = { nav.player.seekTo(it); if (!playerState.wantsToPlay) nav.player.togglePlay() },
+            )
             else -> LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -419,7 +438,7 @@ private fun LyricsPanel(nav: AppNav, modifier: Modifier) {
 }
 
 @Composable
-private fun QueuePanel(nav: AppNav, modifier: Modifier) {
+internal fun QueuePanel(nav: AppNav, modifier: Modifier) {
     val state by nav.player.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
@@ -427,6 +446,12 @@ private fun QueuePanel(nav: AppNav, modifier: Modifier) {
     val step = with(density) { 12.dp.toPx() }
     val handleLeft = with(density) { 108.dp.toPx() }
     val handleRight = with(density) { 60.dp.toPx() }
+    val motion = LocalMotion.current
+    // With motion a row is known by its song, so that it's seen moving when the order changes.
+    val keys = remember(state.queue, motion) {
+        val seen = HashMap<String, Int>()
+        state.queue.mapIndexed { i, song -> if (motion) "${seen.merge(song.id, 1) { a, b -> a + b }}-${song.id}" else "$i-${song.id}" }
+    }
     var draggedIndex by remember { mutableIntStateOf(-1) }
     var dragY by remember { mutableFloatStateOf(0f) }
     val targetIndex by remember(listState, state.currentIndex) {
@@ -484,7 +509,7 @@ private fun QueuePanel(nav: AppNav, modifier: Modifier) {
                 }
             },
         ) {
-            itemsIndexed(state.queue, key = { i, s -> "$i-${s.id}" }) { index, song ->
+            itemsIndexed(state.queue, key = { i, _ -> keys[i] }) { index, song ->
                 val current = index == state.currentIndex
                 val movable = index > state.currentIndex
                 val background = when (index) {
@@ -493,12 +518,15 @@ private fun QueuePanel(nav: AppNav, modifier: Modifier) {
                     else -> Color.Transparent
                 }
                 Row(
-                    Modifier.fillMaxWidth().background(background, RoundedCornerShape(8.dp))
+                    (if (motion) Modifier.animateItem() else Modifier).fillMaxWidth().background(background, RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(Modifier.weight(1f).clickable { nav.player.playAt(index) }, verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(nav.repo.imageUrl(song, 120), Modifier.size(40.dp), shape = RoundedCornerShape(5.dp), sizePx = 120)
+                        Box {
+                            Artwork(nav.repo.imageUrl(song, 120), Modifier.size(40.dp), shape = RoundedCornerShape(5.dp), sizePx = 120)
+                            if (motion && current) PlayingMarker(Modifier.matchParentSize().clip(RoundedCornerShape(5.dp)))
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(song.name, color = if (current) MaterialTheme.colorScheme.primary else Color.White,

@@ -47,3 +47,34 @@ expect "a song was played and reported" '(.streams | length) > 0 and (.plays | l
 sleep 2
 shot playing
 expect "every request was signed" '.badSignatures == []'
+
+# A film of how it moves, to be looked at: the tests themselves run with the system's animations off.
+for scale in animator_duration_scale transition_animation_scale window_animation_scale; do adb shell settings put global $scale 1; done
+tap() { adb shell input tap "$1" "$2"; sleep "$3"; }
+adb shell screenrecord --size 720x1560 --bit-rate 8000000 --time-limit 60 /sdcard/motion.mp4 &
+film=$!
+sleep 1.5
+tap 400 1983 2.5   # the bar opens the page
+shot player
+tap 745 1972 3     # 下一首
+tap 335 1972 3     # 上一首
+tap 272 2156 9     # 歌词, long enough for a line or two to pass
+shot lyrics
+tap 808 2156 2     # 播放队列
+shot queue
+tap 808 2156 1.5   # and back to the cover
+tap 540 1972 1.5   # pause
+tap 540 1972 2     # play
+adb shell input swipe 540 700 540 1150 700; sleep 1.5   # let go too soon: it opens again
+adb shell input swipe 540 700 540 1900 500; sleep 1.5   # pulled down into the bar
+tap 405 2222 1.5   # 资料库
+tap 330 290 1.5    # 专辑
+tap 300 600 2      # the first album
+shot album
+adb shell input keyevent 4; sleep 1.5
+kill -INT $film 2>/dev/null || true
+adb shell pkill -INT screenrecord || true
+wait $film || true
+sleep 1
+adb pull /sdcard/motion.mp4 build/e2e-screens/motion.mp4
+expect "every request was still signed" '.badSignatures == []'

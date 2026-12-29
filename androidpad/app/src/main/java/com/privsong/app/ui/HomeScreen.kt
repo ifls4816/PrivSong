@@ -61,6 +61,7 @@ fun HomeScreen(nav: AppNav) {
         value = withContext(Dispatchers.Default) { s.songs.recentlyPlayed(recentIds) }
     }
     val playlists = remember(s.playlists, playlistOrder) { orderedPlaylists(s.playlists, playlistOrder) }
+    val wasLoading = remember { library.isEmpty }
     val recentAlbums = remember(s.recentlyAdded) { s.recentlyAdded.musicAlbums().take(20) }
 
     LaunchedEffect(nav.repo) {
@@ -97,60 +98,62 @@ fun HomeScreen(nav: AppNav) {
             return@Column
         }
 
-        if (recentlyPlayed.isNotEmpty()) {
-            run {
-                SectionHeader("最近播放", action = "查看全部") { nav.push(Route.RecentlyPlayed) }
-                LazyRow(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(recentlyPlayed.take(12), key = { _, song -> song.id }) { index, song ->
-                        Surface(onClick = { nav.player.play(recentlyPlayed, index) }, modifier = Modifier.width(224.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(10.dp)) {
-                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Artwork(nav.repo.imageUrl(song, 120), Modifier.size(44.dp), shape = RoundedCornerShape(6.dp), sizePx = 120)
-                                Column(Modifier.weight(1f)) {
-                                    Text(song.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.fadesIn(wasLoading)) {
+            if (recentlyPlayed.isNotEmpty()) {
+                run {
+                    SectionHeader("最近播放", action = "查看全部") { nav.push(Route.RecentlyPlayed) }
+                    LazyRow(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        itemsIndexed(recentlyPlayed.take(12), key = { _, song -> song.id }) { index, song ->
+                            Surface(onClick = { nav.player.play(recentlyPlayed, index) }, modifier = Modifier.width(224.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(10.dp)) {
+                                Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Artwork(nav.repo.imageUrl(song, 120), Modifier.size(44.dp), shape = RoundedCornerShape(6.dp), sizePx = 120)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(song.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-        if (s.randomSongs.isNotEmpty()) {
-            SectionHeader("每日推荐", action = "全部播放") { nav.player.play(s.randomSongs, 0) }
-            SongShelf(s.randomSongs, nav)
-        }
-        if (recentAlbums.isNotEmpty()) {
-            run {
-                SectionHeader("最近添加", action = "查看全部") { nav.push(Route.Songs("最近添加", s.recentlyAdded)) }
-                LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(recentAlbums, key = { it.id }, contentType = { "card" }) { album ->
-                        MediaCard(album.title, album.artist, nav.repo.imageUrl(album.representativeSong, CARD_IMAGE_PX)) {
-                            nav.push(Route.Album(album.id))
+            if (s.randomSongs.isNotEmpty()) {
+                SectionHeader("每日推荐", action = "全部播放") { nav.player.play(s.randomSongs, 0) }
+                SongShelf(s.randomSongs, nav)
+            }
+            if (recentAlbums.isNotEmpty()) {
+                run {
+                    SectionHeader("最近添加", action = "查看全部") { nav.push(Route.Songs("最近添加", s.recentlyAdded)) }
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(recentAlbums, key = { it.id }, contentType = { "card" }) { album ->
+                            MediaCard(album.title, album.artist, nav.repo.imageUrl(album.representativeSong, CARD_IMAGE_PX)) {
+                                nav.push(Route.Album(album.id))
+                            }
                         }
                     }
                 }
             }
-        }
-        if (playlists.isNotEmpty()) {
-            run {
-                SectionHeader("我的歌单", action = "管理") { nav.push(Route.Playlists) }
-                LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(playlists, key = { it.id }, contentType = { "card" }) { p ->
-                        MediaCard(p.name, p.songCount?.let { "$it 首" }, nav.repo.playlistImageUrl(p, CARD_IMAGE_PX),
-                            placeholderIcon = Icons.AutoMirrored.Rounded.QueueMusic) { nav.push(Route.Playlist(p)) }
+            if (playlists.isNotEmpty()) {
+                run {
+                    SectionHeader("我的歌单", action = "管理") { nav.push(Route.Playlists) }
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(playlists, key = { it.id }, contentType = { "card" }) { p ->
+                            MediaCard(p.name, p.songCount?.let { "$it 首" }, nav.repo.playlistImageUrl(p, CARD_IMAGE_PX),
+                                placeholderIcon = Icons.AutoMirrored.Rounded.QueueMusic) { nav.push(Route.Playlist(p)) }
+                        }
                     }
                 }
             }
-        }
-        if (library.audiobooks.isNotEmpty()) {
-            run {
-                SectionHeader("有声书")
-                LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(library.audiobooks.take(30), key = { it.id }, contentType = { "card" }) { book ->
-                        MediaCard(book.title, book.author, nav.repo.imageUrl(book.representativeEpisode, CARD_IMAGE_PX),
-                            placeholderIcon = Icons.AutoMirrored.Rounded.MenuBook) { nav.push(Route.Audiobook(book.id)) }
+            if (library.audiobooks.isNotEmpty()) {
+                run {
+                    SectionHeader("有声书")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(library.audiobooks.take(30), key = { it.id }, contentType = { "card" }) { book ->
+                            MediaCard(book.title, book.author, nav.repo.imageUrl(book.representativeEpisode, CARD_IMAGE_PX),
+                                placeholderIcon = Icons.AutoMirrored.Rounded.MenuBook) { nav.push(Route.Audiobook(book.id)) }
+                        }
                     }
                 }
             }
@@ -164,7 +167,7 @@ private fun HomeSkeleton() {
     val detail = MaterialTheme.colorScheme.surfaceContainer
     val shape = RoundedCornerShape(6.dp)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp).semantics { contentDescription = "正在加载首页" },
+        Modifier.fillMaxWidth().shimmer().padding(horizontal = 24.dp).semantics { contentDescription = "正在加载首页" },
     ) {
         val columns = (maxWidth.value / 146).toInt().coerceIn(2, 7)
         Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {

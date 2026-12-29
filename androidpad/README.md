@@ -63,6 +63,9 @@ replace — and the release tag is `v<versionName>-<versionCode>`.
 - fnOS Music or Emby sign-in (token kept encrypted with the Android Keystore), library cached on disk per account.
   `MusicSource` stands between the app and the server; `FnosClient` holds all of the fnOS protocol
 - Phones get a bottom tab bar and a player page with the cover, lyrics or queue filling the space
+- Phones move the way the iPhone app does (`ui/Motion.kt`, `ui/PlayerSheet.kt`, `ui/GlidingLyrics.kt`): the player page
+  grows out of the bar and follows the finger back into it, the lyrics glide line by line, songs, pages and lists slide
+  and fade. Tablets, and phones with little memory, keep the plain screens made for the Tmall Genie
 - Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
 - Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书; the gear opens 设置
 - Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书, 我喜欢的; detail pages are two-pane on landscape tablets

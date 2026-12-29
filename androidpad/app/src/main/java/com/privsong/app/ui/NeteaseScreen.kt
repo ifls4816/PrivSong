@@ -1,5 +1,12 @@
 package com.privsong.app.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,7 +83,8 @@ import java.time.ZoneId
 fun NeteaseScreen(nav: AppNav) {
     val signedIn by nav.netease.isSignedIn.collectAsStateWithLifecycle()
     val notice by nav.netease.loginNotice.collectAsStateWithLifecycle()
-    if (signedIn) NeteaseHome(nav) else NeteaseLogin(nav.netease)
+    if (LocalMotion.current) Crossfade(signedIn, animationSpec = tween(300), label = "netease") { if (it) NeteaseHome(nav) else NeteaseLogin(nav.netease) }
+    else if (signedIn) NeteaseHome(nav) else NeteaseLogin(nav.netease)
     notice?.let { message ->
         AlertDialog(
             onDismissRequest = nav.netease::dismissLoginNotice,
@@ -148,7 +156,19 @@ private fun NeteaseHome(nav: AppNav) {
                         FilterChip(selected = selected == source, onClick = { selected = source }, label = { Text(source.title) })
                     }
                 }
-                sourceScroll.SaveableStateProvider(selected.name) {
+                // Towards the chip that was picked.
+                if (LocalMotion.current) AnimatedContent(
+                    selected, Modifier.weight(1f), label = "source",
+                    transitionSpec = {
+                        val way = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(swiftSpring(0.35f)) { way * it / 6 } + fadeIn(tween(200))) togetherWith fadeOut(tween(110))
+                    },
+                ) { source ->
+                    sourceScroll.SaveableStateProvider(source.name) {
+                        SourceList(source, sources[source] ?: NeteaseStore.SourceState(), lists.getValue(source), nav, Modifier.fillMaxSize())
+                    }
+                }
+                else sourceScroll.SaveableStateProvider(selected.name) {
                     SourceList(selected, state, list, nav, Modifier.weight(1f))
                 }
             }

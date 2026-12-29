@@ -1,7 +1,17 @@
 package com.privsong.app.ui
 
 import androidx.activity.compose.BackHandler
+import android.app.Activity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
@@ -15,6 +25,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -34,10 +47,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -57,6 +73,10 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 enum class AppTab(val title: String, val icon: ImageVector) {
     HOME("首页", Icons.Rounded.Home),
@@ -95,17 +115,31 @@ class AppNav(
 
 @Composable
 fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseStore, lyrics: LyricsRepository) {
+    val darkTheme by repo.darkTheme.collectAsStateWithLifecycle()
     val session by repo.session.collectAsStateWithLifecycle()
     val expired by repo.sessionExpired.collectAsStateWithLifecycle()
 
+    val motion = LocalMotion.current
     if (session == null) {
-        SignInScreen(repo)
+        // Behind the system's bars as well, on the phones that draw there.
+        if (motion) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.safeDrawingPadding().fadesIn()) { SignInScreen(repo) }
+        } else SignInScreen(repo)
         return
     }
 
     var tab by rememberSaveable { mutableStateOf(AppTab.HOME) }
     val stacks = remember { AppTab.entries.associateWith { mutableStateListOf<Route>() } }
     var showPlayer by remember { mutableStateOf(false) }
+    val motionScope = rememberCoroutineScope()
+    val sheet = remember { PlayerSheet(motionScope) }
+    // A phone held upright has the page that grows out of the bar; lying down it has the tablets' page.
+    val isUpright = LocalConfiguration.current.let { it.screenWidthDp < PHONE_WIDTH_DP && it.screenHeightDp > it.screenWidthDp }
+    val usesSheet = motion && isUpright
+    LaunchedEffect(usesSheet) {
+        if (usesSheet && showPlayer) { sheet.set(open = true); showPlayer = false }
+        if (!usesSheet && sheet.isShown) { sheet.set(open = false); showPlayer = true }
+    }
     // Each tab's first screen keeps its scroll position and selection while another screen shows.
     val tabStates = rememberSaveableStateHolder()
     val stack = stacks.getValue(tab)
@@ -139,10 +173,16 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
     BackHandler(enabled = !showPlayer && stack.isNotEmpty()) { nav.back() }
     // Android convention: back on another tab's root goes home before it leaves the app.
     BackHandler(enabled = !showPlayer && stack.isEmpty() && tab != AppTab.HOME) { tab = AppTab.HOME }
+    // Worked out apart from this function, which the page's every step would otherwise run again.
+    val sheetCovers by remember(sheet) { derivedStateOf { sheet.progress > 0.5f } }
+    if (motion) SystemBarIcons(dark = !darkTheme && !sheetCovers && !showPlayer)
 
+    val isPlaying = remember(player) { player.state.map { it.isPlaying }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
+    val hasSong by remember(player) { player.state.map { it.current != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     CompositionLocalProvider(
         LocalNeteaseLikes provides NeteaseLikes(likedIds, likeChanges),
         LocalLibraryFavorites provides favorites,
+        LocalIsPlaying provides isPlaying,
     ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= PHONE_WIDTH_DP.dp
@@ -156,7 +196,7 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (wide) {
-                Row(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxSize().then(if (motion) Modifier.safeDrawingPadding() else Modifier)) {
                     NavigationRail(modifier = Modifier.width(88.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                         Spacer(Modifier.height(12.dp))
                         AppTab.entries.forEach { t ->
@@ -175,10 +215,15 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
                     }
                 }
             } else {
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f)) { TabContent(tab, stack.lastOrNull(), nav, tabStates) }
+                Column(Modifier.fillMaxSize().then(if (motion) Modifier.statusBarsPadding().imePadding() else Modifier)) {
+                    Box(Modifier.weight(1f)) {
+                        if (motion) MovingTabContent(tab, stack, nav, tabStates) else TabContent(tab, stack.lastOrNull(), nav, tabStates)
+                    }
                     if (!keyboardVisible) {
-                        MiniPlayer(nav, onOpen = { showPlayer = true })
+                        if (usesSheet) AnimatedVisibility(
+                            hasSong, enter = expandVertically(swiftSpring(0.4f)) + fadeIn(), exit = shrinkVertically(swiftSpring(0.35f)) + fadeOut(),
+                        ) { PhoneMiniPlayer(sheet, nav) }
+                        else MiniPlayer(nav, onOpen = { showPlayer = true })
                         NavigationBar {
                             AppTab.entries.forEach { t ->
                                 NavigationBarItem(selected = t == tab, onClick = { selectTab(t) },
@@ -190,6 +235,11 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
             }
         }
 
+        if (usesSheet && sheet.isShown) PhonePlayerSheet(sheet, nav) { id ->
+            sheet.close()
+            tab = AppTab.LIBRARY
+            stacks.getValue(AppTab.LIBRARY).add(Route.Album(id))
+        }
         AnimatedVisibility(
             visible = showPlayer,
             enter = slideInVertically { it },
@@ -212,6 +262,43 @@ fun AppRoot(repo: LibraryRepository, player: PlayerConnection, netease: NeteaseS
             confirmButton = { TextButton(onClick = { player.stopAndClear(); repo.signOut() }) { Text("重新登录") } },
             dismissButton = { TextButton(onClick = repo::dismissSessionExpired) { Text("稍后") } },
         )
+    }
+}
+
+/** The clock and the icons beside it, in the shade that reads on what's behind them. */
+@Composable
+private fun SystemBarIcons(dark: Boolean) {
+    val view = LocalView.current
+    LaunchedEffect(view, dark) {
+        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(window, view).apply { isAppearanceLightStatusBars = dark; isAppearanceLightNavigationBars = dark }
+    }
+}
+
+/** What a tab shows, and how deep in it that is. */
+private class Place(val tab: AppTab, val depth: Int, val route: Route?) {
+    val key = Triple(tab, depth, System.identityHashCode(route))
+    override fun equals(other: Any?) = other is Place && other.key == key
+    override fun hashCode() = key.hashCode()
+}
+
+/** A page opened comes in over the one it was opened from, which makes way a little, and leaves the way it came. */
+@Composable
+private fun MovingTabContent(tab: AppTab, stack: List<Route>, nav: AppNav, tabStates: SaveableStateHolder) {
+    AnimatedContent(
+        Place(tab, stack.size, stack.lastOrNull()), Modifier.fillMaxSize(), contentKey = { it.key }, label = "page",
+        transitionSpec = {
+            when {
+                initialState.tab != targetState.tab -> fadeIn(tween(200, delayMillis = 60)) togetherWith fadeOut(tween(90))
+                targetState.depth >= initialState.depth ->
+                    slideInHorizontally(swiftSpring(0.4f)) { it } togetherWith slideOutHorizontally(swiftSpring(0.4f)) { -it / 4 } + fadeOut(tween(260))
+                else -> (slideInHorizontally(swiftSpring(0.4f)) { -it / 4 } + fadeIn(tween(200)) togetherWith slideOutHorizontally(swiftSpring(0.4f)) { it })
+                    .apply { targetContentZIndex = -1f }
+            }
+        },
+    ) { place ->
+        // Opaque, since one page moves over another.
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { TabContent(place.tab, place.route, nav, tabStates) }
     }
 }
 
