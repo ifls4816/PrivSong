@@ -197,10 +197,16 @@ final class TVEndToEndTests: XCTestCase {
     /// Moves toward the element from wherever the focus is.
     private func focus(_ element: XCUIElement) {
         XCTAssertTrue(element.waitForExistence(timeout: 20))
-        for _ in 0..<25 {
+        for attempt in 0..<25 {
             if element.hasFocus { return }
             let holder = app.descendants(matching: .any).matching(focused).firstMatch
-            let (from, to) = (holder.exists ? holder.frame : .zero, element.frame)
+            guard holder.exists else {
+                // tvOS 27 sometimes doesn't say what it has moved the focus to until it moves again.
+                remote.press(attempt.isMultiple(of: 2) ? .right : .left)
+                Thread.sleep(forTimeInterval: 0.5)
+                continue
+            }
+            let (from, to) = (holder.frame, element.frame)
             let button: XCUIRemote.Button = to.minY >= from.maxY ? .down : to.maxY <= from.minY ? .up : to.midX > from.midX ? .right : .left
             remote.press(button)
             Thread.sleep(forTimeInterval: 0.5)
