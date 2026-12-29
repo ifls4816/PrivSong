@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -198,6 +199,7 @@ class EndToEndTest {
     @Test fun aWrongPasswordAndAnExpiredLoginAreSaid() {
         fillSignIn(ServerKind.FNOS, "wrong")
         waitForText("用户名或密码错误")
+        screenshot("wrong-password")
         compose.onNode(hasSetTextAction() and hasText("密码")).performTextReplacement("demo-pass")
         pressSignIn()
         waitForLibrary()
@@ -224,12 +226,18 @@ class EndToEndTest {
     /**
      * The button is below the edge while a low screen shows its keyboard. Not with performScrollTo: it asks
      * until the button is there, but the scroll it asked for only starts once the clock goes on, which it doesn't.
+     *
+     * The keyboard comes up in its own time and moves the page, so a press can go where the button just was. One
+     * that's taken takes the cursor out of the password, which Android 8.1 then puts in another field.
      */
     private fun pressSignIn() {
         val button = hasText("登录") and hasClickAction()
-        compose.onNode(hasScrollAction() and hasAnyDescendant(button)).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.onNode(button).performClick()
+        waitUntil("登录 takes the press") {
+            compose.onNode(hasScrollAction() and hasAnyDescendant(button)).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onNode(button).performClick()
+            compose.onAllNodes(hasSetTextAction() and hasText("密码") and isFocused()).fetchSemanticsNodes().isEmpty()
+        }
     }
 
     private fun signIn(kind: ServerKind) {
