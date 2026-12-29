@@ -203,7 +203,7 @@ test.describe('installed', () => {
 test('signs out', async ({ page, server }) => {
   await signedIn(page, server)
   await page.getByRole('link', { name: '设置' }).click()
-  await expect(page.getByText('私音 Web 1.0 (21)')).toBeVisible()
+  await expect(page.getByText('私音 Web 1.1 (22)')).toBeVisible()
   await page.getByRole('button', { name: '断开连接' }).click()
   await page.getByRole('dialog').getByRole('button', { name: '断开连接' }).click()
   await expect(page.getByRole('heading', { name: '连接音乐服务器' })).toBeVisible()

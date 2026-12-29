@@ -31,8 +31,8 @@ a `clean`.
 ## Continuous integration
 
 The Android job of the [combined release](../.github/workflows/release.yml) runs unit tests and
-`assembleRelease`, including `lintVitalRelease`. The APK is included in the combined Actions archive
-and published alongside iOS and Windows on main.
+`assembleRelease`, including `lintVitalRelease`. The APK is a download of its own in Actions,
+and published with the other platforms' packages.
 
 Because the release build is signed with the debug key of whichever machine built it, a CI build and a local
 build carry **different signatures** and cannot replace each other — uninstall before switching between them.
@@ -52,9 +52,9 @@ versionCode.
 
 ## Version
 
-`versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.0` and `21`.
+`versionName` and `versionCode` live in `app/build.gradle.kts`; currently `1.1` and `22`.
 
-Both are kept in step with the iOS `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`, so `1.0 (21)` identifies one
+Both are kept in step with the iOS `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`, so `1.1 (22)` identifies one
 build on either platform. `versionCode` has to go up for every install — the ROM refuses a same-version
 replace — and the release tag is `v<versionName>-<versionCode>`.
 

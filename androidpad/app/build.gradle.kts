@@ -17,11 +17,11 @@ android {
         minSdk = 27
         targetSdk = 34
         // Raise for every install: that ROM's installer refuses a replace at the same versionCode.
-        versionCode = 21
+        versionCode = 22
         // Kept in step with the iOS MARKETING_VERSION (ios/PrivSong.xcodeproj), so "1.0" means the
         // same release on both platforms. The build number is platform-local: versionCode here,
         // CURRENT_PROJECT_VERSION on iOS.
-        versionName = "1.0"
+        versionName = "1.1"
         // The Tmall Genie CC is 32-bit ARM only; keep the one native library Compose ships for it,
         // plus arm64 for ordinary tablets.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }

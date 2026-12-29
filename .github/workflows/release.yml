@@ -21,6 +21,11 @@ on:
       - 'tests/media-server/**'
       - '.github/workflows/release.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Release from this branch
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,9 +48,10 @@ jobs:
         run: ./scripts/check-parity.ps1 -OutputFile $env:GITHUB_OUTPUT
 
   android:
+    name: Android
     needs: version
-    outputs:
-      artifact: ${{ steps.stage.outputs.artifact-id }}
+    env:
+      SUFFIX: ${{ needs.version.outputs.version }}-${{ needs.version.outputs.build }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -84,19 +90,22 @@ jobs:
       - name: Build release APK
         run: ./gradlew --no-daemon assembleRelease
 
-      - name: Stage android
-        id: stage
+      - name: Name the APK
+        run: |
+          mv app/build/outputs/apk/release/app-release.apk "PrivSong-android-$SUFFIX.apk"
+          unzip -tq "PrivSong-android-$SUFFIX.apk"
+
+      - name: Upload the APK
         uses: actions/upload-artifact@v7
         with:
-          name: stage-android
-          path: androidpad/app/build/outputs/apk/release/app-release.apk
+          path: androidpad/PrivSong-android-${{ env.SUFFIX }}.apk
+          archive: false
           if-no-files-found: error
           overwrite: true
-          retention-days: 2
-          compression-level: 0
+          retention-days: 14
 
       - name: Upload test report
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: android-test-report
@@ -106,9 +115,10 @@ jobs:
           retention-days: 7
 
   ios:
+    name: iPhone
     needs: version
-    outputs:
-      artifact: ${{ steps.stage.outputs.artifact-id }}
+    env:
+      SUFFIX: ${{ needs.version.outputs.version }}-${{ needs.version.outputs.build }}
     runs-on: macos-26
     timeout-minutes: 30
 
@@ -150,22 +160,20 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Release-iphoneos/*.app Payload/
-          zip -qry PrivSong-unsigned.ipa Payload
-          ls -lh PrivSong-unsigned.ipa
+          zip -qry "PrivSong-ios-$SUFFIX-unsigned.ipa" Payload
+          unzip -tq "PrivSong-ios-$SUFFIX-unsigned.ipa"
 
-      - name: Stage ios
-        id: stage
+      - name: Upload the IPA
         uses: actions/upload-artifact@v7
         with:
-          name: stage-ios
-          path: ios/PrivSong-unsigned.ipa
+          path: ios/PrivSong-ios-${{ env.SUFFIX }}-unsigned.ipa
+          archive: false
           if-no-files-found: error
           overwrite: true
-          retention-days: 2
-          compression-level: 0
+          retention-days: 14
 
       - name: Upload build log
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
@@ -174,9 +182,10 @@ jobs:
           retention-days: 7
 
   appletv:
+    name: Apple TV
     needs: version
-    outputs:
-      artifact: ${{ steps.stage.outputs.artifact-id }}
+    env:
+      SUFFIX: ${{ needs.version.outputs.version }}-${{ needs.version.outputs.build }}
     # Intel runners are free when the arm64 ones are out of capacity.
     runs-on: macos-26-intel
     timeout-minutes: 45
@@ -211,22 +220,20 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Release-appletvos/PrivSongTV.app Payload/
-          zip -qry PrivSongTV-unsigned.ipa Payload
-          ls -lh PrivSongTV-unsigned.ipa
+          zip -qry "PrivSong-appletv-$SUFFIX-unsigned.ipa" Payload
+          unzip -tq "PrivSong-appletv-$SUFFIX-unsigned.ipa"
 
-      - name: Stage appletv
-        id: stage
+      - name: Upload the IPA
         uses: actions/upload-artifact@v7
         with:
-          name: stage-appletv
-          path: ios/PrivSongTV-unsigned.ipa
+          path: ios/PrivSong-appletv-${{ env.SUFFIX }}-unsigned.ipa
+          archive: false
           if-no-files-found: error
           overwrite: true
-          retention-days: 2
-          compression-level: 0
+          retention-days: 14
 
       - name: Upload build log
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
@@ -235,9 +242,10 @@ jobs:
           retention-days: 7
 
   windows:
+    name: Windows
     needs: version
-    outputs:
-      artifact: ${{ steps.stage.outputs.artifact-id }}
+    env:
+      SUFFIX: ${{ needs.version.outputs.version }}-${{ needs.version.outputs.build }}
     runs-on: windows-2025
     timeout-minutes: 45
 
@@ -278,25 +286,33 @@ jobs:
 
       # Inno Setup 6 comes with the runner image.
       - name: Build and pack
-        run: ./package.ps1
+        run: |
+          ./package.ps1
+          Move-Item dist/PrivSong.exe "dist/PrivSong-windows-$env:SUFFIX-portable.exe"
 
-      - name: Stage windows
-        id: stage
+      - name: Upload the installer
         uses: actions/upload-artifact@v7
         with:
-          name: stage-windows
-          path: |
-            windows/dist/PrivSong.exe
-            windows/dist/PrivSong-windows-*-setup.exe
+          path: windows/dist/PrivSong-windows-${{ env.SUFFIX }}-setup.exe
+          archive: false
           if-no-files-found: error
           overwrite: true
-          retention-days: 2
-          compression-level: 0
+          retention-days: 14
+
+      - name: Upload the portable app
+        uses: actions/upload-artifact@v7
+        with:
+          path: windows/dist/PrivSong-windows-${{ env.SUFFIX }}-portable.exe
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
   web:
+    name: Web
     needs: version
-    outputs:
-      artifact: ${{ steps.stage.outputs.artifact-id }}
+    env:
+      SUFFIX: ${{ needs.version.outputs.version }}-${{ needs.version.outputs.build }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -322,60 +338,24 @@ jobs:
 
       # Runs with Node alone: everything the gateway needs is in dist.
       - name: Pack
-        run: tar -czf ../privsong-web.tar.gz --transform 's,^,privsong-web/,' dist package.json README.md
-
-      - name: Stage web
-        id: stage
-        uses: actions/upload-artifact@v7
-        with:
-          name: stage-web
-          path: privsong-web.tar.gz
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 2
-          compression-level: 0
-
-  bundle:
-    name: Bundle all platforms
-    needs: [version, android, ios, appletv, windows, web]
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      BUILD: ${{ needs.version.outputs.build }}
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: stage-*
-          merge-multiple: true
-          path: staging
-      - name: Verify and name the files
-        shell: bash
         run: |
-          set -euo pipefail
-          mkdir packages
-          suffix="$VERSION-$BUILD"
-          setup="PrivSong-windows-$suffix-setup.exe"
-          mv staging/app-release.apk "packages/PrivSong-android-$suffix.apk"
-          mv staging/PrivSong-unsigned.ipa "packages/PrivSong-ios-$suffix-unsigned.ipa"
-          mv staging/PrivSongTV-unsigned.ipa "packages/PrivSong-appletv-$suffix-unsigned.ipa"
-          mv "staging/$setup" staging/PrivSong.exe packages/
-          mv staging/privsong-web.tar.gz "packages/PrivSong-web-$suffix.tar.gz"
-          for file in packages/*; do test -s "$file"; done
-          tar -tzf packages/*.tar.gz > /dev/null
-          for file in packages/*.ipa packages/*.apk; do unzip -tq "$file"; done
-      - name: Upload one download for all platforms
+          tar -czf "../PrivSong-web-$SUFFIX.tar.gz" --transform 's,^,privsong-web/,' dist package.json README.md
+          tar -tzf "../PrivSong-web-$SUFFIX.tar.gz" > /dev/null
+
+      - name: Upload the archive
         uses: actions/upload-artifact@v7
         with:
-          name: PrivSong-${{ env.VERSION }}-${{ env.BUILD }}
-          path: packages/*
+          path: PrivSong-web-${{ env.SUFFIX }}.tar.gz
+          archive: false
           if-no-files-found: error
           overwrite: true
           retention-days: 14
 
   publish:
-    name: Publish one GitHub Release
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [version, bundle]
+    name: Publish GitHub Release
+    # From main by itself, from another branch when asked to.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || inputs.publish)
+    needs: [version, android, ios, appletv, windows, web]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -383,9 +363,13 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       BUILD: ${{ needs.version.outputs.build }}
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@v7
+      # An APK or an IPA is a ZIP file itself, and is to stay one.
+      - uses: actions/download-artifact@v8
         with:
-          name: PrivSong-${{ env.VERSION }}-${{ env.BUILD }}
+          pattern: PrivSong-*
+          merge-multiple: true
+          skip-decompress: true
           path: packages
       - name: Publish the complete set
         env:
@@ -397,8 +381,12 @@ jobs:
           tag="v$VERSION-$BUILD"
           title="PrivSong $VERSION ($BUILD)"
           files=(packages/*)
+          suffix="$VERSION-$BUILD"
+          for name in "android-$suffix.apk" "ios-$suffix-unsigned.ipa" "appletv-$suffix-unsigned.ipa" \
+            "windows-$suffix-setup.exe" "windows-$suffix-portable.exe" "web-$suffix.tar.gz"; do
+            test -s "packages/PrivSong-$name"
+          done
           test "${#files[@]}" -eq 6
-          for file in "${files[@]}"; do test -s "$file"; done
           # A published tag belongs to one commit. Never mix binaries across commits.
           if gh release view "$tag" --json isDraft,targetCommitish > release.json; then
             if jq -e '.isDraft' release.json >/dev/null; then
@@ -414,32 +402,9 @@ jobs:
               exit 0
             fi
           else
-            cat > notes.md <<EOF
-          各端安装包来自同一次构建，提交 ${GITHUB_SHA:0:7}。
-
-          - Android：APK 使用调试签名，覆盖安装需要签名一致。
-          - iOS、Apple TV：IPA 未签名，安装前需要自行签名。
-          - Windows x64：setup.exe 为安装版，PrivSong.exe 为便携版，均未签名。
-          - Web：解压后用 Node 22 运行 \`npm start\`。
-          EOF
+            # The notes are written for one build. Those of the last one don't go out again.
+            head -n 1 .github/release-notes.md | grep -qF "$VERSION ($BUILD)"
+            { tail -n +3 .github/release-notes.md; printf '\n%s\n' "所有安装包来自同一次构建，提交 ${GITHUB_SHA:0:7}。"; } > notes.md
             gh release create "$tag" "${files[@]}" --draft --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
           fi
           gh release edit "$tag" --draft=false
-
-  cleanup:
-    name: Remove intermediate packages
-    needs: [android, ios, appletv, windows, web, bundle]
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Keep the combined archive and diagnostic reports
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IDS: ${{ needs.android.outputs.artifact }} ${{ needs.ios.outputs.artifact }} ${{ needs.appletv.outputs.artifact }} ${{ needs.windows.outputs.artifact }} ${{ needs.web.outputs.artifact }}
-        run: |
-          for id in $IDS; do
-            [[ "$id" =~ ^[0-9]+$ ]] || exit 1
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-          done

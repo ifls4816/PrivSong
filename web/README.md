@@ -140,4 +140,4 @@ its protocol code against; `../scripts/check-parity.ps1` compares the copies.
 
 ## Version
 
-`version` in `package.json` carries both numbers: `1.0.21` is `1.0 (21)`, the same as on the other platforms.
+`version` in `package.json` carries both numbers: `1.1.22` is `1.1 (22)`, the same as on the other platforms.

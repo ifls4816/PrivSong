@@ -32,16 +32,16 @@ Two workflows live at the repository root.
 - `Regression tests` — runs the test suite on iOS 26 and iOS 27 simulators, and the Apple TV tests on tvOS 26 and 27.
   Both start `../tests/media-server` and really play from it.
 
-The IPA is included in the combined Actions archive and published alongside Android and Windows on main.
+The IPA is a download of its own in Actions, and published with the other platforms' packages.
 The build log and each simulator’s `test-ios-<major>` bundle remain separate diagnostics.
 
 ## Version
 
-`MARKETING_VERSION` (`1.0`) and `CURRENT_PROJECT_VERSION` (`21`) live in `PrivSong.xcodeproj/project.pbxproj`;
+`MARKETING_VERSION` (`1.1`) and `CURRENT_PROJECT_VERSION` (`22`) live in `PrivSong.xcodeproj/project.pbxproj`;
 `Info.plist` reads them as `CFBundleShortVersionString` / `CFBundleVersion`.
 
-Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.0 (21)` identifies one build
-on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.0-21`.
+Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.1 (22)` identifies one build
+on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.1-22`.
 
 ## What's in this version
 

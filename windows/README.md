@@ -34,7 +34,7 @@ cargo test             # unit tests
 
 `package.ps1` leaves two files in `dist\`: `PrivSong.exe`, the whole app in one file, and, when
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`),
-`PrivSong-windows-1.0-21-setup.exe`. The setup puts the same program in a folder of your choice, by default
+`PrivSong-windows-1.1-22-setup.exe`. The setup puts the same program in a folder of your choice, by default
 `C:\Program Files\PrivSong`, and asks for administrator rights to do so.
 
 Neither file is code-signed, so SmartScreen asks once on a new PC: choose 更多信息, then 仍要运行.
@@ -59,12 +59,12 @@ the transcode doesn't play, the original file is tried next.
 ## Continuous integration
 
 The Windows job of the [combined release](../.github/workflows/release.yml) runs Clippy, unit tests and
-`package.ps1`. Both executables go into the combined Actions archive. On main they share the release
-`v<version>-<build>` with Android and iOS.
+`package.ps1`. The installer and the portable executable, named `PrivSong-windows-…-portable.exe` there, are two
+downloads in Actions and share the release `v<version>-<build>` with the other platforms.
 
 ## Version
 
-`version` in `Cargo.toml` carries both numbers: `1.0.21` is `1.0 (21)`. The last number is the build number
+`version` in `Cargo.toml` carries both numbers: `1.1.22` is `1.1 (22)`. The last number is the build number
 shared with iOS and Android, so raise it for every build that gets installed.
 
 ## Keyboard

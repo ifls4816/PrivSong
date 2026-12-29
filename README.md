@@ -35,23 +35,23 @@ to check version alignment and the shared cloud login and fnOS protocol cases. T
 
 ## Version
 
-All platforms carry the same pair of numbers — **1.0 (21)** — so a version means the same thing on each of
+All platforms carry the same pair of numbers — **1.1 (22)** — so a version means the same thing on each of
 them.
 
 | | Marketing version | Build number |
 |---|---|---|
 | iOS | `MARKETING_VERSION` in `ios/PrivSong.xcodeproj/project.pbxproj` | `CURRENT_PROJECT_VERSION` |
 | Android | `versionName` in `androidpad/app/build.gradle.kts` | `versionCode` |
-| Windows | first two numbers of `version` in `windows/Cargo.toml` | the last number: `1.0.21` is 1.0 (21) |
+| Windows | first two numbers of `version` in `windows/Cargo.toml` | the last number: `1.1.22` is 1.1 (22) |
 | Web | first two numbers of `version` in `web/package.json` | the last number |
 
 The pairs move together: bump the marketing version for a feature release, and bump the build number for
 every build you actually install. The build number is shared rather than tracked per platform because it only
 ever goes up anyway — the Tmall Genie CC refuses to replace an install at the same `versionCode` — and a
-shared number keeps `1.0 (21)` identifying one build instead of one per platform. The Apple TV app takes both fields from the
+shared number keeps `1.1 (22)` identifying one build instead of one per platform. The Apple TV app takes both fields from the
 same Xcode project.
 
-One tag identifies all platforms, for example `v1.0-21`.
+One tag identifies all platforms, for example `v1.1-22`.
 
 ## Run
 
@@ -65,27 +65,29 @@ One tag identifies all platforms, for example `v1.0-21`.
   Build Tools are required.
 - **Web** — `cd web && npm ci && npm run build && npm start`, or the Docker image. Node 22 is required.
 
-## Combined release
+## Release
 
 [PrivSong · 全端打包](.github/workflows/release.yml) checks version alignment, then builds every app
 in parallel from the same commit. Changes to any app, the shared checks or this workflow
 trigger the build. You can also choose **Run workflow** in Actions.
 
-Download the combined `PrivSong-<version>-<build>` archive from Actions (14 days), or pick individual files
-from the same GitHub Release.
+Each platform's package is a download of its own, on the run's page in Actions (14 days) and in the GitHub
+Release. None is wrapped in another archive.
 
 | File | Installation |
 |---|---|
-| `PrivSong-android-1.0-21.apk` | Android phones and tablets, debug signature |
-| `PrivSong-ios-1.0-21-unsigned.ipa` | iPhone and iPad, sign before installing |
-| `PrivSong-appletv-1.0-21-unsigned.ipa` | Apple TV, sign before installing |
-| `PrivSong-web-1.0-21.tar.gz` | Web client, unpack and run with Node 22 or build the Docker image |
-| `PrivSong-windows-1.0-21-setup.exe` | Windows x64 installer |
-| `PrivSong.exe` | Portable Windows x64 app |
+| `PrivSong-android-1.1-22.apk` | Android phones and tablets, debug signature |
+| `PrivSong-ios-1.1-22-unsigned.ipa` | iPhone and iPad, sign before installing |
+| `PrivSong-appletv-1.1-22-unsigned.ipa` | Apple TV, sign before installing |
+| `PrivSong-web-1.1-22.tar.gz` | Web client, unpack and run with Node 22 or build the Docker image |
+| `PrivSong-windows-1.1-22-setup.exe` | Windows x64 installer |
+| `PrivSong-windows-1.1-22-portable.exe` | Portable Windows x64 app |
 
-Only main publishes. A missing package blocks publication. Rerunning the same commit can replace its
-assets. A different commit needs a new build number to publish. Pull requests and other branches only
-produce Actions artifacts. iOS simulator regression tests run independently of packaging.
+A push to main publishes. Another branch does when **Run workflow** is given `publish`. What a release says
+is written in [.github/release-notes.md](.github/release-notes.md), whose first line names the version it is for.
+A missing package blocks publication. Rerunning the same commit can replace its assets. A different commit needs a
+new build number to publish. Pull requests and other branches only produce Actions artifacts. iOS simulator
+regression tests run independently of packaging.
 
 ## Server addresses
 
