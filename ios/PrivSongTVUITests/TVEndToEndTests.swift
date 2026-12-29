@@ -44,8 +44,7 @@ final class TVEndToEndTests: XCTestCase {
         wait("the song goes on") { elapsed.label != paused }
 
         // Back to the page it was started from.
-        remote.press(.menu)
-        wait("the player closes") { !elapsed.exists || !elapsed.isHittable }
+        closePlayer()
 
         // Every part of the library is behind a tile on the first page.
         for (page, content) in [
@@ -119,12 +118,7 @@ final class TVEndToEndTests: XCTestCase {
         remote.press(.up)
         Thread.sleep(forTimeInterval: 1.5)
         keep("lyrics-focused")
-        remote.press(.menu)
-        // tvOS shows what's playing in a corner when the song changes, and the first press may go to that.
-        let deadline = Date().addingTimeInterval(6)
-        while elapsed.exists, elapsed.isHittable, Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
-        if elapsed.exists, elapsed.isHittable { remote.press(.menu) }
-        wait("the player closes") { !elapsed.exists || !elapsed.isHittable }
+        closePlayer()
         Thread.sleep(forTimeInterval: 1.5)
         keep("album-playing")
     }
@@ -209,6 +203,18 @@ final class TVEndToEndTests: XCTestCase {
         wait("the library has the focus") {
             !self.app.secureTextFields.firstMatch.exists && self.app.descendants(matching: .any).matching(self.focused).firstMatch.exists
         }
+    }
+
+    /// tvOS 27 shows what's playing in a corner for some seconds, and while it does the back button goes to
+    /// that first. A second press has to close the player.
+    private func closePlayer() {
+        let elapsed = app.staticTexts["elapsed"]
+        let isClosed = { !elapsed.exists || !elapsed.isHittable }
+        remote.press(.menu)
+        let deadline = Date().addingTimeInterval(6)
+        while !isClosed(), Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+        if !isClosed() { remote.press(.menu) }
+        wait("the player closes", until: isClosed)
     }
 
     /// In the order of the tab bar.
