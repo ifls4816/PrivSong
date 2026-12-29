@@ -71,6 +71,7 @@ jobs:
           # To a file: node makes a pipe it writes to non-blocking, which tee below, sharing it, fails on.
           node ../tests/media-server/server.mjs --port 5666 > media-server.log 2>&1 &
           export TEST_RUNNER_PRIVSONG_TEST_SERVER=http://127.0.0.1:5666
+          export TEST_RUNNER_PRIVSONG_SCREENSHOTS="$PWD/screens"
           xcodebuild test \
             -project PrivSong.xcodeproj \
             -scheme PrivSong \
@@ -87,6 +88,7 @@ jobs:
           path: |
             ios/test.log
             ios/media-server.log
+            ios/screens
             ios/PrivSongTests.xcresult
           if-no-files-found: ignore
           retention-days: 7

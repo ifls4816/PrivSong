@@ -53,7 +53,8 @@ on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.0-21`.
 - Mini player and full now playing screen
 - Search across the library
 - 云音乐 QR sign-in, daily recommendations, personal radar, likes, and login recovery
-- Playlist editing, audiobook resume, synced lyrics, sleep timer and network-specific quality
+- Playlist editing, 加入歌单 from a song's menu or the player, audiobook resume, synced lyrics, sleep timer and
+  network-specific quality
 - Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
 
 On Apple TV there are five tabs. 正在播放 is a full-screen player with synced lyrics, the queue, a sleep timer and a

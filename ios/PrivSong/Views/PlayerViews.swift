@@ -202,6 +202,9 @@ struct NowPlayingView: View {
     // a sleep timer running out stays silent.
     @State private var favoriteFeedbackTrigger = 0
     @State private var sleepTimerFeedbackTrigger = 0
+    @State private var playlistFeedbackTrigger = 0
+    /// The song the 加入歌单 sheet is open for: the one playing when it was opened.
+    @State private var songForPlaylist: AudioItem?
     /// The song whose cover was last shown, to tell a change of song from the page opening.
     @State private var artworkSongID: String?
     /// A new song's cover, held at its paused size until the song is playing.
@@ -279,7 +282,13 @@ struct NowPlayingView: View {
             }
             .sensoryFeedback(.impact(weight: .light), trigger: favoriteFeedbackTrigger)
             .sensoryFeedback(.selection, trigger: sleepTimerFeedbackTrigger)
+            .sensoryFeedback(.success, trigger: playlistFeedbackTrigger)
             .sensoryFeedback(.impact(weight: .light), trigger: transportFeedbackTrigger)
+            .sheet(item: $songForPlaylist) { song in
+                AddToPlaylistSheet(song: song) { playlistFeedbackTrigger += 1 }
+                    .presentationDetents([.medium, .large])
+                    .environment(store)
+            }
             .task(id: song.id) {
                 await settleArtwork(for: song.id)
             }
@@ -967,10 +976,19 @@ struct NowPlayingView: View {
         .accessibilityLabel(isFavorite ? "取消喜欢" : "喜欢")
     }
 
-    /// 前往专辑 and 前往艺术家, which the title and artist also open.
+    /// 加入歌单, then 前往专辑 and 前往艺术家, which the title and artist also open.
     private func moreMenu(_ song: AudioItem) -> some View {
         let hasAlbum = song.album?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         return Menu {
+            Button {
+                songForPlaylist = song
+            } label: {
+                Label("加入歌单", systemImage: "music.note.list")
+            }
+            .disabled(!song.canJoinPlaylists)
+
+            Divider()
+
             Button {
                 if onOpenAlbum(song) { dismissPlayer() }
             } label: {

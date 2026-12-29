@@ -69,6 +69,8 @@ protocol MusicSource: Sendable {
     func fetchPlaylistSongs(playlistId: String, session: ServerSession) async throws -> [AudioItem]
     func createPlaylist(name: String, songs: [AudioItem], resumingId: String?, session: ServerSession) async throws -> MusicPlaylist
     func replacePlaylistSongs(playlistId: String, songs: [AudioItem], session: ServerSession) async throws
+    /// Adds to what's in the playlist, touching none of it.
+    func addPlaylistSongs(playlistId: String, songs: [AudioItem], session: ServerSession) async throws
     func renamePlaylist(playlistId: String, name: String, session: ServerSession) async throws
     func deletePlaylist(playlistId: String, session: ServerSession) async throws
 
@@ -188,6 +190,10 @@ struct MusicClient: MusicSource {
 
     func replacePlaylistSongs(playlistId: String, songs: [AudioItem], session: ServerSession) async throws {
         try await source(session).replacePlaylistSongs(playlistId: playlistId, songs: songs, session: session)
+    }
+
+    func addPlaylistSongs(playlistId: String, songs: [AudioItem], session: ServerSession) async throws {
+        try await source(session).addPlaylistSongs(playlistId: playlistId, songs: songs, session: session)
     }
 
     func renamePlaylist(playlistId: String, name: String, session: ServerSession) async throws {

@@ -405,6 +405,13 @@ struct EmbyClient: Sendable {
         }
     }
 
+    func addPlaylistSongs(playlistId: String, songs: [AudioItem], session embySession: ServerSession) async throws {
+        // Not into a playlist that is being replaced: it is empty for a moment, and checked afterwards.
+        try await PlaylistReplacementGate.shared.run(key: "\(embySession.account.id)/\(playlistId)") {
+            try await addPlaylistItems(playlistId: playlistId, itemIds: songs.map(\.id), session: embySession)
+        }
+    }
+
     private func restorePlaylist(playlistId: String, originalIds: [String], session: ServerSession) async -> Bool {
         do {
             let current = try await fetchPlaylistEntries(playlistId: playlistId, session: session)

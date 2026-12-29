@@ -435,6 +435,202 @@ struct PlaylistNameLimitNote: View {
     }
 }
 
+extension AudioItem {
+    /// Playlists hold the library's songs: not NetEase's, and not the chapters of an audiobook.
+    var canJoinPlaylists: Bool { netease == nil && !isAudiobookAudio && isMissing != true }
+}
+
+/// The playlists a song can go to, opened from its menu. Tapping one adds the song and closes the sheet.
+struct AddToPlaylistSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppStore.self) private var store
+    let song: AudioItem
+    /// Called once a playlist has the song, as the sheet closes.
+    let onAdded: () -> Void
+
+    @State private var addingPlaylistId: String?
+    @State private var addedPlaylistId: String?
+    /// Playlists tapped that turned out to have the song already.
+    @State private var playlistIdsWithSong: Set<String> = []
+    @State private var errorMessage: String?
+
+    private var isBusy: Bool { addingPlaylistId != nil || addedPlaylistId != nil }
+
+    var body: some View {
+        let playlists = store.orderedPlaylists.filter(\.isServerEditable)
+        NavigationStack {
+            List {
+                Section {
+                    SongRowContent(
+                        song: song, imageURL: store.imageURL(for: song, size: ArtworkPixelSize.thumbnail), includesRowPadding: false
+                    )
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage).foregroundStyle(.red)
+                    }
+                }
+
+                Section {
+                    NavigationLink {
+                        NewPlaylistPage(song: song) {
+                            onAdded()
+                            dismiss()
+                        }
+                    } label: {
+                        Label("新建歌单", systemImage: "plus")
+                    }
+                    .disabled(isBusy)
+                }
+
+                Section("我的歌单") {
+                    if playlists.isEmpty {
+                        Text("还没有歌单").foregroundStyle(.secondary)
+                    }
+                    ForEach(playlists) { playlist in
+                        row(playlist)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 14))
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in ArtworkTitleRowLayout.separatorInset }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("加入歌单")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .cancel) {
+                        dismiss()
+                    }
+                    .disabled(isBusy)
+                }
+            }
+            .interactiveDismissDisabled(isBusy)
+        }
+    }
+
+    private func row(_ playlist: MusicPlaylist) -> some View {
+        let covers = playlist.songs.prefix(PlaylistArtworkGrid.tileCount)
+            .compactMap { store.imageURL(for: $0, size: ArtworkPixelSize.thumbnail) }
+        return Button {
+            Task { await add(to: playlist) }
+        } label: {
+            HStack(spacing: 0) {
+                ArtworkTitleRow(
+                    title: playlist.name,
+                    subtitle: "\(playlist.displaySongCount) 首歌曲",
+                    detail: playlistIdsWithSong.contains(playlist.id) ? "已经有这首歌了" : nil,
+                    showsChevron: false
+                ) {
+                    PlaylistArtworkGrid(artworkURLs: covers)
+                }
+                if addingPlaylistId == playlist.id {
+                    ProgressView()
+                } else if addedPlaylistId == playlist.id {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.musicRed)
+                        .accessibilityLabel("已加入")
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+    }
+
+    private func add(to playlist: MusicPlaylist) async {
+        guard !isBusy else { return }
+        addingPlaylistId = playlist.id
+        errorMessage = nil
+        do {
+            let isNew = try await store.addToPlaylist(song, playlistId: playlist.id)
+            addingPlaylistId = nil
+            guard isNew else {
+                playlistIdsWithSong.insert(playlist.id)
+                return
+            }
+            addedPlaylistId = playlist.id
+            onAdded()
+            // Long enough for the checkmark to be seen.
+            try? await Task.sleep(for: .milliseconds(500))
+            dismiss()
+        } catch {
+            addingPlaylistId = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+/// Names a playlist and creates it with one song in it.
+private struct NewPlaylistPage: View {
+    @Environment(AppStore.self) private var store
+    let song: AudioItem
+    let onCreated: () -> Void
+
+    @State private var name = ""
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @FocusState private var isNaming: Bool
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var canSave: Bool {
+        !trimmedName.isEmpty && !isSaving && trimmedName.unicodeScalars.count <= store.playlistNameLimit
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("歌单名称", text: $name)
+                    .textInputAutocapitalization(.never)
+                    .focused($isNaming)
+                    .submitLabel(.done)
+                    .onSubmit { Task { await save() } }
+            } footer: {
+                PlaylistNameLimitNote(name: trimmedName)
+            }
+
+            if let errorMessage {
+                Section {
+                    Text(errorMessage).foregroundStyle(.red)
+                }
+            }
+        }
+        .navigationTitle("新建歌单")
+        .toolbarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(isSaving)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if isSaving {
+                    ProgressView()
+                } else {
+                    Button(role: .confirm) {
+                        Task { await save() }
+                    }
+                    .disabled(!canSave)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isSaving)
+        .onAppear { isNaming = true }
+    }
+
+    private func save() async {
+        guard canSave else { return }
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+        do {
+            _ = try await store.createRealtimePlaylist(name: trimmedName, songs: [song])
+            onCreated()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
 private struct RealtimePlaylistWriterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppStore.self) private var store

@@ -1386,6 +1386,77 @@ final class StoreStateTests: XCTestCase {
     }
 
     @MainActor
+    func testASongJoinsAPlaylistAndLeavesTheRestOfItAlone() async throws {
+        // One song listed twice, and more than the covers the store starts with.
+        let listed = ["s1", "s2", "s1", "s3", "s4", "s5"]
+        let server = MockLibraryServer(
+            songs: (1...7).map { "s\($0)" },
+            playlists: [.init(id: "p1", name: "Mix", songs: listed), .init(id: "p2", name: "Other", songs: ["s1"])]
+        )
+        let environment = try StoreTestEnvironment(server: server)
+        defer { environment.tearDown() }
+        let store = await environment.signIn(testSession())
+        // Changed by another device since.
+        server.update { $0.playlists[0].songs.append("s6") }
+
+        let song = try testSong("s7")
+        let isAdded = try await store.addToPlaylist(song, playlistId: "p1")
+        XCTAssertTrue(isAdded)
+        XCTAssertEqual(server.playlists[0].songs, listed + ["s6", "s7"])
+        XCTAssertEqual(server.playlists[1].songs, ["s1"])
+        let playlist = try XCTUnwrap(store.playlists.first { $0.id == "p1" })
+        XCTAssertEqual(playlist.songs.map(\.id), listed + ["s6", "s7"])
+        XCTAssertEqual(playlist.songCount, 8)
+        XCTAssertEqual(playlist.name, "Mix")
+
+        let isAddedAgain = try await store.addToPlaylist(song, playlistId: "p1")
+        XCTAssertFalse(isAddedAgain)
+        XCTAssertEqual(server.playlists[0].songs, listed + ["s6", "s7"])
+
+        // A server that says yes and does nothing isn't believed.
+        server.update { $0.ignoresPlaylistAdditions = true }
+        do {
+            _ = try await store.addToPlaylist(song, playlistId: "p2")
+            XCTFail("Not added")
+        } catch ServerError.rejected {}
+        XCTAssertEqual(store.playlists.first { $0.id == "p2" }?.songCount, 1)
+    }
+
+    @MainActor
+    func testOnlyTheLibrarysSongsCanJoinPlaylists() throws {
+        XCTAssertTrue(try testSong("s1").canJoinPlaylists)
+        XCTAssertFalse(try decodedItem(["Id": "e1", "Name": "第1章", "Type": "AudioBook"]).canJoinPlaylists)
+        XCTAssertFalse(try decodedItem(["Id": "s2", "Name": "s2", "Type": "Audio", "PrivSongMissing": true]).canJoinPlaylists)
+    }
+
+    /// Not a check but a look: the sheet as it's drawn, into PRIVSONG_SCREENSHOTS when that is set.
+    @MainActor
+    func testTheAddToPlaylistSheetIsDrawn() async throws {
+        let server = MockLibraryServer(songs: ["s1", "s2", "s3"], playlists: [
+            .init(id: "p1", name: "通勤", songs: ["s1", "s2"]), .init(id: "p2", name: "安静", songs: ["s3"])
+        ])
+        let environment = try StoreTestEnvironment(server: server)
+        defer { environment.tearDown() }
+        let store = await environment.signIn(testSession())
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let song = try XCTUnwrap(store.songs.first)
+        window.rootViewController = UIHostingController(rootView: AddToPlaylistSheet(song: song) {}.environment(store))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(2))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let png = try XCTUnwrap(image.pngData())
+        if let folder = ProcessInfo.processInfo.environment["PRIVSONG_SCREENSHOTS"] {
+            let url = URL(fileURLWithPath: folder, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try png.write(to: url.appendingPathComponent("add-to-playlist.png"))
+        }
+    }
+
+    @MainActor
     func testFailedRefreshIsTriedAgainOnReturningToTheApp() async throws {
         let server = MockLibraryServer(songs: ["s1", "s2"])
         server.update { $0.failsSongList = true }
@@ -1989,6 +2060,8 @@ private final class MockLibraryServer: Sendable {
         var failsFavoriteChanges = false
         /// The full song list fails; the home page's samples still load.
         var failsSongList = false
+        /// Songs added to a playlist are answered with 200 and left out, as Emby does without permission.
+        var ignoresPlaylistAdditions = false
         /// Requests for a playlist's songs, its covers included.
         var playlistItemRequests = 0
     }
@@ -2003,6 +2076,10 @@ private final class MockLibraryServer: Sendable {
 
     var favorites: [String] {
         state.withLock { $0.favorites }
+    }
+
+    var playlists: [Playlist] {
+        state.withLock { $0.playlists }
     }
 
     var playlistItemRequests: Int {
@@ -2046,6 +2123,14 @@ private final class MockLibraryServer: Sendable {
             }
             if path.contains("/Playlists/"), path.hasSuffix("/Items") {
                 let playlistId = url.deletingLastPathComponent().lastPathComponent
+                if method == "POST" {
+                    let added = (queryValue("Ids", in: url) ?? "").components(separatedBy: ",")
+                    if !state.ignoresPlaylistAdditions, let index = state.playlists.firstIndex(where: { $0.id == playlistId }) {
+                        state.playlists[index].songs += added
+                    }
+                    return .json(200, [:])
+                }
+                if method == "DELETE" { return .json(500, [:]) }
                 let songs = state.playlists.first { $0.id == playlistId }?.songs ?? []
                 state.playlistItemRequests += 1
                 let limit = queryValue("Limit", in: url).flatMap { Int($0) } ?? songs.count

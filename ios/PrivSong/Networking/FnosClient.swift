@@ -496,6 +496,10 @@ struct FnosClient: MusicSource {
         guard Set(after) == seen else { throw ServerError.playlistContentsMismatch }
     }
 
+    func addPlaylistSongs(playlistId: String, songs: [AudioItem], session: ServerSession) async throws {
+        try await changeTracks("playlist/add-track", playlistId, songs.map(\.id), session: session)
+    }
+
     private func changeTracks(_ path: String, _ playlistId: String, _ ids: [String], session: ServerSession) async throws {
         for start in stride(from: 0, to: ids.count, by: 200) {
             let chunk = Array(ids[start..<min(start + 200, ids.count)])

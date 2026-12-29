@@ -91,6 +91,14 @@ private struct SongRowMenu: View {
             Label("加入队列末尾", systemImage: "text.badge.plus")
         }
 
+        if song.canJoinPlaylists {
+            Button {
+                actions.songForPlaylist = song
+            } label: {
+                Label("加入歌单", systemImage: "music.note.list")
+            }
+        }
+
         let isFavorite = store.isFavorite(song)
         Button {
             store.toggleFavorite(song)
@@ -112,8 +120,8 @@ private struct SongRowMenu: View {
     }
 }
 
-/// What a song row's menu leaves behind once the menu has closed: the delete dialog, its error
-/// alert and the haptics of the menu's actions. A list keeps one for all its rows and shows them
+/// What a song row's menu leaves behind once the menu has closed: the 加入歌单 sheet, the delete
+/// dialog, its error alert and the haptics of the menu's actions. A list keeps one for all its rows and shows them
 /// with `songRowActions(_:)`, rather than each row carrying a dialog, an alert and three haptics
 /// of its own.
 @MainActor
@@ -124,6 +132,8 @@ final class SongRowActions {
     private(set) var songPendingDelete: AudioItem?
     var isConfirmingDelete = false
     var deleteErrorMessage: String?
+    /// The song the 加入歌单 sheet is open for.
+    var songForPlaylist: AudioItem?
     /// Bumped by the menu's actions, to play their haptics once the menu has closed.
     private(set) var queuedCount = 0
     private(set) var favoriteToggleCount = 0
@@ -143,8 +153,8 @@ final class SongRowActions {
 }
 
 extension View {
-    /// The delete dialog, its error alert and the haptics behind the menus of the rows sharing
-    /// `actions`. Applied once to the list that holds them.
+    /// The 加入歌单 sheet, the delete dialog, its error alert and the haptics behind the menus of the
+    /// rows sharing `actions`. Applied once to the list that holds them.
     func songRowActions(_ actions: SongRowActions) -> some View {
         modifier(SongRowActionsPresenter(actions: actions))
     }
@@ -169,6 +179,11 @@ private struct SongRowActionsPresenter: ViewModifier {
             .sensoryFeedback(.success, trigger: actions.queuedCount)
             .sensoryFeedback(.impact(weight: .light), trigger: actions.favoriteToggleCount)
             .sensoryFeedback(.error, trigger: actions.deleteErrorMessage) { _, message in message != nil }
+            .sheet(item: $actions.songForPlaylist) { song in
+                AddToPlaylistSheet(song: song) { actions.didQueue() }
+                    .presentationDetents([.medium, .large])
+                    .environment(store)
+            }
             // A centred alert: the confirmation dialog rose from the bottom of the card.
             .alert(
                 "删除「\(actions.songPendingDelete?.name ?? "")」？",

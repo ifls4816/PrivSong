@@ -1234,6 +1234,39 @@ final class AppStore {
         }
     }
 
+    /// Adds a song to a playlist, leaving the rest of it alone. False when the playlist has it already.
+    func addToPlaylist(_ song: AudioItem, playlistId: String) async throws -> Bool {
+        guard let session else { throw ServerError.invalidResponse }
+        let generation = sessionGeneration
+        do {
+            // What the server has now: another device may have changed it since it was last loaded.
+            let before = try await client.fetchPlaylistSongs(playlistId: playlistId, session: session)
+            try checkSession(generation)
+            guard !before.contains(where: { $0.id == song.id }) else { return false }
+            try await client.addPlaylistSongs(playlistId: playlistId, songs: [song], session: session)
+            try checkSession(generation)
+            // The server may answer 2xx without adding it. Not being able to look isn't a failure to add.
+            let after = try? await client.fetchPlaylistSongs(playlistId: playlistId, session: session)
+            try checkSession(generation)
+            guard after?.contains(where: { $0.id == song.id }) != false else {
+                throw ServerError.rejected("服务器没有把这首歌加进歌单，请检查当前用户能否修改它。")
+            }
+            let songs = after ?? before + [song]
+            playlistRevision += 1
+            if let index = playlists.firstIndex(where: { $0.id == playlistId }) {
+                playlists[index] = MusicPlaylist(
+                    id: playlistId, name: playlists[index].name, description: "\(songs.count) 首歌曲",
+                    songs: songs, songCount: songs.count
+                )
+                saveLibrarySnapshot()
+            }
+            return true
+        } catch {
+            if sessionGeneration == generation { noteIfUnauthorized(error, session: session) }
+            throw error
+        }
+    }
+
     func deletePlaylist(playlistId: String) async throws {
         guard let session else { throw ServerError.invalidResponse }
         let generation = sessionGeneration
