@@ -235,10 +235,12 @@ fn playlist(entry: &Value) -> Option<MusicPlaylist> {
 }
 
 /// The lyrics marked as preferred, else the first there are, moved by their offset: a positive one
-/// makes them come earlier.
+/// makes them come earlier. Entries with nothing in them don't count.
 fn chosen_lyrics(data: &Value) -> Vec<LyricLine> {
     let preferred = text(&data["preferred"]);
-    let chosen = list(data).iter().find(|lyrics| preferred.is_some() && text(&lyrics["guid"]) == preferred).or(list(data).first());
+    let written: Vec<&Value> =
+        list(data).iter().filter(|lyrics| lyrics["content"].as_str().is_some_and(|content| !content.trim().is_empty())).collect();
+    let chosen = written.iter().find(|lyrics| preferred.is_some() && text(&lyrics["guid"]) == preferred).or(written.first());
     let Some(lyrics) = chosen else { return Vec::new() };
     let offset = number(&lyrics["offset"]).unwrap_or(0);
     let mut lines = lrc::parse(lyrics["content"].as_str().unwrap_or_default());
@@ -821,12 +823,13 @@ mod tests {
     fn preferred_lyrics_come_by_their_offset() {
         let lyrics = |preferred: Value| {
             chosen_lyrics(&json!({ "preferred": preferred, "list": [
+                { "guid": "blank", "content": " \n", "isLRC": true, "offset": 0 },
                 { "guid": "other", "content": "别的歌词", "isLRC": false, "offset": 0 },
                 { "guid": "own", "content": "[00:00.20]一\n[00:05.00]二", "isLRC": true, "offset": 500 },
             ] }))
         };
         assert_eq!(lyrics(json!("own")).iter().map(|line| line.time_ms).collect::<Vec<_>>(), [Some(0), Some(4_500)]);
-        for preferred in [Value::Null, json!("gone")] {
+        for preferred in [Value::Null, json!("gone"), json!("blank")] {
             assert_eq!(lyrics(preferred), [LyricLine { time_ms: None, text: "别的歌词".into() }]);
         }
         assert!(chosen_lyrics(&json!({ "list": [], "preferred": "" })).is_empty() && chosen_lyrics(&Value::Null).is_empty());

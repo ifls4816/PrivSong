@@ -8,6 +8,7 @@ on:
       - 'web/**'
       - 'scripts/**'
       - 'tests/fixtures/**'
+      - 'tests/media-server/**'
       - '.github/workflows/release.yml'
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - 'web/**'
       - 'scripts/**'
       - 'tests/fixtures/**'
+      - 'tests/media-server/**'
       - '.github/workflows/release.yml'
   workflow_dispatch:
 
