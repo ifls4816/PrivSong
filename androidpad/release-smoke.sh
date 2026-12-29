@@ -31,7 +31,20 @@ adb shell am start -W -n com.privsong.app/.MainActivity
 sleep 5
 # Tab goes past the two kinds of server to the address.
 adb shell input keyevent 61 61 61
-adb shell input text "http://10.0.2.2:5666"
+# On a slow emulator the keyboard still comes up while the first letters arrive, and they change places.
+for _ in $(seq 20); do
+  if adb shell dumpsys input_method | grep 'mInputShown=true' > /dev/null; then break; fi
+  sleep 1
+done
+address=http://10.0.2.2:5666
+for try in 1 2 3; do
+  sleep 1
+  adb shell input text "$address"
+  adb shell uiautomator dump /sdcard/page.xml > /dev/null || true
+  if adb shell cat /sdcard/page.xml | grep -F "\"$address\"" > /dev/null || [ $try = 3 ]; then break; fi
+  echo "release: the address came out wrong, once more"
+  adb shell input keyevent 123 $(printf '67 %.0s' $(seq 40))
+done
 adb shell input keyevent 61
 adb shell input text "demo"
 adb shell input keyevent 61

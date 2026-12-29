@@ -2,10 +2,13 @@ package com.privsong.app
 
 import android.graphics.Bitmap
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -14,7 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -35,6 +38,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.io.File
 import java.net.URL
@@ -51,6 +55,31 @@ class EndToEndTest {
      * woken: signing in then changed the page from a network thread now and then, and the app ended with the test.
      */
     @get:Rule val compose = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
+
+    /**
+     * A test that never comes back would only end with the whole job, and take the log with it. So this says
+     * where everything stands and ends the run.
+     */
+    @get:Rule(order = -1) val watchdog = object : ExternalResource() {
+        private var thread: Thread? = null
+
+        override fun before() {
+            thread = Thread {
+                try {
+                    Thread.sleep(240_000)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                for ((other, stack) in Thread.getAllStackTraces()) {
+                    Log.e("EndToEndTest", "Stuck: ${other.name} (${other.state})\n" + stack.take(60).joinToString("\n") { "    at $it" })
+                }
+                Thread.sleep(1_000)
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }.apply { isDaemon = true; start() }
+        }
+
+        override fun after() { thread?.interrupt() }
+    }
 
     private val server = InstrumentationRegistry.getArguments().getString("server") ?: "http://10.0.2.2:5666"
     private val app get() = PrivSongApp.instance
@@ -170,7 +199,7 @@ class EndToEndTest {
         fillSignIn(ServerKind.FNOS, "wrong")
         waitForText("用户名或密码错误")
         compose.onNode(hasSetTextAction() and hasText("密码")).performTextReplacement("demo-pass")
-        compose.onNode(hasText("登录") and hasClickAction()).performScrollTo().performClick()
+        pressSignIn()
         waitForLibrary()
         URL("$server/__mock__/expire").readText()
         // Asked for again until it's taken: the first refresh may still be writing its snapshot.
@@ -189,7 +218,18 @@ class EndToEndTest {
         compose.onNode(hasSetTextAction() and hasText("用户")).performTextReplacement("demo")
         compose.onNode(hasSetTextAction() and hasText("密码")).performTextInput(password)
         if (kind == ServerKind.FNOS) screenshot("sign-in")
-        compose.onNode(hasText("登录") and hasClickAction()).performScrollTo().performClick()
+        pressSignIn()
+    }
+
+    /**
+     * The button is below the edge while a low screen shows its keyboard. Not with performScrollTo: it asks
+     * until the button is there, but the scroll it asked for only starts once the clock goes on, which it doesn't.
+     */
+    private fun pressSignIn() {
+        val button = hasText("登录") and hasClickAction()
+        compose.onNode(hasScrollAction() and hasAnyDescendant(button)).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNode(button).performClick()
     }
 
     private fun signIn(kind: ServerKind) {
