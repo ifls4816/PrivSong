@@ -127,10 +127,10 @@ export function createNetease({ state }) {
       own().polls.set(data.key, polls)
       if (polls === 1) return { code: 801, message: '等待扫码' }
       if (polls === 2) return { code: 802, message: '授权中', nickname: '测试用户' }
-      const session = `mock+${md5(data.key)}/=`
+      const session = `mock-netease-${md5(data.key)}`
       own().sessions.add(session)
       own().log.logins++
-      res.setHeader('Set-Cookie', [`MUSIC_U=${encodeURIComponent(session)}; Path=/; HttpOnly`, `__csrf=${md5(session)}; Path=/`])
+      res.setHeader('Set-Cookie', [`MUSIC_U=${session}; Path=/; HttpOnly`, `__csrf=${md5(session)}; Path=/`])
       return { code: 803, message: '授权登陆成功' }
     },
   }
@@ -173,7 +173,7 @@ export function createNetease({ state }) {
 
   function session(req) {
     const value = /(?:^|;\s*)MUSIC_U=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
-    return value !== undefined && own().sessions.has(decodeURIComponent(value))
+    return value !== undefined && own().sessions.has(value)
   }
 
   return async function handle(req, res, url) {
