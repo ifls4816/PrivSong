@@ -9,6 +9,11 @@ const api = createApp(config)
 const serveStatic = createStatic(fileURLToPath(new URL('../client', import.meta.url)))
 
 const server = createServer((req, res) => {
+  // Not every request line has an address in it: `GET //` has none.
+  if (!URL.canParse(req.url ?? '/', 'http://gateway')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Bad request')
+    return
+  }
   const { pathname } = new URL(req.url ?? '/', 'http://gateway')
   if (pathname.startsWith('/api/')) {
     void api(req, res)

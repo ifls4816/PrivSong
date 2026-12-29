@@ -163,7 +163,7 @@ export class EmbySource implements Source {
   private readonly auth: string
   private readonly user: string
 
-  constructor(private readonly session: Session) {
+  constructor(private readonly session: Session, private readonly isPinned = false) {
     this.auth = authorization(session.deviceId, session.token)
     this.user = `Users/${session.userId}`
   }
@@ -390,7 +390,9 @@ export class EmbySource implements Source {
 
   /** The login goes in a header, not the address, which would end up in logs and playlists. */
   private media(path: string, query: Query = {}): UpstreamRequest {
-    return { url: this.url(path, query).href, credentials: { 'X-Emby-Authorization': this.auth, 'X-Emby-Token': this.session.token } }
+    return {
+      url: this.url(path, query).href, credentials: { 'X-Emby-Authorization': this.auth, 'X-Emby-Token': this.session.token }, isPinned: this.isPinned,
+    }
   }
 
   cover(id: string, size: number): UpstreamRequest {

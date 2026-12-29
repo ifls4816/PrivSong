@@ -1,3 +1,4 @@
+import { request as send } from 'node:http'
 import type { APIRequestContext } from '@playwright/test'
 import { expect, startGateway, test, trackId, type Server } from './fixtures'
 
@@ -82,6 +83,16 @@ test.describe('the gateway', () => {
     expect(await (await request.get('/api/netease/lists/daily')).json()).toHaveLength(6)
     await request.delete('/api/netease/login', { headers: own })
     expect(await session()).toMatchObject({ account: { username: 'demo' }, netease: false })
+  })
+
+  test('outlives a request without an address in it', async ({ request, baseURL }) => {
+    for (const path of ['//', '//[']) {
+      const status = await new Promise((resolve, reject) => {
+        send(baseURL!, { path }, (response) => { response.resume(); resolve(response.statusCode) }).on('error', reject).end()
+      })
+      expect(status, path).toBe(400)
+    }
+    expect(await (await request.get('/api/health')).json()).toEqual({ ok: true })
   })
 
   test('says what is wrong with an address', async ({ request, baseURL }) => {

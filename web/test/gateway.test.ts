@@ -23,16 +23,28 @@ beforeAll(async () => {
     const reply = (value: unknown) => res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ code: 0, data: value }))
     if (path === '/user/password-login') reply({ userToken: 'token', user: { guid: 'u', name: 'u' } })
     else if (path === '/track/transcode') setTimeout(() => reply({ status: 'ready' }), 150)
+    else if (path.startsWith('/track/stream')) res.writeHead(302, { Location: 'http://127.0.0.2:1/admin' }).end()
     else if (path.endsWith('.m3u8')) res.end('#EXTM3U\n#EXTINF:5,\nseg0.m4s\n')
     else reply(null)
   }))
-  const app = createApp({ port: 0, host: '', dataDir: data, fixedServer: { kind: 'fnos', url: `${origin(nas)}/` }, neteaseServer: null })
-  gateway = await listen(createServer((req, res) => void app(req, res)))
-  const response = await fetch(`${origin(gateway)}/api/session`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin(gateway) }, body: JSON.stringify({ username: 'u', password: 'p' }),
-  })
-  cookie = response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
+  gateway = await startGateway(true)
+  cookie = await signIn(gateway)
 })
+
+/** Pinned to the server above, or open to any. */
+function startGateway(pinned: boolean): Promise<Server> {
+  const app = createApp({ port: 0, host: '', dataDir: data, fixedServer: pinned ? { kind: 'fnos', url: `${origin(nas)}/` } : null, neteaseServer: null })
+  return listen(createServer((req, res) => void app(req, res)))
+}
+
+async function signIn(to: Server): Promise<string> {
+  const response = await fetch(`${origin(to)}/api/session`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin(to) },
+    body: JSON.stringify({ kind: 'fnos', server: origin(nas), username: 'u', password: 'p' }),
+  })
+  return response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
+}
+
 beforeEach(() => { seen.length = 0 })
 afterAll(() => {
   for (const server of [nas, gateway]) { server.closeAllConnections(); server.close() }
@@ -62,4 +74,14 @@ it('takes no other server than the one it is pinned to', async () => {
   })
   expect(await response.json()).toMatchObject({ account: { kind: 'fnos' }, fixedKind: 'fnos' })
   expect(seen).toEqual(['/user/password-login'])
+})
+
+it('fetches nothing from inside the network for a server that anyone could have named', async () => {
+  const open = await startGateway(false)
+  const stream = async (from: Server, Cookie: string) => (await fetch(`${origin(from)}/api/tracks/song/stream`, { headers: { Cookie } })).json()
+  expect(await stream(open, await signIn(open))).toEqual({ code: 'upstream', message: '文件不在允许的地址上' })
+  // One its owner has named may send it there; nothing listens, which is how the two are told apart.
+  expect(await stream(gateway, cookie)).toMatchObject({ code: 'unreachable' })
+  open.closeAllConnections()
+  open.close()
 })

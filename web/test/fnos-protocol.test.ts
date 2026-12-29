@@ -54,7 +54,7 @@ describe('fnOS media addresses', () => {
   it('carry the token as a cookie, percent-encoded, and never in the address', () => {
     const [request] = source.original('abc')
     expect(request).toEqual({
-      url: 'https://example.com/nas/music/api/v1/track/stream?guid=abc', credentials: { Cookie: 'music-token=mock%2B1%2F%3D' },
+      url: 'https://example.com/nas/music/api/v1/track/stream?guid=abc', credentials: { Cookie: 'music-token=mock%2B1%2F%3D' }, isPinned: false,
     })
   })
 })

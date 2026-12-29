@@ -88,8 +88,10 @@ location / {
 - The browser can only name songs, covers and folders, never an address other than of a file on NetEase's CDN. A stream that redirects to a cloud drive
   is followed by the gateway, which leaves the login behind.
 - **Set `PRIVSONG_SERVER` if strangers can reach the gateway.** Without it, anyone who opens the sign-in page can
-  make it try to connect to any address it can reach. There is no limit on sign-in attempts beyond the music
-  server's own, and the music server sees them all come from the gateway.
+  make it try to connect to any address it can reach. What such a server redirects to is only fetched from the
+  internet or from that server itself, never from another machine behind the gateway; with `PRIVSONG_SERVER` set, the
+  server is trusted to redirect anywhere. There is no limit on sign-in attempts beyond the music server's own, and the
+  music server sees them all come from the gateway.
 
 ## Playback
 

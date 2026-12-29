@@ -43,8 +43,6 @@ type Handler<C> = (context: C) => Promise<unknown>
 
 const DONE = {}
 
-const createSource = (session: Session): Source => (session.kind === 'fnos' ? new FnosSource(session) : new EmbySource(session))
-
 // ---- Reading what the browser sends ----
 
 function text(value: unknown, limit: number, message: string): string {
@@ -231,6 +229,9 @@ export function createApp(config: Config): (req: IncomingMessage, res: ServerRes
 
   const cookie = (req: IncomingMessage, name: string, value: string, days = COOKIE_DAYS): string =>
     `${name}=${value}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${days * 86_400}${isHttps(req) ? '; Secure' : ''}`
+
+  const createSource = (session: Session): Source =>
+    new (session.kind === 'fnos' ? FnosSource : EmbySource)(session, config.fixedServer !== null)
 
   const sessionOf = (req: IncomingMessage): Session | null => {
     const sealed = readCookie(req, SESSION_COOKIE)

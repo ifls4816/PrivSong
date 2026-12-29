@@ -171,7 +171,7 @@ export async function signInToFnos(server: string, username: string, password: s
 }
 
 export class FnosSource implements Source {
-  constructor(private readonly session: Session) {}
+  constructor(private readonly session: Session, private readonly isPinned = false) {}
 
   private get<T>(endpoint: string, query: Record<string, string> = {}): Promise<T> {
     return call<T>(this.session.serverUrl, this.session.token, 'GET', endpoint, { query })
@@ -185,7 +185,7 @@ export class FnosSource implements Source {
   private media(endpoint: string, query: Record<string, string> = {}): UpstreamRequest {
     const url = new URL(`music/api/v1${endpoint}`, this.session.serverUrl)
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
-    return { url: url.href, credentials: { Cookie: tokenCookie(this.session.token) } }
+    return { url: url.href, credentials: { Cookie: tokenCookie(this.session.token) }, isPinned: this.isPinned }
   }
 
   /** Every page of a list. The server may cap `size`, so the later pages go by what the first one held. */

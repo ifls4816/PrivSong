@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchText, mapLimited, openMedia } from '../server/upstream'
 
 const seen: { at: string; path: string; cookie?: string; token?: string; range?: string }[] = []
@@ -24,7 +24,7 @@ describe('media requests', () => {
       else res.writeHead(206, { 'Content-Range': 'bytes 0-3/8' }).end('song')
     })
     nas = await listen('nas', (req, res) => {
-      const to = { '/cloud': `${origin(drive)}/file`, '/round-trip': `${origin(drive)}/back`, '/moved': '/file', '/loop': '/loop', '/odd': 'file:///etc/passwd' }[req.url!]
+      const to = { '/cloud': `${origin(drive)}/file`, '/round-trip': `${origin(drive)}/back`, '/moved': '/file', '/loop': '/loop', '/odd': 'file:///etc/passwd', '/inside': 'http://127.0.0.2:1/admin', '/router': 'http://192.168.0.1/' }[req.url!]
       if (to) res.writeHead(302, { Location: to }).end()
       else res.end('song')
     })
@@ -64,6 +64,47 @@ describe('media requests', () => {
     const allows = (url: URL) => url.origin === origin(nas)
     await expect(openMedia({ url: `${origin(nas)}/cloud`, credentials: {}, allows })).rejects.toMatchObject({ code: 'upstream' })
     expect(seen.map((r) => r.at)).toEqual(['nas'])
+  })
+
+  it('reach no other machine behind the gateway, unless the server is pinned', async () => {
+    for (const path of ['/inside', '/router']) await expect(open(path)).rejects.toMatchObject({ code: 'upstream', message: '文件不在允许的地址上' })
+    expect(seen.map((r) => r.path)).toEqual(['/inside', '/router'])
+    // There the connection is tried, and nothing answers.
+    await expect(openMedia({ url: `${origin(nas)}/inside`, credentials: {}, isPinned: true })).rejects.toMatchObject({ code: 'unreachable' })
+  })
+
+  it('pass on the status, the headers and an empty reply', async () => {
+    const plain = await listen('plain', (req, res) => {
+      if (req.url === '/none') res.writeHead(304, { ETag: '"a"' }).end()
+      else res.writeHead(416, { 'Content-Range': 'bytes */4', 'Content-Type': 'audio/flac' }).end()
+    })
+    const get = (path: string, method = 'GET') => openMedia({ url: `${origin(plain)}${path}`, credentials: {} }, { method })
+    const none = await get('/none')
+    expect([none.status, none.headers.get('etag'), none.body]).toEqual([304, '"a"', null])
+    const beyond = await get('/beyond', 'HEAD')
+    expect([beyond.status, beyond.headers.get('content-range'), beyond.url]).toEqual([416, 'bytes */4', `${origin(plain)}/beyond`])
+    plain.closeAllConnections()
+    plain.close()
+  })
+
+  it('stop when the listener hangs up, before the reply and during it', async () => {
+    let closed = 0
+    const slow = await listen('slow', (req, res) => {
+      res.on('close', () => { closed++ })
+      if (req.url === '/begun') res.write('so')
+    })
+    const waiting = new AbortController()
+    const unanswered = openMedia({ url: `${origin(slow)}/silent`, credentials: {} }, { signal: waiting.signal })
+    setTimeout(() => waiting.abort(), 50)
+    await expect(unanswered).rejects.toMatchObject({ name: 'AbortError' })
+    const during = new AbortController()
+    const begun = await openMedia({ url: `${origin(slow)}/begun`, credentials: {} }, { signal: during.signal })
+    setTimeout(() => during.abort(), 50)
+    await expect(begun.text()).rejects.toThrow()
+    await vi.waitFor(() => expect(closed).toBe(2))
+    await expect(openMedia({ url: `${origin(slow)}/silent`, credentials: {} }, { timeout: 50 })).rejects.toMatchObject({ code: 'unreachable' })
+    slow.closeAllConnections()
+    slow.close()
   })
 
   it('never follow a redirect with an API call', async () => {
