@@ -90,9 +90,19 @@ struct TVHomeView: View {
         .fadesIn(when: hasContent)
     }
 
+    private var pages: [TVLibraryPage] {
+        TVLibraryPage.allCases.filter { page in
+            switch page {
+            case .audiobooks: !store.audiobooks.isEmpty
+            case .folders: store.hasFolders
+            default: true
+            }
+        }
+    }
+
     private var tiles: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32), count: 4), spacing: 32) {
-            ForEach(TVLibraryPage.allCases.filter { $0 != .audiobooks || !store.audiobooks.isEmpty }, id: \.self) { page in
+            ForEach(pages, id: \.self) { page in
                 NavigationLink(value: page) {
                     HStack(spacing: 20) {
                         Image(systemName: page.systemImage).frame(width: 48)

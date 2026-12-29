@@ -72,6 +72,25 @@ extension PlayerController {
         reconnectWhenBufferRunsLow(reason: "quality change")
     }
 
+    // MARK: Long pauses
+
+    func beginLongPause() {
+        endLongPause()
+        guard currentStreamURL?.transcode != nil else { return }
+        pausedAt = Date()
+        longPauseTask = Task { [weak self, longPause] in
+            try? await Task.sleep(for: .seconds(longPause))
+            guard !Task.isCancelled else { return }
+            self?.releaseTranscode()
+        }
+    }
+
+    func endLongPause() {
+        pausedAt = nil
+        longPauseTask?.cancel()
+        longPauseTask = nil
+    }
+
     // MARK: Stalls
 
     /// Arms an 8 s timer whenever a network stream is waiting for data or a seek hasn't landed.

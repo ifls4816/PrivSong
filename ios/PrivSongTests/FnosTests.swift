@@ -206,6 +206,58 @@ final class FnosTests: XCTestCase {
         XCTAssertEqual(seen.badSignatures, [])
     }
 
+    func testFoldersAndSongsWhoseFileIsGone() async throws {
+        let (client, session) = try await signIn(.fnos, try server())
+        let supportsFolders = await client.supportsFolders(session: session)
+        XCTAssertEqual(supportsFolders, true)
+        let songs = try await client.fetchSongs(session: session)
+        let folders = try await client.fetchMusicFolders(session: session)
+        XCTAssertEqual(folders.first?.name, "音乐", "The library's own folder comes first")
+        XCTAssertTrue(folders.contains { $0.name == "林一" })
+        let everything = try await client.fetchFolderSongs(folderId: folders[0].id, session: session)
+        XCTAssertEqual(Set(everything.map(\.id)), Set(songs.map(\.id)))
+
+        let playlists = try await client.fetchPlaylistSummaries(session: session)
+        let quiet = try XCTUnwrap(playlists.first { $0.name == "安静" })
+        let listed = try await client.fetchPlaylistSongs(playlistId: quiet.id, session: session)
+        XCTAssertEqual(listed.map(\.name), ["雪", "丢失的歌", "Hiss"])
+        XCTAssertEqual(listed.map { $0.isMissing == true }, [false, true, false])
+        XCTAssertEqual(listed[1].statusTags, ["文件不可用"])
+        // The queue goes without it, wherever playing begins.
+        func start(_ index: Int) -> [String]? {
+            PlaybackQueue.playable(listed, from: listed[index], at: index).map { [$0.song.name, "\($0.index ?? -1)"] + $0.songs.map(\.name) }
+        }
+        XCTAssertEqual(start(0), ["雪", "0", "雪", "Hiss"])
+        XCTAssertEqual(start(1), ["Hiss", "1", "雪", "Hiss"])
+        XCTAssertEqual(start(2), ["Hiss", "1", "雪", "Hiss"])
+        XCTAssertNil(PlaybackQueue.playable([listed[1]], from: listed[1], at: nil))
+    }
+
+    func testALongPauseLetsGoOfTheTranscode() async throws {
+        let server = try server()
+        let (client, session) = try await signIn(.fnos, server)
+        let songs = try await client.fetchSongs(session: session)
+        let song = try XCTUnwrap(songs.first { $0.name == "母带" })
+        let player = PlayerController()
+        player.longPause = 1
+        player.play(song: song, in: [song], session: session)
+        try await wait("the transcode plays") { player.isPlaying && player.precisePlaybackTime > 1.5 }
+        player.pause()
+        try await wait("the stream is let go of") { player.activeItem == nil }
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, try await state(server).quits.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
+        let paused = try await state(server)
+        XCTAssertEqual(paused.quits, [song.id])
+        XCTAssertGreaterThan(player.elapsed, 1.4, "It stays where it was paused")
+        player.seek(toSeconds: 6)
+        player.resume()
+        try await wait("it goes on from there") { player.isPlaying && player.precisePlaybackTime > 7 }
+        XCTAssertLessThan(player.precisePlaybackTime, 12)
+        let resumed = try await state(server)
+        XCTAssertEqual(resumed.transcodes.map(\.guid), [song.id, song.id], "Asked for again")
+        player.pause()
+    }
+
     func testPlaysOriginalsTranscodesAndRedirects() async throws {
         let server = try server()
         let (client, session) = try await signIn(.fnos, server)

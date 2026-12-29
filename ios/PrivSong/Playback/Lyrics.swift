@@ -24,8 +24,15 @@ enum LyricsSource {
             // again on the next open.
             return await store.lyrics(for: song).map { LRCParser.parse($0) }
         case .library(let client, let song, let session):
-            // Should asking fail, the file may still have them.
-            if let served = try? await client.fetchLyrics(for: song, session: session) { return served }
+            do {
+                if let served = try await client.fetchLyrics(for: song, session: session) { return served }
+            } catch where song.isCue == true {
+                return nil
+            } catch {
+                // The file may still have them.
+            }
+            // The file of a whole disc has none for one of its songs.
+            guard song.isCue != true else { return [] }
             guard let resource = client.originalAudioStreamURL(for: song, session: session) else { return [] }
             return await Self.readEmbeddedLyrics(from: resource)
         }

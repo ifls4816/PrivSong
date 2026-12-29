@@ -150,6 +150,13 @@ final class PlayerController {
     /// The network changed while the track was paused. Its connection is gone, but rebuilding
     /// it is left to the next play tap rather than buffering a track nobody is listening to.
     @ObservationIgnored var reconnectsOnResume = false
+    /// Paused for this long, a transcode is let go of (see `releaseTranscode`).
+    @ObservationIgnored var longPause: TimeInterval = 10 * 60
+    @ObservationIgnored var pausedAt: Date?
+    @ObservationIgnored var longPauseTask: Task<Void, Never>?
+    /// Paused with no stream any more: the next play tap opens one at `elapsed`.
+    @ObservationIgnored var isTranscodeReleased = false
+    @ObservationIgnored private var transcodeRelease: Task<Void, Never>?
     /// A network or quality change asked for a reconnect while the track played from a buffer
     /// well past the change. It runs once that buffer runs low (`runDeferredReconnectIfDue`),
     /// on a stall or a failure of the stream; a track change or any other start drops it.
@@ -705,6 +712,7 @@ final class PlayerController {
         // Whatever this starts replaces the end of the track a fallback may still be waiting on.
         queuedAdvanceCheck?.cancel()
         queuedAdvanceCheck = nil
+        endLongPause()
         // Moving on to the queue entry prepared ahead plays the stream opened for it. Any other
         // start (another song, a restart of this one) drops that stream.
         let prepared = usesPreparedTrack && startPosition == 0 && durationOverride == nil && !continuesPlay
@@ -748,6 +756,7 @@ final class PlayerController {
         isSwitchingTracks = true
         wantsPlayback = autoplay
         reconnectsOnResume = false
+        isTranscodeReleased = false
         currentSong = song
         restoredQueueIndex = nil
         restoredQueuePosition = 0
@@ -1067,7 +1076,9 @@ final class PlayerController {
         engine.replaceCurrentItem(with: nil)
         activeItem = nil
         sourceLookupTask?.cancel()
-        sourceLookupTask = Task { [weak self, client] in
+        sourceLookupTask = Task { [weak self, client, transcodeRelease] in
+            // Ending the last one after this one has begun would end this one.
+            await transcodeRelease?.value
             let failure: Error?
             do {
                 try await client.prepareStream(resource, session: session)
@@ -1144,6 +1155,9 @@ final class PlayerController {
     }
 
     func resume() {
+        // Asleep in the background, the app may have missed the moment to let go of the transcode.
+        if let pausedAt, Date().timeIntervalSince(pausedAt) >= longPause { releaseTranscode() }
+        endLongPause()
         wantsPlayback = true
         if sourceLookupTask != nil {
             isPlaying = true
@@ -1177,7 +1191,7 @@ final class PlayerController {
             start(song: currentSong, session: session, autoplay: true, startPosition: isAtEnd ? 0 : elapsed)
             return
         }
-        if reconnectsOnResume {
+        if reconnectsOnResume || isTranscodeReleased {
             reconnectCurrentTrack()
             return
         }
@@ -1203,9 +1217,30 @@ final class PlayerController {
         reportPlaybackProgress(force: true, isPaused: true)
         // Remember where we paused so the next launch can resume from here.
         persistQueueSnapshot()
+        beginLongPause()
     }
 
     // MARK: Stopping, seeking and the end of a track
+
+    /// Paused for long, a transcode only keeps the server busy. It ends, and with it the stream; the next play
+    /// tap asks for another where this one stopped.
+    func releaseTranscode() {
+        guard !wantsPlayback, !isTranscodeReleased, sourceLookupTask == nil, currentStreamURL?.transcode != nil,
+              let currentPlaySessionId, let session else { return }
+        elapsed = precisePlaybackTime
+        isTranscodeReleased = true
+        // A seek still in flight has nowhere to land.
+        if isSeeking { isSeeking = false }
+        seekTarget = nil
+        pendingSeekTarget = nil
+        seekGeneration += 1
+        engine.replaceCurrentItem(with: nil)
+        activeItem = nil
+        setBuffering(false)
+        transcodeRelease = Task { [client] in
+            try? await client.stopTranscoding(playSessionId: currentPlaySessionId, session: session)
+        }
+    }
 
     private func stopPlaybackForConfigurationChange(persistsQueue: Bool = true) {
         discardPreparedNextTrack(adoptingAdvance: false)
@@ -1237,6 +1272,8 @@ final class PlayerController {
         shouldResumeAfterInterruption = false
         wantsPlayback = false
         reconnectsOnResume = false
+        endLongPause()
+        isTranscodeReleased = false
 
         engine.pause()
         engine.replaceCurrentItem(with: nil)
@@ -1275,7 +1312,7 @@ final class PlayerController {
         // The track's end moves with the seek; the next track is prepared again once it's near.
         discardPreparedNextTrack(adoptingAdvance: false)
         let clamped = max(0, min(seconds, max(duration, 0)))
-        if sourceLookupTask != nil {
+        if sourceLookupTask != nil || isTranscodeReleased {
             elapsed = clamped
             persistQueueSnapshot()
             syncNowPlaying(force: true)
@@ -1766,7 +1803,7 @@ final class PlayerController {
     func handlePeriodicTime(_ time: CMTime) {
         // The engine moved on to the queued next track; this tick already belongs to it.
         if adoptQueuedNextTrackIfAdvanced() { return }
-        guard sourceLookupTask == nil, !isSeeking else { return }
+        guard sourceLookupTask == nil, !isTranscodeReleased, !isSeeking else { return }
 
         let newElapsed = playbackElapsed(for: time.seconds)
         if let pendingSeekTarget {

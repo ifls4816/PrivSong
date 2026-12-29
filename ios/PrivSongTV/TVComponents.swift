@@ -133,6 +133,8 @@ struct TVSongRow: View {
     var showsLibraryTag = false
     let action: () -> Void
 
+    private var isMissing: Bool { song.isMissing == true }
+
     var body: some View {
         let isCurrent = player.currentSong?.id == song.id
         Button(action: action) {
@@ -162,8 +164,8 @@ struct TVSongRow: View {
                     Text(detail ?? song.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 24)
-                if isUnavailable || showsLibraryTag {
-                    Text(isUnavailable ? "VIP" : "资料库").font(.caption2).foregroundStyle(.secondary)
+                if isUnavailable || isMissing || showsLibraryTag {
+                    Text(isMissing ? "文件不可用" : isUnavailable ? "VIP" : "资料库").font(.caption2).foregroundStyle(.secondary)
                 }
                 if store.isFavorite(song) {
                     Image(systemName: "star.fill").foregroundStyle(Color.musicRed).accessibilityLabel("喜欢")
@@ -171,7 +173,7 @@ struct TVSongRow: View {
                 Text(song.duration.playbackClockText).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
         }
-        .disabled(isUnavailable)
+        .disabled(isUnavailable || isMissing)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .animation(.easeInOut(duration: 0.3), value: isCurrent)
         .contextMenu { TVSongMenu(song: song) }

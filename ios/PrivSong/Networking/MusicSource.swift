@@ -31,6 +31,8 @@ enum ServerKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Whether 删除歌曲文件 is offered.
     var deletesSongFiles: Bool { self == .emby }
 
+    var playlistNameLimit: Int { self == .fnos ? 32 : 120 }
+
     func normalizedServerURL(_ typed: String) throws -> URL {
         switch self {
         case .fnos: try FnosProtocol.normalizedServerURL(typed)
@@ -70,6 +72,8 @@ protocol MusicSource: Sendable {
     func renamePlaylist(playlistId: String, name: String, session: ServerSession) async throws
     func deletePlaylist(playlistId: String, session: ServerSession) async throws
 
+    /// Whether the server can be browsed by folder, nil when it couldn't be asked.
+    func supportsFolders(session: ServerSession) async -> Bool?
     func fetchMusicFolders(session: ServerSession) async throws -> [MusicFolder]
     func fetchFolderSongs(folderId: String, session: ServerSession) async throws -> [AudioItem]
     func deleteSong(itemId: String, session: ServerSession) async throws
@@ -96,6 +100,7 @@ protocol MusicSource: Sendable {
 extension MusicSource {
     func prepareStream(_ resource: AuthenticatedURL, session: ServerSession) async throws {}
     func signOut(_ session: ServerSession) async {}
+    func supportsFolders(session: ServerSession) async -> Bool? { true }
 }
 
 /// Both kinds of server behind one: each call goes to the one its session is on.
@@ -191,6 +196,10 @@ struct MusicClient: MusicSource {
 
     func deletePlaylist(playlistId: String, session: ServerSession) async throws {
         try await source(session).deletePlaylist(playlistId: playlistId, session: session)
+    }
+
+    func supportsFolders(session: ServerSession) async -> Bool? {
+        await source(session).supportsFolders(session: session)
     }
 
     func fetchMusicFolders(session: ServerSession) async throws -> [MusicFolder] {

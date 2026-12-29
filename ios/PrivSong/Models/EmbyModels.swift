@@ -458,6 +458,8 @@ struct AudioItem: Identifiable, Codable, Hashable {
     var netease: NeteaseTrack?
     /// True for a track of a whole-disc file: the file itself would play the whole disc.
     var isCue: Bool?
+    /// True for a song the server still lists, in a playlist, but has lost the file of or keeps from this account.
+    var isMissing: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
@@ -485,6 +487,7 @@ struct AudioItem: Identifiable, Codable, Hashable {
         case userData = "UserData"
         case netease = "PrivSongNetease"
         case isCue = "PrivSongCue"
+        case isMissing = "PrivSongMissing"
     }
 
     init(from decoder: Decoder) throws {
@@ -515,6 +518,7 @@ struct AudioItem: Identifiable, Codable, Hashable {
         // Only in this app's own snapshots; an entry it can't read just becomes a plain item.
         netease = (try? container.decodeIfPresent(NeteaseTrack.self, forKey: .netease)) ?? nil
         isCue = (try? container.decodeIfPresent(Bool.self, forKey: .isCue)) ?? nil
+        isMissing = (try? container.decodeIfPresent(Bool.self, forKey: .isMissing)) ?? nil
     }
 
     var artistLine: String {
@@ -568,7 +572,7 @@ struct AudioItem: Identifiable, Codable, Hashable {
 
     /// Tags about the song itself, shown after the artist: 「VIP」 on NetEase VIP songs.
     var statusTags: [String] {
-        netease?.isVIP == true ? ["VIP"] : []
+        netease?.isVIP == true ? ["VIP"] : isMissing == true ? ["文件不可用"] : []
     }
 
     private var libraryAudioInfoTagText: String? {
@@ -996,7 +1000,7 @@ extension AudioItem {
               runTimeTicks == other.runTimeTicks, indexNumber == other.indexNumber,
               parentIndexNumber == other.parentIndexNumber, sortName == other.sortName,
               productionYear == other.productionYear, imageTags == other.imageTags,
-              netease == other.netease else {
+              netease == other.netease, isCue == other.isCue, isMissing == other.isMissing else {
             return false
         }
         return Self.isSameSecond(dateCreated, other.dateCreated)

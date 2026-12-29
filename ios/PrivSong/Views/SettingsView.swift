@@ -102,15 +102,17 @@ struct SettingsView: View {
                 )
             }
 
-            NavigationLink {
-                MusicFolderLibraryView()
-            } label: {
-                SettingsValueRow(
-                    title: "文件夹",
-                    value: "按目录浏览",
-                    icon: "folder.fill",
-                    tint: .indigo
-                )
+            if store.hasFolders {
+                NavigationLink {
+                    MusicFolderLibraryView()
+                } label: {
+                    SettingsValueRow(
+                        title: "文件夹",
+                        value: "按目录浏览",
+                        icon: "folder.fill",
+                        tint: .indigo
+                    )
+                }
             }
 
             Button {

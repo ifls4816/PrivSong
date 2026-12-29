@@ -287,9 +287,6 @@ enum SkeletonShimmer {
     static let speed: CGFloat = 1300
     static let spacing: CGFloat = 2400
     static let bandWidth: CGFloat = 340
-    /// Soft on both sides: at this size a band with edges looks like a pane of glass.
-    static let gradientStart = UnitPoint.leading
-    static let gradientEnd = UnitPoint.trailing
     #else
     /// How fast the band crosses the screen, in points a second.
     static let speed: CGFloat = 360
@@ -297,9 +294,10 @@ enum SkeletonShimmer {
     /// with a short pause before the next; a wider screen has two on it at once.
     static let spacing: CGFloat = 600
     static let bandWidth: CGFloat = 96
-    static let gradientStart = UnitPoint.top
-    static let gradientEnd = UnitPoint.bottom
     #endif
+    /// Soft on both sides: a band with edges looks like a pane of glass.
+    static let gradientStart = UnitPoint.leading
+    static let gradientEnd = UnitPoint.trailing
     /// How far the band leans, its top ahead of its foot.
     static let tilt = Angle.degrees(18)
     /// How much taller than its block the band is drawn, so that leaning it leaves no gaps.

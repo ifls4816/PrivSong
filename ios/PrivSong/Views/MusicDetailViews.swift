@@ -17,7 +17,7 @@ struct SongRow: View {
     var songs: [AudioItem]?
     var selectedQueueIndex: Int?
     /// A NetEase VIP song the library doesn't have (see `NeteaseSongList`): shown dimmed and
-    /// can't be played.
+    /// can't be played, as is a song whose file is gone.
     var isUnavailable = false
     /// A library song playing in place of a NetEase VIP song: tagged 「资料库」.
     var showsLibraryTag = false
@@ -29,10 +29,10 @@ struct SongRow: View {
     }
 
     var body: some View {
-        if isUnavailable {
+        if isUnavailable || song.isMissing == true {
             SongRowContent(song: song, imageURL: imageURL)
                 .opacity(0.38)
-                .accessibilityHint("资料库里没有这首歌，无法播放")
+                .accessibilityHint(isUnavailable ? "资料库里没有这首歌，无法播放" : "无法播放")
         } else {
             playableRow
         }

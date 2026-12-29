@@ -375,7 +375,7 @@ private struct MusicFolderSongSelectionView: View {
         .listStyle(.insetGrouped)
         .environment(\.editMode, .constant(.active))
         .refreshable {
-            await loadSongs()
+            await loadSongs(refreshes: true)
         }
         // A system bottom toolbar gets Liquid Glass for free, instead of a hand-built bar
         // layering custom glass, fills and shadows.
@@ -403,13 +403,13 @@ private struct MusicFolderSongSelectionView: View {
         }
     }
 
-    private func loadSongs() async {
+    private func loadSongs(refreshes: Bool = false) async {
         guard !isLoading else { return }
 
         isLoading = true
         errorMessage = nil
         do {
-            songs = try await store.fetchRealtimeFolderSongs(folderId: folder.id)
+            songs = try await store.fetchRealtimeFolderSongs(folderId: folder.id, refreshes: refreshes)
             selectedSongIds.formIntersection(Set(songs.map(\.id)))
             hasLoaded = true
         } catch {
@@ -420,6 +420,18 @@ private struct MusicFolderSongSelectionView: View {
 
     private func toggleAllSelected() {
         selectedSongIds = isAllSelected ? [] : Set(songs.map(\.id))
+    }
+}
+
+/// Under the field a playlist is named in: why a name can't be saved, once it's longer than the server takes.
+struct PlaylistNameLimitNote: View {
+    @Environment(AppStore.self) private var store
+    let name: String
+
+    var body: some View {
+        if name.unicodeScalars.count > store.playlistNameLimit {
+            Text("歌单名称最多 \(store.playlistNameLimit) 个字").foregroundStyle(.red)
+        }
     }
 }
 
@@ -458,7 +470,7 @@ private struct RealtimePlaylistWriterSheet: View {
         case .existing:
             return selectedPlaylist != nil
         case .create:
-            return !trimmedNewPlaylistName.isEmpty
+            return !trimmedNewPlaylistName.isEmpty && trimmedNewPlaylistName.unicodeScalars.count <= store.playlistNameLimit
         }
     }
 
@@ -583,7 +595,7 @@ private struct RealtimePlaylistWriterSheet: View {
     }
 
     private var newPlaylistSection: some View {
-        Section("新建歌单") {
+        Section {
             TextField("歌单名称", text: $newPlaylistName)
                 .textInputAutocapitalization(.never)
                 .submitLabel(.done)
@@ -592,6 +604,10 @@ private struct RealtimePlaylistWriterSheet: View {
                     guard canSave else { return }
                     Task { await save() }
                 }
+        } header: {
+            Text("新建歌单")
+        } footer: {
+            PlaylistNameLimitNote(name: trimmedNewPlaylistName)
         }
     }
 

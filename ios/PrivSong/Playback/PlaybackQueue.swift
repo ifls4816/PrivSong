@@ -82,6 +82,19 @@ struct PlaybackQueue {
 
     // MARK: Setting and editing
 
+    /// What there is to play of `songs`, and where to begin: at `song`, or the one after it when its own file is
+    /// gone. Nil without a song to play.
+    static func playable(_ songs: [AudioItem], from song: AudioItem, at index: Int?) -> (song: AudioItem, songs: [AudioItem], index: Int?)? {
+        let playable = songs.filter { $0.isMissing != true }
+        guard playable.count < songs.count || song.isMissing == true else { return (song, songs, index) }
+        let start = index ?? songs.firstIndex { $0.id == song.id } ?? 0
+        let place = songs.prefix(start).filter { $0.isMissing != true }.count
+        guard song.isMissing == true else { return (song, playable, place) }
+        guard !playable.isEmpty else { return nil }
+        let next = playable.indices.contains(place) ? place : 0
+        return (playable[next], playable, next)
+    }
+
     /// `songs` in a random order, with `current` (when there is one) moved to the front.
     static func shuffled(_ songs: [AudioItem], keeping current: AudioItem?) -> [AudioItem] {
         var shuffled = songs.shuffled()

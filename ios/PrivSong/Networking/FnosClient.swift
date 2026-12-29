@@ -246,6 +246,7 @@ extension AudioItem {
         }
         userData = EmbyUserData(isFavorite: track.isFavorite == true, lastPlayedDate: lastPlayed)
         isCue = track.isCue == true ? true : nil
+        isMissing = track.isUnavailable ? true : nil
     }
 }
 
@@ -389,8 +390,8 @@ struct FnosClient: MusicSource {
     }
 
     /// Songs and chapters come from one listing, asked for twice in a row by a refresh.
-    private func library(session: ServerSession) async throws -> FnosState.Library {
-        try await state.library(for: session) {
+    private func library(session: ServerSession, maxAge: TimeInterval = 300) async throws -> FnosState.Library {
+        try await state.library(for: session, maxAge: maxAge) {
             async let libraries = fetchLibraries(session: session)
             async let history = try? page("play-history/list", 1, 100, [:], session: session)
             let tracks = try await allTracks("track/list", ["sort": "title,asc"], session: session)
@@ -521,21 +522,33 @@ struct FnosClient: MusicSource {
 
     // MARK: Folders
 
+    func supportsFolders(session: ServerSession) async -> Bool? {
+        struct Config: Decodable {
+            struct Capabilities: Decodable { let folderView: Bool? }
+            let capabilities: Capabilities?
+        }
+        guard let config: Config = try? await get("sys/config", session: session) else { return nil }
+        return config.capabilities?.folderView == true
+    }
+
+    /// Each library's own folder, which may hold songs itself, then those in it.
     func fetchMusicFolders(session: ServerSession) async throws -> [MusicFolder] {
         var folders: [MusicFolder] = []
         for library in try await fetchLibraries(session: session) where !library.isAudiobooks {
             guard let path = library.path else { continue }
             let view: FnosFolderView = try await get("folder-view/list", ["parentPath": path, "sort": "title,asc"], session: session)
-            for child in view.folder?.folders ?? [] where child.isAdminDeleted != true {
-                if let path = child.path { folders.append(MusicFolder(id: path, name: child.name ?? path)) }
-            }
+            folders.append(MusicFolder(id: path, name: library.name ?? view.folder?.name ?? path))
+            folders += (view.folder?.folders ?? []).filter { $0.isAdminDeleted != true }
+                .compactMap { child in child.path.map { MusicFolder(id: $0, name: child.name ?? $0) } }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
-        return folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return folders
     }
 
     /// Everything under the folder, however deep: music on a NAS is usually filed by artist, then album.
+    /// The library as last loaded tells, whenever that was; a refresh of either loads it again.
     func fetchFolderSongs(folderId: String, session: ServerSession) async throws -> [AudioItem] {
-        let library = try await library(session: session)
+        let library = try await library(session: session, maxAge: .infinity)
         let root = folderId.hasSuffix("/") ? folderId : folderId + "/"
         return library.songs.filter { library.paths[$0.id]?.hasPrefix(root) == true }
             .sorted { (library.paths[$0.id] ?? "").localizedStandardCompare(library.paths[$1.id] ?? "") == .orderedAscending }
@@ -598,7 +611,7 @@ struct FnosClient: MusicSource {
 
     func fetchLyrics(for item: AudioItem, session: ServerSession) async throws -> [LyricLine]? {
         let found: FnosLyrics = try await get("lyric/list", ["trackGUID": item.id], session: session)
-        let lyrics = found.list ?? []
+        let lyrics = (found.list ?? []).filter { $0.content?.contains { !$0.isWhitespace } == true }
         guard let lyric = lyrics.first(where: { $0.guid == found.preferred }) ?? lyrics.first,
               let content = lyric.content else { return nil }
         // Positive offsets make lyrics appear earlier, as in LRC files.
@@ -793,8 +806,10 @@ actor FnosState {
     private var loading: (session: ServerSession, startedAt: Date, task: Task<Library, Error>)?
     private var jobs: [String: Job] = [:]
 
-    func library(for session: ServerSession, load: @escaping @Sendable () async throws -> Library) async throws -> Library {
-        if let loading, loading.session == session, Date().timeIntervalSince(loading.startedAt) < 300 {
+    func library(
+        for session: ServerSession, maxAge: TimeInterval, load: @escaping @Sendable () async throws -> Library
+    ) async throws -> Library {
+        if let loading, loading.session == session, Date().timeIntervalSince(loading.startedAt) < maxAge {
             return try await loading.task.value
         }
         let task = Task { try await load() }

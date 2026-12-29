@@ -673,12 +673,13 @@ private struct PlaylistEditSheet: View {
 
     private var canSave: Bool {
         !trimmedName.isEmpty && trimmedName != playlist.name && !isSaving
+            && trimmedName.unicodeScalars.count <= store.playlistNameLimit
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("名称") {
+                Section {
                     TextField("歌单名称", text: $name)
                         .textInputAutocapitalization(.never)
                         .submitLabel(.done)
@@ -686,6 +687,10 @@ private struct PlaylistEditSheet: View {
                         .onSubmit {
                             Task { await save() }
                         }
+                } header: {
+                    Text("名称")
+                } footer: {
+                    PlaylistNameLimitNote(name: trimmedName)
                 }
 
                 if let errorMessage {

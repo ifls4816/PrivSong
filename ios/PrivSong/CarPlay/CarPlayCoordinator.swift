@@ -614,14 +614,17 @@ final class CarPlayCoordinator: NSObject {
         // Rows and header buttons still play the full `songs`, even when only some rows are built.
         let shownCount = cappedRowCount(songs.count)
         var items = songs.prefix(shownCount).enumerated().map { index, song in
-            playableItem(
+            let isMissing = song.isMissing == true
+            let item = playableItem(
                 title: song.name,
-                detail: song.artistLine.isEmpty ? "未知艺术家" : song.artistLine,
+                detail: isMissing ? "文件不可用" : song.artistLine.isEmpty ? "未知艺术家" : song.artistLine,
                 imageName: "music.note"
             ) { [weak self] in
                 self?.store.play(song: song, in: songs, selectedQueueIndex: index)
                 self?.showNowPlayingAfterPlaybackStarts()
             }
+            item.isEnabled = !isMissing
+            return item
         }
         if shownCount < songs.count {
             items.append(

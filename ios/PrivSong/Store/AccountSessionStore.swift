@@ -208,6 +208,8 @@ struct AccountPreferences {
         case recentSearches = "RecentSearches"
         case unfinishedPlaylistWrites = "UnfinishedPlaylistWrites"
         case playlistOrder = "PlaylistOrder"
+        /// What the server turned out not to offer.
+        case missingFeatures = "MissingFeatures"
     }
 
     let defaults: UserDefaults

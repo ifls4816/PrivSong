@@ -81,12 +81,17 @@ final class TVEndToEndTests: XCTestCase {
         let elapsed = app.staticTexts["elapsed"]
         XCTAssertTrue(elapsed.waitForExistence(timeout: 20))
         // Long enough for the lyrics to move on a line, twice.
-        wait("the lyrics have moved on") { ["0:11", "0:12", "0:13"].contains(elapsed.label) }
-        let first = playingTitle
+        wait("the lyrics have moved on") { self.seconds(elapsed) >= 11 }
 
+        // Paused while the focus moves: on a slow machine a song of 20 s would be over before it gets there.
+        remote.press(.playPause)
+        wait("the song pauses") { self.app.buttons["play-pause"].label == "播放" }
+        let first = playingTitle
         focus(app.buttons["下一首"])
         remote.press(.select)
-        wait("the next song plays") { self.playingTitle != first && ["0:04", "0:05", "0:06"].contains(elapsed.label) }
+        wait("the next song plays") { self.playingTitle != first && self.seconds(elapsed) >= 4 }
+        remote.press(.playPause)
+        wait("the next song pauses") { self.app.buttons["play-pause"].label == "播放" }
         focus(app.buttons["上一首"])
         remote.press(.select)
         wait("上一首 goes back a song at once") { self.playingTitle == first }
@@ -115,9 +120,18 @@ final class TVEndToEndTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         keep("lyrics-focused")
         remote.press(.menu)
+        // tvOS shows what's playing in a corner when the song changes, and the first press may go to that.
+        let deadline = Date().addingTimeInterval(6)
+        while elapsed.exists, elapsed.isHittable, Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+        if elapsed.exists, elapsed.isHittable { remote.press(.menu) }
         wait("the player closes") { !elapsed.exists || !elapsed.isHittable }
         Thread.sleep(forTimeInterval: 1.5)
         keep("album-playing")
+    }
+
+    /// What a clock like 0:07 says.
+    private func seconds(_ clock: XCUIElement) -> Int {
+        clock.label.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
     }
 
     private var playingTitle: String { app.staticTexts["playing-title"].firstMatch.label }

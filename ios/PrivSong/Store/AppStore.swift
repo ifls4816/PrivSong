@@ -232,6 +232,11 @@ final class AppStore {
         recentlyPlayedSongs.first
     }
 
+    /// The server can be browsed by folder.
+    private(set) var hasFolders = true
+
+    var playlistNameLimit: Int { session?.kind.playlistNameLimit ?? 120 }
+
     var hasHomeContent: Bool {
         !songs.isEmpty || !playlists.isEmpty || !audiobooks.isEmpty
     }
@@ -265,12 +270,12 @@ final class AppStore {
         durationOverride: TimeInterval? = nil,
         shuffle: Bool? = nil
     ) {
-        guard let session else { return }
+        guard let session, let queue = PlaybackQueue.playable(songs, from: song, at: selectedQueueIndex) else { return }
         // 最近播放 is recorded by the player's `onSongStarted` once the song really starts.
         player?.play(
-            song: song,
-            in: songs,
-            selectedQueueIndex: selectedQueueIndex,
+            song: queue.song,
+            in: queue.songs,
+            selectedQueueIndex: queue.index,
             session: session,
             startPosition: startPosition,
             durationOverride: durationOverride,
@@ -306,10 +311,12 @@ final class AppStore {
     }
 
     func playNext(_ song: AudioItem) {
+        guard song.isMissing != true else { return }
         player?.playNext(song)
     }
 
     func addToQueueEnd(_ song: AudioItem) {
+        guard song.isMissing != true else { return }
         player?.addToQueueEnd(song)
     }
 
@@ -526,6 +533,7 @@ final class AppStore {
         audiobookDerivationTask?.cancel()
         audiobookDerivationTask = nil
         homeContentFetchedAt = nil
+        if let newSession { checkFolderSupport(session: newSession, generation: sessionGeneration) }
         guard accountChanged else { return }
 
         clearSongs()
@@ -549,6 +557,18 @@ final class AppStore {
         errorMessage = nil
         favoriteErrorMessage = nil
         libraryStatusState = .notConnected
+    }
+
+    /// As last known until the server has answered.
+    private func checkFolderSupport(session: ServerSession, generation: UUID) {
+        let preferences = accountPreferences(session.account)
+        hasFolders = !preferences.strings(.missingFeatures).contains("folders")
+        Task {
+            let supported = await client.supportsFolders(session: session)
+            guard let supported, sessionGeneration == generation, supported != hasFolders else { return }
+            hasFolders = supported
+            preferences.set(supported ? [] : ["folders"], for: .missingFeatures)
+        }
     }
 
     private func checkSession(_ generation: UUID) throws {
@@ -1143,8 +1163,10 @@ final class AppStore {
         return try await client.fetchMusicFolders(session: session)
     }
 
-    func fetchRealtimeFolderSongs(folderId: String) async throws -> [AudioItem] {
+    /// `refreshes` looks for songs that came to the folder since the library was last loaded.
+    func fetchRealtimeFolderSongs(folderId: String, refreshes: Bool = false) async throws -> [AudioItem] {
         guard let session else { return [] }
+        if refreshes { await client.invalidateCachedLibraryViews() }
         return try await client.fetchFolderSongs(folderId: folderId, session: session)
     }
 
