@@ -8,6 +8,9 @@ struct TVPlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// For the page over the others, which the remote's back button closes. Asked for in so many words:
+    /// tvOS 27 doesn't always close it by itself. As a tab it has none, and back goes to the tab bar.
+    var onClose: (() -> Void)?
     @State private var panel = Panel.lyrics
     /// The page comes together as it opens: the cover grows into place and the controls rise.
     @State private var hasArrived = false
@@ -20,7 +23,7 @@ struct TVPlayerView: View {
         if let song = player.currentSong ?? player.restoredSong {
             content(song)
         } else {
-            ContentUnavailableView("没有正在播放的歌曲", systemImage: "music.note")
+            ContentUnavailableView("没有正在播放的歌曲", systemImage: "music.note").onExitCommand(perform: onClose)
         }
     }
 
@@ -65,6 +68,7 @@ struct TVPlayerView: View {
         .background { PlayerPageBackground(imageURL: artwork) }
         .defaultFocus($isPlayPauseFocused, true)
         .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
+        .onExitCommand(perform: onClose)
         .environment(\.colorScheme, .dark)
         .onAppear {
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.5)) { hasArrived = true }

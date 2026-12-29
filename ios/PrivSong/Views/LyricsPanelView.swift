@@ -267,6 +267,10 @@ private struct LyricLinesView: View, Equatable {
                 .padding(.top, max(minHeight, 1) * Self.anchor.y)
                 .padding(.bottom, max(minHeight, 1) * (1 - Self.anchor.y))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(tvOS)
+                // Room for the light behind the line the remote is on.
+                .padding(.horizontal, 24)
+                #endif
             }
             .scrollIndicators(.hidden)
             .onScrollPhaseChange { _, phase in

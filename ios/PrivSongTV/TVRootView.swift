@@ -42,7 +42,7 @@ private struct TVMainView: View {
         }
         .environment(\.openPlayer, { showsPlayer = true })
         .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
-        .fullScreenCover(isPresented: $showsPlayer) { TVPlayerView() }
+        .fullScreenCover(isPresented: $showsPlayer) { TVPlayerView { showsPlayer = false } }
         .alert("\(store.session?.kind.title ?? "") 登录已过期", isPresented: $store.isSessionExpiredPromptPresented) {
             Button("重新登录") { store.beginReauthentication() }
             Button("稍后", role: .cancel) {}
