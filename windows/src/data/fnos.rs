@@ -362,6 +362,13 @@ impl FnosClient {
         })
     }
 
+    /// Has the server forget the login. The transcodes come first, as it takes the login to end them.
+    pub fn sign_out(&self, session: &ServerSession) -> Result<()> {
+        self.finish_transcodes(Duration::from_secs(5));
+        let request = request(&session.server_url, Some(&session.access_token), Method::POST, "/user/logout", &[], String::new())?;
+        read(request.timeout(Duration::from_secs(15))).map(drop)
+    }
+
     pub fn is_session_authorized(&self, session: &ServerSession) -> Option<bool> {
         let request = request(&session.server_url, Some(&session.access_token), Method::GET, "/user/me", &[], String::new()).ok()?;
         match read(request.timeout(Duration::from_secs(10))) {

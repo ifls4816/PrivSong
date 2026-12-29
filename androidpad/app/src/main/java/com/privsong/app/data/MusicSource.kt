@@ -60,7 +60,11 @@ data class StreamCandidate(val url: String, val isHls: Boolean)
 /** Lyrics the server keeps, as LRC or plain text. A positive offset makes them appear earlier. */
 data class ServerLyrics(val text: String, val offsetMs: Long = 0)
 
-enum class PlaybackEvent { STARTED, PROGRESS, STOPPED }
+/**
+ * HEARD comes once for each play, when the song really begins to sound. Emby works that out from the
+ * others; fnOS wants to hear of nothing else.
+ */
+enum class PlaybackEvent { STARTED, HEARD, PROGRESS, STOPPED }
 
 /**
  * A music server. Every call takes the session it is for, so one that finishes after the account
@@ -72,6 +76,8 @@ interface MusicSource {
     val features: SourceFeatures
 
     suspend fun authenticate(server: String, username: String, password: String): ServerSession
+    /** Ends what the server still does for the session, then the login itself, where that takes asking. */
+    suspend fun signOut(session: ServerSession) {}
 
     suspend fun libraryContent(session: ServerSession): LibraryContent
     suspend fun searchSongs(session: ServerSession, term: String, limit: Int = 50): List<AudioItem>

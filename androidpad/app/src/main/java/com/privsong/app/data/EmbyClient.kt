@@ -366,6 +366,7 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) :
     ) {
         val path = when (event) {
             PlaybackEvent.STARTED -> "Sessions/Playing"
+            PlaybackEvent.HEARD -> return
             PlaybackEvent.PROGRESS -> "Sessions/Playing/Progress"
             PlaybackEvent.STOPPED -> "Sessions/Playing/Stopped"
         }

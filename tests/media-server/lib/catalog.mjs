@@ -79,7 +79,7 @@ export function freshState() {
     tokens: new Set(),
     transcodes: new Map(),
     // What tests assert on.
-    log: { logins: 0, plays: [], heartbeats: {}, transcodes: [], quits: [], badSignatures: [], reports: [], leakedCookies: 0, streams: [] },
+    log: { logins: 0, plays: [], heartbeats: {}, transcodes: [], quits: [], badSignatures: [], reports: [], leakedCookies: 0, leakedLogins: 0, streams: [] },
   }
 }
 

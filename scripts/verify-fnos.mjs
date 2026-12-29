@@ -168,8 +168,14 @@ await check('streams take ranges with the cookie alone', async () => {
 })
 for (const codec of ['flac', 'opus']) {
   await check(`transcodes to ${codec}`, async () => {
-    const answer = await post('/track/transcode', { guid: track.guid, output: { codec, bitrate: codec === 'flac' ? 320 : 128, channel: 2 } })
+    const ask = () => post('/track/transcode', { guid: track.guid, output: { codec, bitrate: codec === 'flac' ? 320 : 128, channel: 2 } })
+    let answer = await ask()
+    const said = answer.status
     try {
+      for (let i = 0; i < 20 && !['ready', 'success', 'failed'].includes(answer.status) && !answer.errno; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1_000))
+        answer = await ask()
+      }
       must(['ready', 'success'].includes(answer.status), JSON.stringify(answer))
       const playlist = await send('GET', `/track/hls/${track.guid}/preset.m3u8`, { signed: false })
       const text = await playlist.text()
@@ -178,7 +184,7 @@ for (const codec of ['flac', 'opus']) {
       const first = await fetch(new URL(segment, playlist.url), { headers: { Cookie: `music-token=${encodeURIComponent(token)}` } })
       must(first.status === 200, `segment: HTTP ${first.status}`)
       const beat = await post('/track/transcode/heartbeat', { guid: track.guid, timestamp: Math.floor(Date.now() / 1000) })
-      return `${text.includes('#EXT-X-MAP') ? 'fMP4' : 'no EXT-X-MAP'}, ${text.includes('#EXT-X-ENDLIST') ? 'whole list' : 'growing list'}, heartbeat ${beat?.status}`
+      return `first says ${said}, ${text.includes('#EXT-X-MAP') ? 'fMP4' : 'no EXT-X-MAP'}, ${text.includes('#EXT-X-ENDLIST') ? 'whole list' : 'growing list'}, heartbeat ${beat?.status}`
     } finally {
       await post('/track/transcode/quit', { guid: track.guid }).catch(() => {})
     }

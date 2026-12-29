@@ -172,8 +172,14 @@ export function createFnos({ state, cdnOrigin, now = Date.now, maxPageSize = 300
       const { codec, bitrate } = data.output ?? {}
       if (!t || t.accessStatus !== 0) return fail(res, 100005, 'NOT FOUND')
       if (!TRANSCODE_CODECS.has(codec)) return ok(res, { status: 'failed', errno: 8192, errmsg: 'unsupported codec' })
-      state().transcodes.set(t.guid, { codec, bitrate })
-      state().log.transcodes.push({ guid: t.guid, codec, bitrate: bitrate ?? null })
+      const job = state().transcodes.get(t.guid)
+      const goesOn = job?.codec === codec && job.bitrate === bitrate
+      state().transcodes.set(t.guid, { codec, bitrate, isReady: goesOn })
+      // Getting going takes until it's asked about again.
+      if (!goesOn) {
+        state().log.transcodes.push({ guid: t.guid, codec, bitrate: bitrate ?? null })
+        return ok(res, { status: 'processing' })
+      }
       ok(res, { status: 'ready', url: `${API}/track/hls/${t.guid}/preset.m3u8` })
     },
     'POST /track/transcode/heartbeat': (_, res, { data }) => {
@@ -200,6 +206,8 @@ export function createFnos({ state, cdnOrigin, now = Date.now, maxPageSize = 300
   async function login(res, data) {
     const hash = createHash('sha256').update(USER.password).digest('hex')
     state().log.logins++
+    // Sends the login on to the cloud drive, which no client may let it do.
+    if (data.username === 'moved') return res.writeHead(307, { Location: `${cdnOrigin()}/login` }).end()
     if (data.username !== USER.name || data.password !== hash) return fail(res, 120001, 'UNAUTHORIZED')
     if (!/^[0-9a-f]{32}$/.test(data.deviceId ?? '')) return fail(res, 100001, 'INVALID ARGS')
     const token = `mock+${md5(`${now()}-${state().log.logins}`)}/=`
@@ -231,7 +239,7 @@ export function createFnos({ state, cdnOrigin, now = Date.now, maxPageSize = 300
     }
     const [, id, name] = /^\/track\/hls\/([0-9a-f]+)\/([\w.]+)$/.exec(path) ?? []
     const job = id && state().transcodes.get(id)
-    if (!job || !FORMATS_BY_NAME.has(name)) return json(res, 404, { code: 100005, msg: 'NOT FOUND', data: null })
+    if (!job?.isReady || !FORMATS_BY_NAME.has(name)) return json(res, 404, { code: 100005, msg: 'NOT FOUND', data: null })
     if (name.endsWith('.m3u8')) state().log.streams.push(`${id}#${job.codec}`)
     return sendFile(req, res, `hls-${job.codec}/${name}`, contentType(name), { 'Cache-Control': 'no-store' })
   }

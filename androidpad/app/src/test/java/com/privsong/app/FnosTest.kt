@@ -212,12 +212,50 @@ class FnosTest {
         assertEquals(1, requests.count { it.path!!.endsWith("/transcode/quit") })
     }
 
+    @Test fun aTranscodeIsWaitedForUntilItIsReady() = runBlocking {
+        val replies = ArrayDeque(listOf("processing", "ready", "failed").map { "{\"status\":\"$it\"}" })
+        val session = serve { _, _ -> replies.removeFirst() }
+        fun prepare(id: String) = client.prepareStream(session, session.serverUrl + "music/api/v1/track/hls/$id/preset.m3u8#flac-320")
+        prepare("t1")
+        assertEquals("Asked again once it wasn't ready", 2, requests.size)
+        assertTrue(runCatching { prepare("t2") }.exceptionOrNull()?.message.orEmpty().contains("无法转码"))
+        assertEquals("A refusal is final", 3, requests.size)
+    }
+
+    @Test fun signingInFollowsNoRedirect() = runBlocking {
+        val elsewhere = MockWebServer()
+        try {
+            elsewhere.enqueue(MockResponse().setBody("{}"))
+            serve { _, _ -> null }
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (request.path!!.endsWith("/sys/config")) MockResponse().setBody("{\"code\":0,\"data\":{}}")
+                    else MockResponse().setResponseCode(307).setHeader("Location", elsewhere.url("/login"))
+            }
+            val failure = runCatching { client.authenticate(server.url("/").toString(), "demo", "demo-pass") }.exceptionOrNull()
+            assertEquals(307, (failure as ServerException.Server).status)
+            assertEquals("The password stays here", 0, elsewhere.requestCount)
+        } finally {
+            elsewhere.shutdown()
+        }
+    }
+
+    @Test fun signingOutEndsTheTranscodesAndThenTheLogin() = runBlocking {
+        val session = serve { path, _ -> if (path == "track/transcode") "{\"status\":\"ready\"}" else "null" }
+        client.prepareStream(session, session.serverUrl + "music/api/v1/track/hls/t1/preset.m3u8#flac-320")
+        client.signOut(session)
+        assertEquals(listOf("transcode", "quit", "logout"), requests.map { it.path!!.substringAfterLast('/') })
+        assertEquals("music-token=to%2Bken%2F%3D", requests.last().getHeader("Cookie"))
+        assertEquals(0L, requests.last().bodySize)
+    }
+
     @Test fun aPlayIsReportedOnceItIsHeard() = runBlocking {
         val session = serve { _, _ -> "null" }
         val song = FnosTrack("t1").toItem()
         client.reportPlayback(session, PlaybackEvent.STARTED, song, "play", false, 0, isPaused = true)
         assertTrue("A queue restored paused isn't a play", requests.isEmpty())
-        repeat(2) { client.reportPlayback(session, PlaybackEvent.PROGRESS, song, "play", false, 1_000, isPaused = false) }
+        client.reportPlayback(session, PlaybackEvent.HEARD, song, "play", false, 0, isPaused = false)
+        client.reportPlayback(session, PlaybackEvent.PROGRESS, song, "play", false, 1_000, isPaused = false)
         val event = AppJson.parseToJsonElement(requests.single().body.readUtf8()).jsonObject.getValue("events").jsonArray.single().jsonObject
         assertEquals("track_play", event.text("eventType"))
         assertEquals("t1", event.getValue("payload").jsonObject.text("trackGUID"))

@@ -102,6 +102,18 @@ final class SameServerCookies: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
+/// Leaves a redirect unfollowed: an API call goes where it's sent, or its password would go along.
+final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = NoRedirects()
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 // MARK: - Replies
 
 private struct FnosReply<Payload: Decodable>: Decodable {
@@ -245,6 +257,8 @@ struct FnosClient: MusicSource {
     /// What fnOS's own page asks for when a file can't be played as it is.
     private static let losslessKbps = 320
     private static let pageSize = 200
+    /// How long the transcoder may take to get its first piece ready.
+    private static let transcodeStart: Duration = .seconds(20)
     /// Formats AVFoundation doesn't read: those go straight to the transcode instead of failing first.
     private static let undecodable: Set<String> = [
         "ape", "dsf", "dff", "dsd", "wma", "wmav2", "wmapro", "wmalossless", "tta", "tak", "wv", "wavpack", "mpc", "ogg", "vorbis"
@@ -291,6 +305,15 @@ struct FnosClient: MusicSource {
             serverURL: base, userId: userId, username: login.user?.name ?? name, accessToken: token,
             serverId: config.serverGUID, kind: .fnos
         )
+    }
+
+    func signOut(_ session: ServerSession) async {
+        // First the transcodes, which it takes the login to end.
+        for songId in await state.endAll() { try? await send("track/transcode/quit", ["guid": songId], session: session) }
+        guard var request = try? URLRequest(url: Self.url("user/logout", [:], server: session.serverURL)) else { return }
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        _ = try? await call(request, query: [:], body: nil, token: session.accessToken)
     }
 
     func isSessionAuthorized(_ session: ServerSession) async -> Bool? {
@@ -549,13 +572,18 @@ struct FnosClient: MusicSource {
     func prepareStream(_ resource: AuthenticatedURL, session: ServerSession) async throws {
         guard let transcode = resource.transcode else { return }
         try await state.start(transcode) {
-            struct Answer: Decodable { let status: String? }
-            let answer: Answer = try await post("track/transcode", [
-                "guid": transcode.songId,
-                "output": ["codec": transcode.codec, "bitrate": transcode.kbps, "channel": 2] as [String: Any]
-            ], session: session)
-            guard answer.status == "ready" || answer.status == "success" else {
-                throw ServerError.rejected("飞牛音乐无法转码这首歌。")
+            struct Answer: Decodable { let status: String?; let errno: Int? }
+            let giveUp = ContinuousClock.now + Self.transcodeStart
+            while true {
+                let answer: Answer = try await post("track/transcode", [
+                    "guid": transcode.songId,
+                    "output": ["codec": transcode.codec, "bitrate": transcode.kbps, "channel": 2] as [String: Any]
+                ], session: session)
+                if answer.status == "ready" || answer.status == "success" { return }
+                // Anything but a refusal means the server is still getting going.
+                let isRefused = answer.status == nil || answer.status == "failed" || (answer.errno ?? 0) != 0
+                guard !isRefused, ContinuousClock.now < giveUp else { throw ServerError.rejected("飞牛音乐无法转码这首歌。") }
+                try await Task.sleep(for: .seconds(1))
             }
         } heartbeat: {
             let now = Int(Date().timeIntervalSince1970)
@@ -727,7 +755,7 @@ struct FnosClient: MusicSource {
             body: body.map { String(decoding: $0, as: UTF8.self) } ?? ""
         ), forHTTPHeaderField: "authx")
 
-        let (data, response) = try await session.data(for: request, delegate: SameServerCookies.shared)
+        let (data, response) = try await session.data(for: request, delegate: NoRedirects.shared)
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw ServerError.invalidResponse }
         guard (200..<300).contains(status) else { throw ServerError(statusCode: status) }
         guard let outcome = try? JSONDecoder().decode(FnosStatus.self, from: data) else {
@@ -799,6 +827,13 @@ actor FnosState {
                 if !Task.isCancelled { await heartbeat() }
             }
         })
+    }
+
+    /// The songs with a transcode; none is kept alive any more.
+    func endAll() -> [String] {
+        defer { jobs = [:] }
+        for job in jobs.values { job.heartbeat.cancel() }
+        return Array(jobs.keys)
     }
 
     /// The song whose transcode belonged to this play, if there is one; it no longer runs.

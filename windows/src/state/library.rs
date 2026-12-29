@@ -257,6 +257,15 @@ impl Library {
 
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         update_settings(cx, |settings| settings.clear_session());
+        if let Some(session) = self.session.clone() {
+            let client = self.client.clone();
+            // Not waited for: the server may be gone, or have dropped the login already.
+            std::thread::spawn(move || {
+                if let Err(error) = client.sign_out(&session) {
+                    log::debug!("signing out on the server failed: {error}");
+                }
+            });
+        }
         self.switch_account(None, cx);
     }
 

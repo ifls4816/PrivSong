@@ -57,7 +57,10 @@ test('serves ranges, redirects cloud files and needs a transcode before HLS', as
   assert.equal((await call('GET', playlist, { raw: true })).status, 404)
   const refused = await call('POST', '/track/transcode', { body: { guid: track('母带'), output: { codec: 'aac' } } })
   assert.equal(refused.data.errno, 8192)
-  await call('POST', '/track/transcode', { body: { guid: track('母带'), output: { codec: 'flac', bitrate: 320, channel: 2 } } })
+  const ask = async () => (await call('POST', '/track/transcode', { body: { guid: track('母带'), output: { codec: 'flac', bitrate: 320, channel: 2 } } })).data.status
+  assert.equal(await ask(), 'processing')
+  assert.equal((await call('GET', playlist, { raw: true })).status, 404)
+  assert.equal(await ask(), 'ready')
   assert.match(await (await call('GET', playlist, { raw: true })).text(), /^#EXTM3U/)
 })
 

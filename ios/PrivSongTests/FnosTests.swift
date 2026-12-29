@@ -115,6 +115,7 @@ final class FnosTests: XCTestCase {
         let transcodes: [Transcode]
         let badSignatures: [String]
         let leakedCookies: Int
+        let leakedLogins: Int
         let favorites: [String]
     }
 
@@ -143,6 +144,28 @@ final class FnosTests: XCTestCase {
             _ = try await MusicClient().authenticate(kind: .fnos, server: server.absoluteString, username: "demo", password: "wrong")
             XCTFail("Signed in")
         } catch ServerError.invalidCredentials {}
+    }
+
+    func testAPasswordFollowsNoRedirect() async throws {
+        let server = try server()
+        _ = try await signIn(.fnos, server)
+        do {
+            _ = try await MusicClient().authenticate(kind: .fnos, server: server.absoluteString, username: "moved", password: "demo-pass")
+            XCTFail("Signed in")
+        } catch ServerError.server(statusCode: let status) {
+            XCTAssertEqual(status, 307)
+        }
+        let seen = try await state(server)
+        XCTAssertEqual(seen.leakedLogins, 0)
+    }
+
+    func testSigningOutEndsTheLogin() async throws {
+        let (client, session) = try await signIn(.fnos, try server())
+        let before = await client.isSessionAuthorized(session)
+        XCTAssertEqual(before, true)
+        await client.signOut(session)
+        let after = await client.isSessionAuthorized(session)
+        XCTAssertEqual(after, false)
     }
 
     func testLibraryPlaylistsAndFavoritesOnBothKindsOfServer() async throws {

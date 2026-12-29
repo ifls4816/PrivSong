@@ -165,6 +165,14 @@ impl MusicClient {
         }
     }
 
+    /// Ends the login on the server, where that takes asking.
+    pub fn sign_out(&self, session: &ServerSession) -> Result<()> {
+        match session.kind {
+            SourceKind::Emby => Ok(()),
+            SourceKind::Fnos => self.fnos.sign_out(session),
+        }
+    }
+
     /// Whether the server still takes the token. None when it couldn't be reached or answered
     /// something else, which says nothing about the token.
     pub fn is_session_authorized(&self, session: &ServerSession) -> Option<bool> {
@@ -479,6 +487,8 @@ mod tests {
 
         client.report_heard(&session, &song.id).unwrap();
         assert_eq!(client.library_content(&session).unwrap().play_history.unwrap()[0], song.id);
+        client.sign_out(&session).unwrap();
+        assert_eq!(client.is_session_authorized(&session), Some(false));
         assert_eq!(state(&server)["badSignatures"], serde_json::json!([]));
     }
 }

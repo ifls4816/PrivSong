@@ -70,6 +70,13 @@ internal fun skipsPastFailure(skippedInARow: Int, queueSize: Int): Boolean =
     skippedInARow < minOf(queueSize, MAX_SKIPS_IN_A_ROW)
 
 /**
+ * Whether a change of item begins another play. A song coming round again does; one that goes on from
+ * its next stream, after the last failed, is a new item in the queue but still the play [heard] before.
+ */
+internal fun beginsNewPlay(reason: Int, heard: String?, playSessionId: String?): Boolean =
+    reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED || heard != playSessionId
+
+/**
  * Plays the queue in the background with a media notification, the counterpart of the iOS
  * PlayerController + NowPlayingCoordinator + RemoteCommandCoordinator.
  *
@@ -103,6 +110,8 @@ class PlaybackService : MediaSessionService() {
     private var reportedItem: AudioItem? = null
     private var reportedSessionId: String? = null
     private var reportedTranscode = false
+    /** The play the server has been told is heard. */
+    private var heardPlay: String? = null
     private var lastPositionMs = 0L
     private var tickerJob: Job? = null
     private var queueSaveJob: Job? = null
@@ -177,19 +186,23 @@ class PlaybackService : MediaSessionService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> =
-            Futures.immediateFuture(mediaItems.mapNotNull { resolve(it) }.toMutableList())
+        ): ListenableFuture<MutableList<MediaItem>> {
+            val quality = repo.currentQuality
+            return Futures.immediateFuture(mediaItems.mapNotNull { resolve(it, quality) }.toMutableList())
+        }
     }
 
-    /** A queued item carries only the song id and its metadata; here it gets its stream URL. */
-    private fun resolve(item: MediaItem): MediaItem? {
+    /**
+     * A queued item carries only the song id and its metadata; here it gets its stream URL. The quality is
+     * the caller's to look up, once for all the songs it queues: that asks the system about the network.
+     */
+    private fun resolve(item: MediaItem, quality: PlaybackQuality): MediaItem? {
         val song = repo.song(item.mediaId) ?: return null
         if (song.netease != null) {
             return item.buildUpon().setUri(NETEASE_SCHEME + "://play/" + Uri.encode(song.id)).setMimeType(MimeTypes.AUDIO_MPEG).build()
         }
         val session = repo.session.value ?: return null
         val playSessionId = newPlaySessionId()
-        val quality = repo.currentQuality
         val candidates = repo.streamCandidates(session, song, quality, playSessionId)
         if (candidates.isEmpty()) return null
         val r = Resolved(candidates, quality, playSessionId, session.accountId)
@@ -212,7 +225,8 @@ class PlaybackService : MediaSessionService() {
         if (index == C.INDEX_UNSET || index == player.currentMediaItemIndex) return
         val item = player.getMediaItemAt(index)
         val r = resolved[item.mediaId] ?: return
-        if (r.quality != repo.currentQuality) resolve(item)?.let { player.replaceMediaItem(index, it) }
+        val quality = repo.currentQuality
+        if (r.quality != quality) resolve(item, quality)?.let { player.replaceMediaItem(index, it) }
     }
 
     // ---- NetEase streams ----
@@ -255,6 +269,7 @@ class PlaybackService : MediaSessionService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             neteaseRetried.clear()
             historyItemId = null
+            if (beginsNewPlay(reason, heardPlay, mediaItem?.mediaId?.let { resolved[it]?.playSessionId })) heardPlay = null
             reportStopped()
             reportStarted(mediaItem)
             releaseStreams()
@@ -451,6 +466,10 @@ class PlaybackService : MediaSessionService() {
     private fun reportProgress() {
         val song = reportedItem ?: return
         val id = reportedSessionId ?: return
+        if (player.isPlaying && heardPlay != id) {
+            heardPlay = id
+            send(PlaybackEvent.HEARD, song, id, reportedTranscode, player.currentPosition, false)
+        }
         send(PlaybackEvent.PROGRESS, song, id, reportedTranscode, player.currentPosition, !player.isPlaying)
     }
 
@@ -523,7 +542,8 @@ class PlaybackService : MediaSessionService() {
             } ?: return@launch
             if (player.mediaItemCount > 0 || saved.songs.isEmpty() || repo.session.value != session) return@launch
             repo.registerQueued(saved.songs)
-            val items = saved.songs.mapNotNull { resolve(PlayerConnection.mediaItemFor(it, repo)) }
+            val quality = repo.currentQuality
+            val items = saved.songs.mapNotNull { resolve(PlayerConnection.mediaItemFor(it, repo), quality) }
             if (items.isEmpty()) return@launch
             player.setMediaItems(items, saved.index.coerceIn(0, items.lastIndex), saved.positionMs)
             player.shuffleModeEnabled = saved.shuffle

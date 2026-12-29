@@ -44,6 +44,8 @@ enum ServerKind: String, Codable, CaseIterable, Identifiable, Sendable {
 /// from: that is what saved libraries and queues hold.
 protocol MusicSource: Sendable {
     func authenticate(kind: ServerKind, server: String, username: String, password: String) async throws -> ServerSession
+    /// Ends what the server still does for the session, then the login itself, where that takes asking.
+    func signOut(_ session: ServerSession) async
     /// False when the server turns the token down, nil when it couldn't be asked.
     func isSessionAuthorized(_ session: ServerSession) async -> Bool?
     /// The server's own address on the current network, when it answers there.
@@ -93,6 +95,7 @@ protocol MusicSource: Sendable {
 
 extension MusicSource {
     func prepareStream(_ resource: AuthenticatedURL, session: ServerSession) async throws {}
+    func signOut(_ session: ServerSession) async {}
 }
 
 /// Both kinds of server behind one: each call goes to the one its session is on.
@@ -111,6 +114,10 @@ struct MusicClient: MusicSource {
 
     func authenticate(kind: ServerKind, server: String, username: String, password: String) async throws -> ServerSession {
         try await source(kind).authenticate(kind: kind, server: server, username: username, password: password)
+    }
+
+    func signOut(_ session: ServerSession) async {
+        await source(session).signOut(session)
     }
 
     func isSessionAuthorized(_ session: ServerSession) async -> Bool? {

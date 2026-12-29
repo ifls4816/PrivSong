@@ -473,6 +473,8 @@ final class AppStore {
 
     func signOut() {
         let account = session?.account
+        // Not waited for: the server may be gone, or have dropped the login already.
+        if let session { Task { [client] in await client.signOut(session) } }
         signInAttempt = nil
         isConnecting = false
         activateSession(nil, forgetPreviousAccount: true)

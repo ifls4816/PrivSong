@@ -38,6 +38,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.time.Instant
@@ -228,7 +229,8 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
     override val kind = ServerKind.FNOS
     override val features = SourceFeatures(ordersPlaylists = false, keepsPositions = false, playlistNameLimit = 32)
 
-    private val api = http.newBuilder().callTimeout(45, TimeUnit.SECONDS).build()
+    /** An API call goes where it's sent and nowhere else: a redirect would take the password along. */
+    private val api = http.newBuilder().callTimeout(45, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private val deviceId = deviceId.replace("-", "").lowercase()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -257,6 +259,12 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
         val userId = user?.text("guid")
         if (token.isNullOrEmpty() || userId.isNullOrEmpty()) throw IOException("飞牛音乐没有返回登录信息")
         return ServerSession(base.toString(), userId, user?.text("name")?.ifEmpty { null } ?: username.trim(), token, ServerKind.FNOS)
+    }
+
+    override suspend fun signOut(session: ServerSession) {
+        // First the transcodes, which it takes the login to end.
+        for (id in letGo(keep = emptySet())) orNull("transcode quit") { send(session, "track/transcode/quit") { put("guid", id) } }
+        call(session, post(session.serverUrl.toHttpUrlOrNull() ?: throw ServerException.InvalidUrl(), "user/logout", ""))
     }
 
     // ---- Library ----
@@ -401,12 +409,7 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
         val (codec, kbps) = output.split('-').takeIf { it.size == 2 } ?: return
         val id = address.pathSegments.getOrNull(address.pathSize - 2) ?: return
         synchronized(transcodes) { if (transcodes[id]?.output == output) return }
-        val request = post(session, "track/transcode") {
-            put("guid", id)
-            putJsonObject("output") { put("codec", codec); put("bitrate", kbps.toInt()); put("channel", 2) }
-        }
-        val status = (callBlocking(session, request) as? JsonObject)?.text("status")
-        if (status != "ready" && status != "success") throw IOException("飞牛音乐无法转码这首歌（$codec）")
+        startTranscode(session, id, codec, kbps.toInt())
         val heartbeat = scope.launch {
             while (true) {
                 delay(HEARTBEAT_MS)
@@ -418,24 +421,41 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
         synchronized(transcodes) { transcodes.put(id, Transcode(output, heartbeat)) }?.heartbeat?.cancel()
     }
 
-    override fun releaseStreams(session: ServerSession, keep: Set<String>) {
-        val done = synchronized(transcodes) {
-            val ids = transcodes.keys.filterNot { it in keep }
-            ids.onEach { transcodes.remove(it)?.heartbeat?.cancel() }
+    /** Asks until there is something to play. The server may take a moment to get going, which isn't a refusal. */
+    private fun startTranscode(session: ServerSession, id: String, codec: String, kbps: Int) {
+        val giveUpAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(TRANSCODE_START_S)
+        while (true) {
+            val answer = callBlocking(session, post(session, "track/transcode") {
+                put("guid", id)
+                putJsonObject("output") { put("codec", codec); put("bitrate", kbps); put("channel", 2) }
+            }) as? JsonObject
+            val status = answer?.text("status")
+            if (status == "ready" || status == "success") return
+            val refused = status == null || status == "failed" || (answer?.get("errno")?.jsonPrimitive?.intOrNull ?: 0) != 0
+            if (refused || System.nanoTime() > giveUpAt) throw IOException("飞牛音乐无法转码这首歌（$codec）")
+            try {
+                Thread.sleep(1_000)
+            } catch (e: InterruptedException) {
+                // The player has moved on.
+                throw InterruptedIOException()
+            }
         }
-        for (id in done) scope.launch { orNull("transcode quit") { send(session, "track/transcode/quit") { put("guid", id) } } }
     }
 
-    /** The last play told to the server; fnOS wants to hear of each once, when it is really heard. */
-    private var reportedPlay: String? = null
+    /** Stops keeping the transcodes of all songs but [keep] alive. Returns whose the server is to end. */
+    private fun letGo(keep: Set<String>): List<String> = synchronized(transcodes) {
+        transcodes.keys.filterNot { it in keep }.onEach { transcodes.remove(it)?.heartbeat?.cancel() }
+    }
+
+    override fun releaseStreams(session: ServerSession, keep: Set<String>) {
+        for (id in letGo(keep)) scope.launch { orNull("transcode quit") { send(session, "track/transcode/quit") { put("guid", id) } } }
+    }
 
     override suspend fun reportPlayback(
         session: ServerSession, event: PlaybackEvent, item: AudioItem, playSessionId: String, transcoding: Boolean,
         positionMs: Long, isPaused: Boolean,
     ) {
-        // STARTED comes as a song is opened, which it may turn out not to survive.
-        if (event != PlaybackEvent.PROGRESS || isPaused || reportedPlay == playSessionId) return
-        reportedPlay = playSessionId
+        if (event != PlaybackEvent.HEARD) return
         send(session, "event/report") {
             put("events", buildJsonArray {
                 add(buildJsonObject {
@@ -509,10 +529,11 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
     private fun post(session: ServerSession, path: String, body: JsonObjectBuilder.() -> Unit): Request =
         post(session.serverUrl.toHttpUrlOrNull() ?: throw ServerException.InvalidUrl(), path, body)
 
-    private fun post(base: HttpUrl, path: String, body: JsonObjectBuilder.() -> Unit): Request {
-        val text = buildJsonObject(body).toString()
+    private fun post(base: HttpUrl, path: String, body: JsonObjectBuilder.() -> Unit): Request = post(base, path, buildJsonObject(body).toString())
+
+    private fun post(base: HttpUrl, path: String, text: String): Request {
         val request = Request.Builder().url(base.newBuilder().addPathSegments(FnosProtocol.API + path).build())
-            .post(text.toByteArray().toRequestBody(JSON)).build()
+            .post(text.toByteArray().toRequestBody(JSON.takeIf { text.isNotEmpty() })).build()
         return signed(request, text)
     }
 
@@ -547,6 +568,8 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
         const val PAGE_SIZE = 200
         const val HISTORY_SIZE = 100
         const val HEARTBEAT_MS = 10_000L
+        /** How long the transcoder may take to get its first piece ready. */
+        const val TRANSCODE_START_S = 20L
         /** What fnOS's own page asks for when it can't play a file itself. */
         const val LOSSLESS_KBPS = 320
         const val UNAUTHORIZED = 120_001

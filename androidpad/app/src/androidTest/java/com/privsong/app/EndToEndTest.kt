@@ -79,6 +79,13 @@ class EndToEndTest {
         compose.runOnUiThread { app.player.previous() }
         waitUntil("the first song plays") { app.player.state.value.current?.id == pair[0].id && app.player.state.value.isPlaying }
 
+        // On repeat each time through is a play of its own.
+        fun plays() = strings("plays").count { it == pair[0].id }
+        waitUntil("the first time through is reported") { plays() == 1 }
+        compose.runOnUiThread { repeat(2) { app.player.cycleRepeat() }; app.player.seekTo(17_000) }
+        waitUntil("the second time through is reported too") { plays() == 2 }
+        compose.runOnUiThread { app.player.cycleRepeat() }
+
         // Songs that can't be played as they are: a track of a disc, a format no phone decodes, a redirect.
         for (title in listOf("现场 第一首", "母带", "云端")) {
             val song = song(title)

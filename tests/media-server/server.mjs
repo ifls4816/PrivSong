@@ -23,6 +23,7 @@ export async function startServer({ port = 0, host = '127.0.0.1', maxPageSize } 
   // The cloud drive a stream can redirect to: another origin, which must never see the token.
   const cdn = createServer((req, res) => {
     if (req.headers.cookie) state.log.leakedCookies++
+    if (req.method === 'POST') state.log.leakedLogins++
     if (req.url.startsWith('/cloud/')) return sendFile(req, res, req.url.slice(7), 'audio/mpeg')
     res.writeHead(404).end()
   })

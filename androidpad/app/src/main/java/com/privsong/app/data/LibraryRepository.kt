@@ -120,7 +120,8 @@ class LibraryRepository(
 
     fun signOut() {
         refreshJob?.cancel()
-        releaseStreams(keep = emptySet())
+        // Not waited for: the server may be gone, or have dropped the login already.
+        _session.value?.let { session -> scope.launch { orNull("sign-out") { source(session).signOut(session) } } }
         sessionStore.clearToken()
         _session.value = null
         audiobookEpisodeIds = emptySet()
