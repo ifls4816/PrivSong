@@ -157,8 +157,11 @@ struct TVFoldersView: View {
     var body: some View {
         Group {
             if let folders, !folders.isEmpty {
-                List(folders) { folder in
-                    NavigationLink(value: folder) { Label(folder.name, systemImage: "folder.fill") }
+                VStack(alignment: .leading, spacing: 24) {
+                    Text("文件夹").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    List(folders) { folder in
+                        NavigationLink(value: folder) { Label(folder.name, systemImage: "folder.fill") }
+                    }
                 }
             } else if folders != nil || failure != nil {
                 ContentUnavailableView(failure ?? "暂无文件夹", systemImage: "folder")
@@ -166,7 +169,6 @@ struct TVFoldersView: View {
                 ProgressView()
             }
         }
-        .navigationTitle("文件夹")
         .task {
             do { folders = try await store.fetchRealtimeMusicFolders() } catch { failure = error.localizedDescription }
         }

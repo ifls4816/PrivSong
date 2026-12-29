@@ -162,10 +162,11 @@ struct TVSongsView: View {
             TVEmptyState(title: "暂无歌曲", systemImage: "music.note")
         } else {
             VStack(alignment: .leading, spacing: 24) {
-                HStack(spacing: 32) {
-                    TVPlayButtons(songs: store.songs)
-                    Spacer()
+                HStack(alignment: .firstTextBaseline, spacing: 28) {
+                    Text("歌曲").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
                     Text("\(store.songs.count) 首歌曲").foregroundStyle(.secondary)
+                    Spacer()
+                    TVPlayButtons(songs: store.songs)
                 }
                 .focusSection()
                 TVSongList(songs: store.songs)
@@ -193,6 +194,22 @@ struct TVFavoritesView: View {
     }
 }
 
+/// Cards of one kind, as many to a row as fit.
+private struct TVGridPage<Cards: View>: View {
+    let title: String
+    @ViewBuilder let cards: Cards
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: TVLayout.grid, alignment: .leading, spacing: 56) { cards }
+            }
+        }
+        .scrollClipDisabled()
+    }
+}
+
 struct TVAlbumsView: View {
     @Environment(AppStore.self) private var store
 
@@ -200,18 +217,14 @@ struct TVAlbumsView: View {
         if store.albums.isEmpty {
             TVEmptyState(title: "暂无专辑", systemImage: "square.stack")
         } else {
-            ScrollView {
-                LazyVGrid(columns: TVLayout.grid, spacing: 56) {
-                    ForEach(store.albums) { album in
-                        NavigationLink(value: album) {
-                            TVCardLabel(title: album.title, detail: album.artist, artwork: album.representativeSong.flatMap { store.imageURL(for: $0) })
-                        }
-                        .tvCard()
+            TVGridPage(title: "专辑") {
+                ForEach(store.albums) { album in
+                    NavigationLink(value: album) {
+                        TVCardLabel(title: album.title, detail: album.artist, artwork: album.representativeSong.flatMap { store.imageURL(for: $0) })
                     }
+                    .tvCard()
                 }
-                .padding(.vertical, 20)
             }
-            .scrollClipDisabled()
         }
     }
 }
@@ -223,21 +236,17 @@ struct TVArtistsView: View {
         if store.artists.isEmpty {
             TVEmptyState(title: "暂无艺人", systemImage: "music.mic")
         } else {
-            ScrollView {
-                LazyVGrid(columns: TVLayout.grid, spacing: 56) {
-                    ForEach(store.artists) { artist in
-                        NavigationLink(value: artist) {
-                            TVCardLabel(
-                                title: artist.name, detail: "\(artist.songs.count) 首歌曲",
-                                artwork: artist.representativeSong.flatMap { store.imageURL(for: $0) }, isRound: true
-                            )
-                        }
-                        .tvCard(isRound: true)
+            TVGridPage(title: "艺人") {
+                ForEach(store.artists) { artist in
+                    NavigationLink(value: artist) {
+                        TVCardLabel(
+                            title: artist.name, detail: "\(artist.songs.count) 首歌曲",
+                            artwork: artist.representativeSong.flatMap { store.imageURL(for: $0) }, isRound: true
+                        )
                     }
+                    .tvCard(isRound: true)
                 }
-                .padding(.vertical, 20)
             }
-            .scrollClipDisabled()
         }
     }
 }
@@ -264,13 +273,9 @@ struct TVPlaylistsView: View {
         if store.playlists.isEmpty {
             TVEmptyState(title: "暂无歌单", systemImage: "music.note.list")
         } else {
-            ScrollView {
-                LazyVGrid(columns: TVLayout.grid, spacing: 56) {
-                    ForEach(store.orderedPlaylists) { TVPlaylistCard(playlist: $0) }
-                }
-                .padding(.vertical, 20)
+            TVGridPage(title: "歌单") {
+                ForEach(store.orderedPlaylists) { TVPlaylistCard(playlist: $0) }
             }
-            .scrollClipDisabled()
         }
     }
 }
@@ -294,13 +299,9 @@ struct TVAudiobooksView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: TVLayout.grid, spacing: 56) {
-                ForEach(store.audiobooks) { TVAudiobookCard(audiobook: $0) }
-            }
-            .padding(.vertical, 20)
+        TVGridPage(title: "有声书") {
+            ForEach(store.audiobooks) { TVAudiobookCard(audiobook: $0) }
         }
-        .scrollClipDisabled()
     }
 }
 

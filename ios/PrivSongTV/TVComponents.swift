@@ -3,7 +3,8 @@ import SwiftUI
 /// Sizes for a 1920×1080 pt screen seen from across the room.
 enum TVLayout {
     static let card: CGFloat = 260
-    static let cardSpacing: CGFloat = 44
+    /// Six cards fill the 1760 pt between the screen's margins.
+    static let cardSpacing: CGFloat = 40
     static let grid = [GridItem(.adaptive(minimum: card, maximum: card), spacing: cardSpacing, alignment: .top)]
 }
 

@@ -50,7 +50,7 @@ final class TVEndToEndTests: XCTestCase {
         // Every part of the library is behind a tile on the first page.
         for (page, content) in [
             ("albums", "晨光"), ("artists", "林一"), ("playlists", "通勤"), ("songs", "36 首歌曲"),
-            ("audiobooks", "长篇故事"), ("favorites", "霓虹"), ("folders", "音乐")
+            ("audiobooks", "长篇故事"), ("favorites", "霓虹"), ("folders", "晨光")
         ] {
             openLibrary(page)
             XCTAssertTrue(element(containing: content).waitForExistence(timeout: 15), "\(page) shows \(content)")
