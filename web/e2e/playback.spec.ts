@@ -90,6 +90,22 @@ test('plays formats no browser knows through a transcode, and ends each one', as
   expect((await server.state()).badSignatures).toEqual([])
 })
 
+test('says when the page is from before an update that it needs', async ({ page, server, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Safari plays transcodes by itself')
+  await signedIn(page, server)
+  await openAlbum(page, '现场')
+  await page.route(/\/assets\/hls.*\.js/, (route) => route.fulfill({ status: 404, body: 'Not found' }))
+  await playSong(page, '现场 第一首')
+  const dialog = page.getByRole('dialog', { name: '私音已更新' })
+  await expect(dialog).toBeVisible()
+  await expect(bar(page).locator('.player-title')).toHaveText('现场 第一首')
+  await page.unroute(/\/assets\/hls.*\.js/)
+  await dialog.getByRole('button', { name: '刷新页面' }).click()
+  await expect(dialog).toHaveCount(0)
+  await bar(page).getByRole('button', { name: '播放', exact: true }).click()
+  await expectSound(page)
+})
+
 test('asks for the chosen bitrate', async ({ page, server, sound, browserName }) => {
   test.skip(!sound.transcodes, 'This browser plays no HLS on this machine')
   await signedIn(page, server)

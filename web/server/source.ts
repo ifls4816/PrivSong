@@ -32,14 +32,15 @@ export interface Source {
   search(term: string): Promise<Track[]>
   folder(parent: string | null): Promise<FolderContent>
   progress(ids: string[]): Promise<Record<string, Progress>>
-  lyrics(id: string): Promise<Lyrics | null>
+  /** For one track of a whole-disc file, `isCue`, the file's own tags are the disc's and say nothing. */
+  lyrics(id: string, isCue: boolean): Promise<Lyrics | null>
 
   playlistTracks(id: string): Promise<Track[]>
   createPlaylist(name: string): Promise<Playlist>
   renamePlaylist(id: string, name: string): Promise<void>
   deletePlaylist(id: string): Promise<void>
   addToPlaylist(id: string, trackIds: string[]): Promise<void>
-  /** Makes the playlist hold exactly `next`, provided it still holds `expected`. */
+  /** Makes the playlist hold exactly `next`, provided it still holds `expected`. Throws `conflict` when it doesn't. */
   replacePlaylist(id: string, expected: string[], next: string[]): Promise<void>
 
   cover(id: string, size: number): UpstreamRequest

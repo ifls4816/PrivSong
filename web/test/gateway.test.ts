@@ -18,12 +18,14 @@ const origin = (server: Server) => `http://127.0.0.1:${(server.address() as Addr
 beforeAll(async () => {
   // An fnOS that takes a moment to get a transcode going.
   nas = await listen(createServer((req, res) => {
-    const path = req.url!.replace('/music/api/v1', '')
+    const path = req.url!.replace('/music/api/v1', '').replace(/\?.*/, '')
     seen.push(path)
     const reply = (value: unknown) => res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ code: 0, data: value }))
     if (path === '/user/password-login') reply({ userToken: 'token', user: { guid: 'u', name: 'u' } })
     else if (path === '/track/transcode') setTimeout(() => reply({ status: 'ready' }), 150)
     else if (path.startsWith('/track/stream')) res.writeHead(302, { Location: 'http://127.0.0.2:1/admin' }).end()
+    else if (path === '/lyric/list') reply({ list: [{ guid: 'l', content: ' ' }], preferred: 'l' })
+    else if (path === '/track/playlist-detail/list') reply({ list: [{ guid: 'a' }, { guid: 'b' }], total: 2 })
     else if (path.endsWith('.m3u8')) res.end('#EXTM3U\n#EXTINF:5,\nseg0.m4s\n')
     else reply(null)
   }))
@@ -84,4 +86,26 @@ it('fetches nothing from inside the network for a server that anyone could have 
   expect(await stream(gateway, cookie)).toMatchObject({ code: 'unreachable' })
   open.closeAllConnections()
   open.close()
+})
+
+it('leaves the tags of a whole-disc file alone when asked for one track of it', async () => {
+  const lyrics = async (path: string) => (await fetch(`${origin(gateway)}/api/tracks/song/lyrics${path}`, { headers: { Cookie: cookie } })).json()
+  expect(await lyrics('?cue')).toBeNull()
+  expect(seen).toEqual(['/lyric/list'])
+  await lyrics('')
+  expect(seen).toContain('/track/stream')
+})
+
+it('changes a playlist only as long as it is the one that was opened', async () => {
+  const replace = async (expected: string[], next: string[]) => {
+    seen.length = 0
+    const response = await fetch(`${origin(gateway)}/api/playlists/p/tracks`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: origin(gateway), Cookie: cookie }, body: JSON.stringify({ expected, next }),
+    })
+    return [response.status, ...seen.filter((path) => path.startsWith('/playlist'))]
+  }
+  expect(await replace(['a', 'b'], ['b', 'c'])).toEqual([200, '/playlist/remove-track', '/playlist/add-track'])
+  // A song was added on another device, or taken out there.
+  expect(await replace(['a'], [])).toEqual([409])
+  expect(await replace(['a', 'c'], [])).toEqual([409])
 })

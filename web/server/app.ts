@@ -171,7 +171,7 @@ const SIGNED_IN: [method: string, path: RegExp, handler: Handler<SignedIn>][] = 
     }
     await sendMedia(res, upstream, { ...MEDIA_HEADERS, 'Content-Type': type, 'Cache-Control': 'private, max-age=604800' })
   }],
-  ['GET', /^\/api\/tracks\/([\w-]{1,64})\/lyrics$/, ({ source, params: [id] }) => source.lyrics(id!)],
+  ['GET', /^\/api\/tracks\/([\w-]{1,64})\/lyrics$/, ({ source, url, params: [id] }) => source.lyrics(id!, url.searchParams.has('cue'))],
   ['GET', /^\/api\/tracks\/([\w-]{1,64})\/stream$/, (context) => sendFile(context, context.source.original(context.params[0]!))],
   ['GET', /^\/api\/tracks\/([\w-]{1,64})\/hls\/start\.m3u8$/, async (context) => {
     const { source, url, signal, params: [id] } = context

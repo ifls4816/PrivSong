@@ -20,9 +20,12 @@ export interface DeckListener {
   waiting(deck: Deck): void
   moved(deck: Deck): void
   ended(deck: Deck): void
-  /** None of the song's streams played. For one of NetEase's that it gave no stream for, `reason` is why. */
+  /** None of the song's streams played. `reason` is why, for one that NetEase gave no stream for and for a page that is outdated. */
   failed(deck: Deck, reason?: unknown): void
 }
+
+/** The code that plays transcodes couldn't be fetched: most likely the gateway has another build by now. */
+export class PageOutdated extends Error {}
 
 /** An id for one playing of one song. crypto.randomUUID only exists over HTTPS. */
 const newPlayId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -41,6 +44,8 @@ export class Deck {
   private streams: Stream[] = []
   private at = 0
   private failedAt: number | null = null
+  /** Whether a transcode was passed over because this page can't play any. */
+  private isOutdated = false
   /** Whether the transcode has been made again since the song last sounded. */
   private renewed = false
   /** Whether it should be sounding, which the element forgets whenever its source changes. */
@@ -107,6 +112,7 @@ export class Deck {
     this.streams = streams
     this.at = 0
     this.failedAt = null
+    this.isOutdated = false
     this.renewed = false
     this.wanted = false
     this.open(position)
@@ -218,7 +224,10 @@ export class Deck {
       hls.attachMedia(this.audio)
       if (this.wanted) this.play()
     })
-    const failed = this.whileOpen(() => this.fail())
+    const failed = this.whileOpen(() => {
+      this.isOutdated = true
+      this.fail()
+    })
     try {
       attach((await import('hls.js/light')).default)
     } catch {
@@ -270,7 +279,7 @@ export class Deck {
     this.close()
     if (!again) this.at++
     if (reason !== undefined || !this.stream) {
-      this.listener.failed(this, reason)
+      this.listener.failed(this, reason ?? (this.isOutdated ? new PageOutdated() : undefined))
       return
     }
     this.open(position)

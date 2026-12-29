@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer as createSocketServer, type AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchText, mapLimited, openMedia } from '../server/upstream'
 
@@ -85,6 +85,18 @@ describe('media requests', () => {
     expect([beyond.status, beyond.headers.get('content-range'), beyond.url]).toEqual([416, 'bytes */4', `${origin(plain)}/beyond`])
     plain.closeAllConnections()
     plain.close()
+  })
+
+  it('survive a reply that is none', async () => {
+    let line = ''
+    const odd = createSocketServer((socket) => { socket.once('data', () => { socket.end(line) }).on('error', () => {}) })
+    await new Promise<void>((resolve) => { odd.listen(0, '127.0.0.1', resolve) })
+    const url = `http://127.0.0.1:${(odd.address() as AddressInfo).port}/`
+    const code = () => openMedia({ url, credentials: {} }).then(() => null, (error: { code: string }) => error.code)
+    line = 'HTTP/1.1 999 Odd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+    expect(await code()).toBe('upstream')
+    for (line of ['HTTP/1.1 101 Switching\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n', 'nonsense', '']) expect(await code()).toBe('unreachable')
+    odd.close()
   })
 
   it('stop when the listener hangs up, before the reply and during it', async () => {

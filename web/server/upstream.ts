@@ -57,13 +57,23 @@ function ask(url: URL, hop: Hop): Promise<{ response: Response; address: string 
     const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
       // A connection of its own: one that's kept was made without looking where to.
       url, { method, headers, signal, ...(home === null ? {} : { agent: false, lookup: lookupOutside(home) }) },
-      (answer) => resolve({ response: toResponse(answer, url, method), address: plainAddress(answer.socket.remoteAddress ?? '') }),
+      (answer) => {
+        try {
+          resolve({ response: toResponse(answer, url, method), address: plainAddress(answer.socket.remoteAddress ?? '') })
+        } catch {
+          // A status or a header that no response can have. Thrown from here it would end the gateway.
+          answer.destroy()
+          reject(new GatewayError('upstream', '服务器返回了无法识别的回复'))
+        }
+      },
     )
     request.on('error', (error: NodeJS.ErrnoException) => {
       // The server closed a connection that was kept for the next request, just as that one came.
       if (request.reusedSocket && error.code === 'ECONNRESET') resolve(ask(url, hop))
       else reject(error)
     })
+    // It can also end without a word, as after an answer that only wants to change the protocol.
+    request.on('close', () => reject(new Error('closed without a reply')))
     request.end()
   })
 }

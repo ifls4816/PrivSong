@@ -19,7 +19,7 @@ import { openLibrary } from './state/library'
 import { netease, signOutOfNetease } from './state/netease'
 import { session } from './state/session'
 import { useStore } from './state/store'
-import { panels } from './state/ui'
+import { outdated, panels } from './state/ui'
 import { EmptyState, Spinner } from './ui/controls'
 import { ConfirmDialog, DialogHost } from './ui/Dialog'
 import { usePhone } from './ui/hooks'
@@ -65,6 +65,7 @@ export function App() {
     <>
       {account ? <Shell /> : checking ? <main className="starting"><Spinner label="正在启动" /></main> : <SignIn />}
       <Expired />
+      <Outdated />
       {account && <NeteaseNotice />}
       <DialogHost />
       <MenuHost />
@@ -101,6 +102,15 @@ function Expired() {
   return (
     <ConfirmDialog title="登录已过期" confirm="重新登录" cancel="稍后" onClose={() => session.patch({ expired: false })} onConfirm={leave}>
       服务器不再接受当前的登录，需要重新登录才能播放和同步。已缓存的资料库仍可浏览。
+    </ConfirmDialog>
+  )
+}
+
+function Outdated() {
+  if (!useStore(outdated)) return null
+  return (
+    <ConfirmDialog title="私音已更新" confirm="刷新页面" cancel="稍后" onClose={() => outdated.set(false)} onConfirm={() => window.location.reload()}>
+      这个页面还是旧版本，放不了需要转码的歌曲。刷新后可以从现在的位置继续播放。
     </ConfirmDialog>
   )
 }

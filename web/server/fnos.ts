@@ -270,13 +270,14 @@ export class FnosSource implements Source {
     return {}
   }
 
-  async lyrics(id: string): Promise<Lyrics | null> {
+  async lyrics(id: string, isCue: boolean): Promise<Lyrics | null> {
     const reply = await this.get<{ list?: { guid: string; content?: string; offset?: number }[]; preferred?: string }>(
       '/lyric/list', { trackGUID: id },
     )
     const written = (reply.list ?? []).filter((l) => l.content?.trim())
     const chosen = written.find((l) => l.guid === reply.preferred) ?? written[0]
     if (chosen) return { text: chosen.content!, offset: chosen.offset ?? 0 }
+    if (isCue) return null
     const text = await readEmbeddedLyrics(this.original(id)[0]!)
     return text === null ? null : { text, offset: 0 }
   }
@@ -311,8 +312,11 @@ export class FnosSource implements Source {
 
   /** There is no way to order a playlist, so this comes down to what was added and what was taken out. */
   async replacePlaylist(id: string, expected: string[], next: string[]): Promise<void> {
+    const present = new Set((await this.playlistTracks(id)).map((track) => track.id))
+    if (present.size !== expected.length || !expected.every((track) => present.has(track))) {
+      throw new GatewayError('conflict', '歌单已在其他设备修改，请重新打开后再编辑')
+    }
     const wanted = new Set(next)
-    const present = new Set(expected)
     const removed = expected.filter((track) => !wanted.has(track))
     const added = [...wanted].filter((track) => !present.has(track))
     if (removed.length) await this.post('/playlist/remove-track', { guid: id, trackGUIDs: removed })

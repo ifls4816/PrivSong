@@ -52,7 +52,7 @@ export const api = {
   search: (term: string, signal: AbortSignal) => call<Track[]>('GET', `/search?q=${at(term)}`, { signal }),
   folder: (parent: string | null) => call<FolderContent>('GET', parent === null ? '/folders' : `/folders?parent=${at(parent)}`),
   progress: (ids: string[]) => call<Record<string, Progress>>('POST', '/progress', { body: { ids } }),
-  lyrics: (id: string) => call<Lyrics | null>('GET', `/tracks/${at(id)}/lyrics`),
+  lyrics: ({ id, isCue }: Track) => call<Lyrics | null>('GET', `/tracks/${at(id)}/lyrics${isCue ? '?cue' : ''}`),
 
   playlistTracks: (id: string) => call<Track[]>('GET', `/playlists/${at(id)}/tracks`),
   createPlaylist: (name: string) => call<Playlist>('POST', '/playlists', { body: { name } }),
@@ -77,7 +77,7 @@ export const neteaseApi = {
   songs: (source: NeteaseSource) => call<Track[]>('GET', `/netease/lists/${source}`),
   likedIds: () => call<string[]>('GET', '/netease/liked'),
   setLiked: (id: string, liked: boolean) => call(liked ? 'PUT' : 'DELETE', `/netease/liked/${songId(id)}`),
-  lyrics: (id: string) => call<Lyrics | null>('GET', `/netease/songs/${songId(id)}/lyrics`),
+  lyrics: ({ id }: Track) => call<Lyrics | null>('GET', `/netease/songs/${songId(id)}/lyrics`),
   stream: ({ id, duration }: Track, source: NeteaseSource) => call<NeteaseStream>('GET', `/netease/songs/${songId(id)}/stream?source=${source}&duration=${duration}`),
 }
 

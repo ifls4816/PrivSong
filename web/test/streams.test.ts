@@ -18,6 +18,12 @@ describe('the ways to play a song', () => {
     expect(streamsFor(track('a'), 'low', { ...browser, playsOpusHls: false })).toEqual([{ ...flac, bitrate: 128 }, original])
   })
 
+  it('leave a song alone that is within the limit already', () => {
+    const at = (bitrate: number | undefined, can = browser) => streamsFor(track('a', { bitrate }), 'standard', can)[0]!.kind
+    expect([at(128_000), at(192_000), at(320_000), at(undefined)]).toEqual(['original', 'original', 'transcode', 'transcode'])
+    expect(at(128_000, { ...browser, decodes: () => false })).toBe('transcode')
+  })
+
   it('are NetEase\'s one stream, asked for twice, whatever the quality', () => {
     expect(streamsFor(track('netease:1', { netease: { source: 'daily', vip: false } }), 'low', browser)).toEqual([{ kind: 'netease' }, { kind: 'netease' }])
   })

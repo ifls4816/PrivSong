@@ -8,8 +8,8 @@ import { signOut } from '../state/session'
 import { settings } from '../state/settings'
 import { readLarge, readLocal, writeLarge, writeLocal } from '../state/storage'
 import { Store } from '../state/store'
-import { showToast } from '../state/ui'
-import { Deck, type DeckListener } from './deck'
+import { outdated, showToast } from '../state/ui'
+import { Deck, PageOutdated, type DeckListener } from './deck'
 import {
   clearUpcoming, createQueue, currentEntry, EMPTY_QUEUE, following, insert, moveUpcoming, remove, setShuffled, step, toEntry,
   type Queue, type Repeat,
@@ -386,6 +386,7 @@ class Player implements DeckListener {
       this.report('stop')
       if (server === 'answers') showToast(`无法播放「${this.current!.title}」`)
       else if (server === 'gone') showToast(`无法连接${this.current!.netease ? '云音乐' : '服务器'}，播放已暂停`)
+      else if (server === 'outdated') outdated.set(true)
       else if (this.current!.netease) askToSignIn()
     })
   }
@@ -394,10 +395,12 @@ class Player implements DeckListener {
    * If the server is gone, or no longer takes the login, the next song wouldn't fare better. NetEase has
    * said by itself what was wrong; where only the file failed, there's nothing wrong with NetEase.
    */
-  private async checkServer(reason: unknown): Promise<'answers' | 'gone' | 'expired'> {
+  private async checkServer(reason: unknown): Promise<'answers' | 'gone' | 'expired' | 'outdated'> {
+    const isOutdated = reason instanceof PageOutdated
     try {
-      if (reason !== undefined) throw reason
+      if (reason !== undefined && !isOutdated) throw reason
       if (!this.current?.netease) await api.check()
+      if (isOutdated) return 'outdated'
       return 'answers'
     } catch (error) {
       switch (error instanceof ApiError ? error.code : null) {

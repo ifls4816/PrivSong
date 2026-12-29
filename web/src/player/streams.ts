@@ -14,7 +14,8 @@ export type Quality = (typeof QUALITIES)[number]['id']
 export type Stream = { kind: 'original' } | { kind: 'transcode'; codec: TranscodeCodec; bitrate: number } | { kind: 'netease' }
 
 /**
- * The ways to play a song, best first; when one fails the next is tried. A track of a whole-disc
+ * The ways to play a song, best first; when one fails the next is tried. A limit on the bitrate asks
+ * for a transcode only of a song above it, or whose bitrate isn't known. A track of a whole-disc
  * file only exists as a transcode: its original would play the disc from the start. NetEase has one
  * stream, whose address may have run out by the time it's used: then it's asked for another, once.
  */
@@ -25,7 +26,8 @@ export function streamsFor(track: Track, quality: Quality, can: Browser = browse
   const transcode: Stream = { kind: 'transcode', codec: best || !can.playsOpusHls ? 'flac' : 'opus', bitrate: best ? 320 : bitrate }
   const original: Stream = { kind: 'original' }
   if (track.isCue) return [transcode]
-  return bitrate === null && can.decodes(track) ? [original, transcode] : [transcode, original]
+  const fits = bitrate === null || (track.bitrate !== undefined && track.bitrate <= bitrate * 1000)
+  return fits && can.decodes(track) ? [original, transcode] : [transcode, original]
 }
 
 /** The most songs in a row to give up on before stopping, as in the other clients. */
