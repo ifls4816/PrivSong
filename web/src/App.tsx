@@ -4,17 +4,19 @@ import { AddedPage, AlbumPage, ArtistPage, AudiobookPage, FavoritesPage, forgetP
 import { Folders } from './pages/Folders'
 import { Home } from './pages/Home'
 import { isLibraryTab, LibraryPage } from './pages/LibraryPage'
+import { isNeteaseSource, NeteasePage } from './pages/Netease'
 import { PlaylistEditor } from './pages/PlaylistEditor'
 import { SearchPage } from './pages/Search'
 import { Settings } from './pages/Settings'
 import { SignIn } from './pages/SignIn'
-import { useRoute, useScrollMemory } from './router'
+import { goTo, useRoute, useScrollMemory } from './router'
 import { MiniPlayer, PlayerBar } from './shell/PlayerBar'
 import { Sidebar, TabBar } from './shell/Navigation'
 import { NowPlaying } from './shell/NowPlaying'
 import { QueueDrawer } from './shell/QueuePanel'
 import { openActivity } from './state/activity'
 import { openLibrary } from './state/library'
+import { netease, signOutOfNetease } from './state/netease'
 import { session } from './state/session'
 import { useStore } from './state/store'
 import { panels } from './state/ui'
@@ -39,6 +41,7 @@ function page(path: string): ReactNode {
     case 'favorites': return <FavoritesPage />
     case 'recent': return <RecentPage />
     case 'added': return <AddedPage />
+    case 'netease': return <NeteasePage source={isNeteaseSource(second) ? second : null} />
     case 'search': return <SearchPage />
     case 'folders': return <Folders />
     case 'settings': return <Settings />
@@ -62,6 +65,7 @@ export function App() {
     <>
       {account ? <Shell /> : checking ? <main className="starting"><Spinner label="正在启动" /></main> : <SignIn />}
       <Expired />
+      {account && <NeteaseNotice />}
       <DialogHost />
       <MenuHost />
       <Toasts />
@@ -101,3 +105,14 @@ function Expired() {
   )
 }
 
+function NeteaseNotice() {
+  const notice = useStore(netease, (n) => n.notice)
+  if (notice === null) return null
+  const signIn = async () => {
+    if (netease.get().signedIn) await signOutOfNetease()
+    goTo('/netease')
+  }
+  return (
+    <ConfirmDialog title="云音乐登录提示" confirm="扫码登录" cancel="稍后" onClose={() => netease.patch({ notice: null })} onConfirm={signIn}>{notice}</ConfirmDialog>
+  )
+}

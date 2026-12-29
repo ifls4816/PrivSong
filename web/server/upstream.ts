@@ -5,6 +5,8 @@ export interface UpstreamRequest {
   headers?: Record<string, string>
   /** Headers that prove who is asking. They go to the origin of `url` and nowhere else. */
   credentials: Record<string, string>
+  /** Where the file may be, redirects included; without it, anywhere. */
+  allows?: (url: URL) => boolean
 }
 
 interface OpenOptions {
@@ -39,6 +41,7 @@ export async function openMedia(request: UpstreamRequest, options: OpenOptions =
   let trusted = true
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (request.allows && !request.allows(url)) throw new GatewayError('upstream', '文件不在允许的地址上')
       const response = await fetch(url, {
         method, redirect: 'manual',
         // Compressed audio gains nothing, and a decoded body would no longer match its Content-Length.
@@ -64,10 +67,10 @@ export async function openMedia(request: UpstreamRequest, options: OpenOptions =
 /** One API call, read to the end. Redirects aren't followed: they'd take the login or a password along. */
 export async function fetchText(
   url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}, timeout = 20_000,
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; cookies: string[] }> {
   try {
     const response = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(timeout) })
-    return { status: response.status, text: await response.text() }
+    return { status: response.status, text: await response.text(), cookies: response.headers.getSetCookie() }
   } catch (error) {
     throw connectionError(error)
   }

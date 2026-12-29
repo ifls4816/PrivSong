@@ -58,6 +58,32 @@ test.describe('the gateway', () => {
     expect([beyond.status(), beyond.headers()['content-range']]).toEqual([416, `bytes */${size}`])
   })
 
+  test('keeps the NetEase login apart, and gets files from nowhere but NetEase', async ({ request, server, baseURL }) => {
+    const own = { Origin: baseURL! }
+    const post = (path: string, data: object = {}, headers = own) => request.post(`/api/netease${path}`, { headers, data })
+    const session = async () => (await request.get('/api/session')).json()
+    expect(await (await post('/login')).json()).toMatchObject({ code: 'signed_out' })
+    await signIn(request, baseURL!, {}, server)
+    expect((await post('/login', {}, { Origin: 'http://elsewhere.example' })).status()).toBe(403)
+    expect(await (await request.get('/api/netease/lists/daily')).json()).toMatchObject({ code: 'netease_signed_out' })
+    const { key } = await (await post('/login')).json()
+    for (const status of ['waiting', 'scanned', 'signed_in', 'expired']) expect(await (await post('/login/check', { key })).json()).toMatchObject({ status })
+    expect(await session()).toMatchObject({ account: { username: 'demo' }, netease: true })
+
+    for (const url of ['http://elsewhere.example/a.mp3', `${baseURL}/api/health`, 'http://m7.music.126.net:81/a.mp3', 'file:///etc/passwd']) {
+      expect((await request.get('/api/netease/media', { params: { url } })).status(), url).toBe(404)
+      const { account } = await session()
+      expect((await request.get('/api/cover', { params: { account: account.id, id: `netease:${url}` } })).status(), url).toBe(404)
+    }
+
+    await request.delete('/api/session', { headers: own })
+    expect(await session()).toMatchObject({ account: null, netease: true })
+    await signIn(request, baseURL!, {}, server)
+    expect(await (await request.get('/api/netease/lists/daily')).json()).toHaveLength(6)
+    await request.delete('/api/netease/login', { headers: own })
+    expect(await session()).toMatchObject({ account: { username: 'demo' }, netease: false })
+  })
+
   test('says what is wrong with an address', async ({ request, baseURL }) => {
     const answer = async (server: string) => (await signIn(request, baseURL!, { server })).json()
     expect(await answer('http://')).toEqual({ code: 'invalid', message: '服务器地址无效' })

@@ -1,5 +1,6 @@
 import type {
-  ErrorBody, ErrorCode, FolderContent, LibraryContent, Lyrics, PlaybackEvent, Playlist, Progress, SessionInfo, SignInRequest, Track,
+  ErrorBody, ErrorCode, FolderContent, LibraryContent, Lyrics, NeteaseProfile, NeteaseQrCode, NeteaseSignIn, NeteaseSource, NeteaseStream,
+  PlaybackEvent, Playlist, Progress, SessionInfo, SignInRequest, Track,
 } from '../shared/types'
 
 export class ApiError extends Error {
@@ -64,6 +65,23 @@ export const api = {
   endTranscode: (id: string, playId: string) => call('POST', `/tracks/${at(id)}/transcode/quit`, { body: { playId }, keepalive: true }),
   report: (event: PlaybackEvent) => call('POST', '/playback', { body: event, keepalive: true }),
 }
+
+/** Without the "netease:" that sets these songs apart from the server's. */
+const songId = (id: string): string => id.slice(id.indexOf(':') + 1)
+
+export const neteaseApi = {
+  startSignIn: () => call<NeteaseQrCode>('POST', '/netease/login'),
+  checkSignIn: (key: string) => call<NeteaseSignIn>('POST', '/netease/login/check', { body: { key } }),
+  signOut: () => call('DELETE', '/netease/login'),
+  account: () => call<NeteaseProfile>('GET', '/netease/account'),
+  songs: (source: NeteaseSource) => call<Track[]>('GET', `/netease/lists/${source}`),
+  likedIds: () => call<string[]>('GET', '/netease/liked'),
+  setLiked: (id: string, liked: boolean) => call(liked ? 'PUT' : 'DELETE', `/netease/liked/${songId(id)}`),
+  lyrics: (id: string) => call<Lyrics | null>('GET', `/netease/songs/${songId(id)}/lyrics`),
+  stream: ({ id, duration }: Track, source: NeteaseSource) => call<NeteaseStream>('GET', `/netease/songs/${songId(id)}/stream?source=${source}&duration=${duration}`),
+}
+
+export const neteaseFileUrl = ({ url }: NeteaseStream): string => `/api/netease/media?url=${at(url)}`
 
 export const streamUrl = (id: string): string => `/api/tracks/${at(id)}/stream`
 

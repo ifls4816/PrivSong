@@ -195,6 +195,20 @@ test('keeps the queue as the rules say', async ({ page, server }) => {
   await expectSound(page)
 })
 
+test('goes to the song before at once, however far into this one', async ({ page, server }) => {
+  await signedIn(page, server)
+  await openAlbum(page, '晨光')
+  await playSong(page, '海风')
+  await expectSound(page)
+  await position(page).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(async () => Number(await position(page).inputValue())).toBeGreaterThan(5_000)
+  await bar(page).getByRole('button', { name: '上一首' }).click()
+  await expect(bar(page).locator('.player-title')).toHaveText('出发')
+  await expect.poll(async () => Number(await position(page).inputValue())).toBeLessThan(3_000)
+  await expectSound(page)
+})
+
 test('brings the queue back after a reload, paused where it was', async ({ page, server }) => {
   await signedIn(page, server)
   await openAlbum(page, '晨光')

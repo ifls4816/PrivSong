@@ -33,6 +33,8 @@ describe('sealed sessions', () => {
     expect(unseal(bytes.toString('base64url'), randomBytes(32))).toBeNull()
     expect(unseal('', key)).toBeNull()
     expect(unseal('not a session', key)).toBeNull()
+    // NetEase's cookie put in the place of the session's.
+    expect(unseal(seal(session, key, 'privsong-netease-1'), key)).toBeNull()
     // A shortened authentication tag would be far easier to guess.
     expect(unseal(bytes.subarray(0, 20).toString('base64url'), key)).toBeNull()
   })

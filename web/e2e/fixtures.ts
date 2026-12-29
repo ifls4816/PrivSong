@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test as base, expect, type Browser, type Page } from '@playwright/test'
 
-/** The mock fnOS and Emby servers in tests/media-server, which every client's e2e tests share. */
+/** The mock fnOS, Emby and NetEase servers in tests/media-server, which every client's e2e tests share. */
 interface Mock { origin: string; close(): void }
 
 /** What the mock has seen, for asserting on. */
@@ -23,6 +23,7 @@ export interface MockState {
   favorites: string[]
   playlists: { guid: string; name: string; tracks: string[] }[]
   activeTranscodes: string[]
+  netease: { logins: number; heard: number[]; lyrics: number[]; likes: { id: number | null; liked: boolean }[]; badRequests: string[]; liked: number[] }
 }
 
 export interface Server {
@@ -30,6 +31,7 @@ export interface Server {
   origin: string
   state(): Promise<MockState>
   expire(): Promise<void>
+  expireNetease(): Promise<void>
 }
 
 const GATEWAY = fileURLToPath(new URL('../dist/server/index.js', import.meta.url))
@@ -64,8 +66,8 @@ export const test = base.extend<{ server: Server }, { mock: Mock; gateway: { url
     mock.close()
   }, { scope: 'worker' }],
 
-  gateway: [async ({}, use) => { // eslint-disable-line no-empty-pattern
-    const gateway = await startGateway()
+  gateway: [async ({ mock }, use) => {
+    const gateway = await startGateway({ PRIVSONG_NETEASE_URL: `${mock.origin}/netease` })
     await use(gateway)
     gateway.stop()
   }, { scope: 'worker' }],
@@ -87,7 +89,7 @@ export const test = base.extend<{ server: Server }, { mock: Mock; gateway: { url
   server: async ({ mock }, use) => {
     const ask = async (path: string) => (await fetch(`${mock.origin}/__mock__/${path}`)).json()
     await ask('reset')
-    await use({ origin: mock.origin, state: ask.bind(null, 'state'), expire: () => ask('expire') })
+    await use({ origin: mock.origin, state: ask.bind(null, 'state'), expire: () => ask('expire'), expireNetease: () => ask('expire-netease') })
   },
 })
 

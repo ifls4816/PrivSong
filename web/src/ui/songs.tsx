@@ -3,8 +3,9 @@ import type { Track } from '../../shared/types'
 import { albumKey, artistLine, clockText, qualityTag, subtitle } from '../library/models'
 import { currentEntry } from '../player/queue'
 import { player } from '../player/player'
-import { leavePlayingFor, navigate, paths, route } from '../router'
-import { isFavorite, library, toggleFavorite, useFavorite } from '../state/library'
+import { goTo, paths } from '../router'
+import { library } from '../state/library'
+import { isLiked, netease, toggleLike, useLiked } from '../state/netease'
 import { useStore } from '../state/store'
 import { IconButton } from './controls'
 import { Cover } from './Cover'
@@ -15,8 +16,6 @@ import { openMenu, type MenuItem } from './Menu'
 import { AddToPlaylist } from './playlists'
 import { VirtualRows } from './VirtualRows'
 
-const goTo = (path: string): void => (route.get().playing ? leavePlayingFor(path) : navigate(path))
-
 /** What can be done with a song, the same everywhere it's listed. */
 export function songMenu(track: Track, extra: MenuItem[] = []): MenuItem[] {
   const { chapterIds, byId } = library.get()
@@ -26,9 +25,10 @@ export function songMenu(track: Track, extra: MenuItem[] = []): MenuItem[] {
     { label: '加入播放队列', icon: 'playLast', action: () => player.enqueue([track], 'end') },
   ]
   if (!isChapter) {
-    const favorite = isFavorite(track)
-    if (!track.unavailable) items.push({ label: '加入歌单', icon: 'addTo', action: () => openDialog(<AddToPlaylist tracks={[track]} />) })
-    items.push({ label: favorite ? '取消喜欢' : '喜欢', icon: 'heart', action: () => void toggleFavorite(track) })
+    const liked = isLiked(track)
+    // The server's playlists only take its own songs.
+    if (!track.unavailable && !track.netease) items.push({ label: '加入歌单', icon: 'addTo', action: () => openDialog(<AddToPlaylist tracks={[track]} />) })
+    items.push({ label: liked ? '取消喜欢' : '喜欢', icon: 'heart', action: () => void toggleLike(track) })
   }
   const known = byId.get(track.id)
   if (known && !isChapter) {
@@ -39,11 +39,17 @@ export function songMenu(track: Track, extra: MenuItem[] = []): MenuItem[] {
 }
 
 export function HeartButton({ track, size = 20 }: { track: Track; size?: number }) {
-  const favorite = useFavorite(track)
+  const liked = useLiked(track)
   return (
-    <IconButton icon="heart" size={size} filled={favorite} active={favorite} label={favorite ? '取消喜欢' : '喜欢'} className="heart"
-      onClick={(event) => { event.stopPropagation(); void toggleFavorite(track) }} />
+    <IconButton icon="heart" size={size} filled={liked} active={liked} label={liked ? '取消喜欢' : '喜欢'} className="heart"
+      onClick={(event) => { event.stopPropagation(); void toggleLike(track) }} />
   )
+}
+
+/** What there is to know of a song from NetEase before playing it, in front of its artist. */
+export function Badges({ track, badge }: { track: Track; badge?: string }) {
+  const trial = useStore(netease, (n) => n.trials.has(track.id))
+  return [track.netease?.vip && 'VIP', trial && '试听', badge].map((text) => text && <span key={text} className="badge">{text}</span>)
 }
 
 /** Three bars that move while the song in this row plays. */
@@ -57,15 +63,16 @@ interface RowProps {
   /** Shown in place of the cover, as on an album. */
   number?: number
   detail?: string
+  badge?: string
   menu?: MenuItem[]
 }
 
-export function SongRow({ track, onPlay, number, detail, menu }: RowProps) {
+export function SongRow({ track, onPlay, number, detail, badge, menu }: RowProps) {
   const isCurrent = useStore(player.state, (s) => currentEntry(s.queue)?.track.id === track.id)
   const playing = useStore(player.state, (s) => isCurrent && s.playing)
   const phone = usePhone()
   const showMenu = (event: MouseEvent<HTMLElement>) => openMenu(event, track.title, songMenu(track, menu))
-  const tag = track.unavailable ? '文件不可用' : qualityTag(track)
+  const tag = track.unavailable && !track.netease ? '文件不可用' : qualityTag(track)
   return (
     <div className="song" data-current={isCurrent || undefined} data-unavailable={track.unavailable} onContextMenu={showMenu}>
       <button type="button" className="song-main" onClick={onPlay} disabled={track.unavailable} aria-current={isCurrent || undefined}>
@@ -75,7 +82,7 @@ export function SongRow({ track, onPlay, number, detail, menu }: RowProps) {
         </span>
         <span className="song-text">
           <span className="song-title">{track.title}</span>
-          <span className="song-detail">{detail ?? (phone ? subtitle(track) : artistLine(track))}</span>
+          <span className="song-detail"><Badges track={track} badge={badge} />{detail ?? (phone ? subtitle(track) : artistLine(track))}</span>
         </span>
         {!phone && number === undefined && <span className="song-album">{track.album}</span>}
       </button>
@@ -96,15 +103,16 @@ interface ListProps {
   numbered?: boolean
   onPlay?: (index: number) => void
   detailOf?: (index: number) => string | undefined
+  badgeOf?: (track: Track) => string | undefined
   menuOf?: (track: Track, index: number) => MenuItem[]
 }
 
-export function SongList({ tracks, label, numbered = false, onPlay = (i) => player.play(tracks, i), detailOf, menuOf }: ListProps) {
+export function SongList({ tracks, label, numbered = false, onPlay = (i) => player.play(tracks, i), detailOf, badgeOf, menuOf }: ListProps) {
   return (
     <VirtualRows count={tracks.length} rowHeight={58} label={label} className="songs"
       render={(i) => {
         const track = tracks[i]!
-        return <SongRow track={track} number={numbered ? track.track ?? i + 1 : undefined} detail={detailOf?.(i)} menu={menuOf?.(track, i)} onPlay={() => onPlay(i)} />
+        return <SongRow track={track} number={numbered ? track.track ?? i + 1 : undefined} detail={detailOf?.(i)} badge={badgeOf?.(track)} menu={menuOf?.(track, i)} onPlay={() => onPlay(i)} />
       }} />
   )
 }

@@ -7,7 +7,7 @@ import { useStore } from '../state/store'
 import { panels } from '../state/ui'
 import { IconButton, Link } from '../ui/controls'
 import { Cover } from '../ui/Cover'
-import { HeartButton } from '../ui/songs'
+import { Badges, HeartButton } from '../ui/songs'
 import { PlayPause, Seek, SleepButton, Transport, Volume } from './controls'
 
 const useCurrent = () => useStore(player.state, (s) => currentEntry(s.queue)?.track)
@@ -25,9 +25,9 @@ export function PlayerBar() {
             <button type="button" className="player-cover" aria-label="打开播放页" title="打开播放页" onClick={openPlaying}><Cover cover={track.cover} size={52} /></button>
             <div className="player-text">
               <div className="ellipsis player-title" title={track.title}>{track.title}</div>
-              <div className="ellipsis muted">{known ? <Link to={paths.album(albumKey(track))} title="查看专辑">{artistLine(track)}</Link> : artistLine(track)}</div>
+              <div className="ellipsis muted"><Badges track={track} />{known ? <Link to={paths.album(albumKey(track))} title="查看专辑">{artistLine(track)}</Link> : artistLine(track)}</div>
             </div>
-            {known && <HeartButton track={track} size={18} />}
+            {(known || track.netease) && <HeartButton track={track} size={18} />}
           </>
         )}
       </div>
@@ -57,7 +57,7 @@ export function MiniPlayer() {
         <Cover cover={track.cover} size={44} />
         <span className="player-text">
           <span className="ellipsis player-title">{track.title}</span>
-          <span className="ellipsis muted">{artistLine(track)}</span>
+          <span className="ellipsis muted"><Badges track={track} />{artistLine(track)}</span>
         </span>
       </button>
       <PlayPause size={20} className="bare" />

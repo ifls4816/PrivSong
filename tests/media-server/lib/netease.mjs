@@ -11,14 +11,18 @@ const USER_ID = 90_000_001
 const RADAR_ID = 3_136_952_023
 const LIKED_ID = 900_001
 
-/** What the stream request answers for a song; the tone is 20 s, so a clip's song is longer. */
+/** What the stream request answers for a song: a clip, nothing, or without either the whole song. */
 const CLIP = 'clip'
 const NONE = 'none'
+/** The tone everything plays, and what the longer songs say they are. */
+const TONE = 20_000
+const LONG = 240_000
 
 // Every id has seven digits: see `likes` below.
 const SONGS = {
   daily: [
-    { id: 2000001, name: '日出之前', artist: '沈默' },
+    // Players fetch the next song shortly before the end. Not during this one, so a like is sure to be its own.
+    { id: 2000001, name: '日出之前', artist: '沈默', long: true },
     { id: 2000002, name: '慢车', artist: '阿北' },
     // VIP, but NetEase streams it in full from this list.
     { id: 2000003, name: '玻璃海', artist: '沈默', vip: true },
@@ -87,17 +91,17 @@ export function sealEapi(path, text) {
 export function createNetease({ state }) {
   const own = () => state().netease
 
-  function songJson(base, { id, name, artist, vip, legacy, stream }) {
+  function songJson(base, { id, name, artist, vip, legacy, long, stream }) {
     const album = { id: id * 10, name: `${name} 专辑`, picUrl: `${base}/cover/${id}.png` }
-    const length = stream === CLIP ? 240_000 : 20_000
+    const length = long || stream === CLIP ? LONG : TONE
     // Some answers still use the older names, and numbers as strings.
     if (legacy) return { id: String(id), name, artists: [{ name: artist }], album, duration: String(length), privilege: { fee: 0 }, l: { br: '128000' } }
     return { id, name, ar: [{ id: 1, name: artist }], al: album, dt: length, fee: vip ? 1 : 8, l: { br: 128_000 }, m: { br: 192_000 }, h: { br: 320_000 } }
   }
 
-  function streamJson(base, { id, stream }) {
+  function streamJson(base, { id, long, stream }) {
     if (stream === NONE) return { id, url: null, code: 404, time: 0, freeTrialInfo: null }
-    return { id, url: `${base}/media/${id}.mp3`, br: 320_000, code: 200, type: 'mp3', time: 20_000, freeTrialInfo: stream === CLIP ? { start: 60, end: 80 } : null }
+    return { id, url: `${base}/media/${id}.mp3`, br: 320_000, code: 200, type: 'mp3', time: long ? LONG : TONE, freeTrialInfo: stream === CLIP ? { start: 60, end: 80 } : null }
   }
 
   const songs = (base, ids) => ids.map((id) => songJson(base, byId.get(id)))

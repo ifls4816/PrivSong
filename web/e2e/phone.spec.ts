@@ -11,14 +11,29 @@ test('fits a phone', async ({ page, server }) => {
   await expect(page.locator('.sidebar')).toHaveCount(0)
   await expect(page.getByRole('region', { name: '播放控制' })).toHaveCount(0)
   const tabs = page.getByRole('navigation', { name: '主导航' })
-  await expect(tabs.getByRole('link')).toHaveText(['首页', '资料库', '搜索', '文件夹', '设置'])
+  await expect(tabs.getByRole('link')).toHaveText(['首页', '资料库', '云音乐', '搜索'])
   const overflows = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth
     || document.querySelector('.content')!.scrollWidth > document.querySelector('.content')!.clientWidth)
-  for (const tab of ['首页', '搜索', '文件夹', '设置', '资料库']) {
-    await tabs.getByRole('link', { name: tab }).tap()
+  const isAt = async (tab: string, what = tab) => {
     await expect(tabs.getByRole('link', { name: tab })).toHaveAttribute('aria-current', 'page')
-    expect(await overflows(), tab).toBe(false)
+    expect(await overflows(), what).toBe(false)
   }
+  for (const tab of ['搜索', '云音乐', '资料库', '首页']) {
+    await tabs.getByRole('link', { name: tab }).tap()
+    await isAt(tab)
+  }
+
+  // 设置 and 文件夹 have no tab of their own, but a way there and back.
+  await page.getByRole('button', { name: '设置' }).tap()
+  await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
+  await isAt('首页', '设置')
+  await page.getByRole('button', { name: '返回' }).tap()
+  await expect(page.getByRole('heading', { name: '首页' })).toBeVisible()
+  await tabs.getByRole('link', { name: '资料库' }).tap()
+  await page.getByRole('button', { name: '文件夹' }).tap()
+  await expect(page.getByRole('heading', { name: '文件夹' })).toBeVisible()
+  await isAt('资料库', '文件夹')
+  await page.getByRole('button', { name: '返回' }).tap()
 
   // Playing opens a bar over the tabs, and that the player page.
   await page.getByRole('main').getByRole('button', { name: /^海风/ }).tap()

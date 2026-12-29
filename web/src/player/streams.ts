@@ -11,13 +11,15 @@ export const QUALITIES = [
 
 export type Quality = (typeof QUALITIES)[number]['id']
 
-export type Stream = { kind: 'original' } | { kind: 'transcode'; codec: TranscodeCodec; bitrate: number }
+export type Stream = { kind: 'original' } | { kind: 'transcode'; codec: TranscodeCodec; bitrate: number } | { kind: 'netease' }
 
 /**
  * The ways to play a song, best first; when one fails the next is tried. A track of a whole-disc
- * file only exists as a transcode: its original would play the disc from the start.
+ * file only exists as a transcode: its original would play the disc from the start. NetEase has one
+ * stream, whose address may have run out by the time it's used: then it's asked for another, once.
  */
 export function streamsFor(track: Track, quality: Quality, can: Browser = browser): Stream[] {
+  if (track.netease) return [{ kind: 'netease' }, { kind: 'netease' }]
   const { bitrate } = QUALITIES.find((q) => q.id === quality)!
   const best = bitrate === null || track.isCue
   const transcode: Stream = { kind: 'transcode', codec: best || !can.playsOpusHls ? 'flac' : 'opus', bitrate: best ? 320 : bitrate }

@@ -1,19 +1,24 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { ErrorBody, PlaybackEvent, SessionInfo, SourceKind } from '../shared/types'
+import type { ErrorBody, NeteaseSource, PlaybackEvent, SessionInfo, SourceKind } from '../shared/types'
 import type { Config } from './config'
 import { EmbySource, signInToEmby } from './emby'
 import { GatewayError } from './errors'
 import { FnosSource, signInToFnos } from './fnos'
 import { isTranscodeFile, rewritePlaylist } from './hls'
 import { isHttps, isSameOrigin, readCookie, readJson, sendJson, sendMedia } from './http'
+import { Netease, type NeteaseSession } from './netease'
 import { loadKey, publicAccount, seal, unseal } from './session'
 import type { Session, Source } from './source'
 import { openMedia, type UpstreamRequest } from './upstream'
 
 const SESSION_COOKIE = 'privsong_session'
 const DEVICE_COOKIE = 'privsong_device'
+/** Apart from the session, so that signing out of one leaves the other alone. */
+const NETEASE_COOKIE = 'privsong_netease'
 const COOKIE_DAYS = 180
+/** The longest browsers keep a cookie. */
+const LONGEST = 400
 const ID = /^[\w-]{1,64}$/
 
 interface Context {
@@ -28,6 +33,9 @@ interface Context {
 interface SignedIn extends Context {
   session: Session
   source: Source
+  netease: Netease
+  /** Sends the browser NetEase's session as it is now. */
+  keepNetease(): void
 }
 
 /** What a handler returns is sent as JSON; undefined means it has answered by itself. */
@@ -54,6 +62,11 @@ function ids(value: unknown): string[] {
 function number(value: string | null, low: number, high: number, fallback: number): number {
   const parsed = Math.round(Number(value))
   return value !== null && Number.isFinite(parsed) ? Math.min(Math.max(parsed, low), high) : fallback
+}
+
+function neteaseSource(value: string | null | undefined): NeteaseSource {
+  if (value !== 'daily' && value !== 'radar' && value !== 'likes') throw new GatewayError('invalid', '歌曲来源无效')
+  return value
 }
 
 const playlistName = (value: unknown): string => text(value, 120, '请输入歌单名称').trim()
@@ -147,11 +160,12 @@ const SIGNED_IN: [method: string, path: RegExp, handler: Handler<SignedIn>][] = 
     return DONE
   }],
 
-  ['GET', /^\/api\/cover$/, async ({ source, session, url, res, signal }) => {
+  ['GET', /^\/api\/cover$/, async ({ source, netease, session, url, res, signal }) => {
     // The account is in the address so that two servers using the same ids never share a cached picture.
     if (url.searchParams.get('account') !== publicAccount(session).id) throw new GatewayError('not_found', '没有封面')
-    const id = text(url.searchParams.get('id'), 256, '封面编号无效')
-    const upstream = await openMedia(source.cover(id, number(url.searchParams.get('size'), 32, 1200, 400)), { signal })
+    const id = text(url.searchParams.get('id'), 512, '封面编号无效')
+    const size = number(url.searchParams.get('size'), 32, 1200, 400)
+    const upstream = await openMedia(netease.cover(id, size) ?? source.cover(id, size), { signal })
     const type = upstream.headers.get('content-type') ?? ''
     if (!upstream.ok || !/^image\/(?!svg)/i.test(type)) {
       await upstream.body?.cancel()
@@ -184,6 +198,32 @@ const SIGNED_IN: [method: string, path: RegExp, handler: Handler<SignedIn>][] = 
     return DONE
   }],
   ['POST', /^\/api\/playback$/, async ({ source, req }) => { await source.report(playbackEvent(await readJson(req))); return DONE }],
+
+  ['POST', /^\/api\/netease\/login$/, async ({ netease, keepNetease }) => {
+    const code = await netease.startSignIn()
+    keepNetease()
+    return code
+  }],
+  ['POST', /^\/api\/netease\/login\/check$/, async ({ netease, req, keepNetease }) => {
+    const answer = await netease.checkSignIn(text((await readJson(req)).key, 256, '二维码无效'))
+    if (answer.status === 'signed_in') keepNetease()
+    return answer
+  }],
+  ['DELETE', /^\/api\/netease\/login$/, async ({ netease, keepNetease }) => {
+    netease.signOut()
+    keepNetease()
+    return DONE
+  }],
+  ['GET', /^\/api\/netease\/account$/, ({ netease }) => netease.account()],
+  ['GET', /^\/api\/netease\/lists\/(\w+)$/, async ({ netease, params: [source] }) => netease.songs(neteaseSource(source))],
+  ['GET', /^\/api\/netease\/liked$/, ({ netease }) => netease.likedIds()],
+  ['PUT', /^\/api\/netease\/liked\/(\d{1,20})$/, async ({ netease, params: [id] }) => { await netease.setLiked(id!, true); return DONE }],
+  ['DELETE', /^\/api\/netease\/liked\/(\d{1,20})$/, async ({ netease, params: [id] }) => { await netease.setLiked(id!, false); return DONE }],
+  ['GET', /^\/api\/netease\/songs\/(\d{1,20})\/lyrics$/, ({ netease, params: [id] }) => netease.lyrics(id!)],
+  ['GET', /^\/api\/netease\/songs\/(\d{1,20})\/stream$/, async ({ netease, url, params: [id] }) =>
+    netease.stream(id!, neteaseSource(url.searchParams.get('source')), number(url.searchParams.get('duration'), 0, 86_400_000, 0))],
+  ['GET', /^\/api\/netease\/media$/, async (context) =>
+    sendFile(context, [context.netease.file(text(context.url.searchParams.get('url'), 4096, '地址无效'))])],
 ]
 
 export function createApp(config: Config): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
@@ -200,8 +240,13 @@ export function createApp(config: Config): (req: IncomingMessage, res: ServerRes
     return session && fixedServer && (session.kind !== fixedServer.kind || session.serverUrl !== fixedServer.url) ? null : session
   }
 
-  const sessionInfo = (session: Session | null): SessionInfo =>
-    ({ account: session && publicAccount(session), fixedKind: config.fixedServer?.kind ?? null })
+  const neteaseOf = (req: IncomingMessage): Netease => {
+    const sealed = readCookie(req, NETEASE_COOKIE)
+    return new Netease(sealed ? unseal<NeteaseSession>(sealed, key, 'privsong-netease-1') : null, config.neteaseServer)
+  }
+
+  const sessionInfo = (req: IncomingMessage, session: Session | null): SessionInfo =>
+    ({ account: session && publicAccount(session), fixedKind: config.fixedServer?.kind ?? null, netease: neteaseOf(req).isSignedIn })
 
   const signIn = async ({ req, res }: Context): Promise<SessionInfo> => {
     const body = await readJson(req)
@@ -212,8 +257,8 @@ export function createApp(config: Config): (req: IncomingMessage, res: ServerRes
     const known = readCookie(req, DEVICE_COOKIE)
     const deviceId = known && /^[0-9a-f]{32}$/.test(known) ? known : randomBytes(16).toString('hex')
     const session = await (kind === 'fnos' ? signInToFnos : signInToEmby)(server, username, password, deviceId)
-    res.setHeader('Set-Cookie', [cookie(req, SESSION_COOKIE, seal(session, key)), cookie(req, DEVICE_COOKIE, deviceId, 400)])
-    return sessionInfo(session)
+    res.setHeader('Set-Cookie', [cookie(req, SESSION_COOKIE, seal(session, key)), cookie(req, DEVICE_COOKIE, deviceId, LONGEST)])
+    return sessionInfo(req, session)
   }
 
   const signOut = async ({ req, res }: Context): Promise<SessionInfo> => {
@@ -221,13 +266,13 @@ export function createApp(config: Config): (req: IncomingMessage, res: ServerRes
     res.setHeader('Set-Cookie', cookie(req, SESSION_COOKIE, '', 0))
     // Not waited for: the server may be gone, or have dropped the login already.
     if (session) void createSource(session).signOut().catch(() => {})
-    return sessionInfo(null)
+    return sessionInfo(req, null)
   }
 
   const currentSession = async ({ req, res }: Context): Promise<SessionInfo> => {
     const session = sessionOf(req)
     if (session) res.setHeader('Set-Cookie', cookie(req, SESSION_COOKIE, seal(session, key)))
-    return sessionInfo(session)
+    return sessionInfo(req, session)
   }
 
   const open: Record<string, Handler<Context>> = {
@@ -248,7 +293,9 @@ export function createApp(config: Config): (req: IncomingMessage, res: ServerRes
       if (!match) continue
       const session = sessionOf(req)
       if (!session) throw new GatewayError('signed_out', '请先登录')
-      return route({ ...context, params: match.slice(1), session, source: createSource(session) })
+      const netease = neteaseOf(req)
+      const keepNetease = () => { context.res.setHeader('Set-Cookie', cookie(req, NETEASE_COOKIE, seal(netease.session, key, 'privsong-netease-1'), LONGEST)) }
+      return route({ ...context, params: match.slice(1), session, source: createSource(session), netease, keepNetease })
     }
     throw new GatewayError('not_found', '没有这个接口')
   }

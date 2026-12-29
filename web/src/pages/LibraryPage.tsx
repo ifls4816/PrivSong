@@ -45,6 +45,7 @@ export function LibraryPage({ tab }: { tab: LibraryTab }) {
     <Page title={phone ? '资料库' : title} actions={(
       <>
         {!isEmpty && !phone && <span className="muted small">{count}</span>}
+        {phone && l.capabilities.folders && <Button look="plain" icon="folder" onClick={() => navigate('/folders')}>文件夹</Button>}
         {tab === 'playlists' && <Button icon="plus" onClick={() => newPlaylist()}>新建歌单</Button>}
         {phone && tab !== 'playlists' && <Button look="plain" icon="heart" onClick={() => navigate('/favorites')}>我喜欢的</Button>}
       </>

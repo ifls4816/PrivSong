@@ -9,10 +9,18 @@ import { paths } from '../router'
 interface Place { to: string; label: string; icon: IconName; /** Other addresses that belong to it. */ also?: RegExp }
 
 const HOME: Place = { to: '/', label: '首页', icon: 'home', also: /^\/(recent|added|daily)$/ }
+const NETEASE: Place = { to: '/netease', label: '云音乐', icon: 'cloud', also: /^\/netease\// }
 const SEARCH: Place = { to: '/search', label: '搜索', icon: 'search' }
 const FOLDERS: Place = { to: '/folders', label: '文件夹', icon: 'folder' }
 const SETTINGS: Place = { to: '/settings', label: '设置', icon: 'settings' }
-const LIBRARY: Place = { to: '/library/songs', label: '资料库', icon: 'library', also: /^\/(library|album|artist|playlist|audiobook|favorites)/ }
+
+/** A phone only has room for four: 设置 opens from 首页 there, and 文件夹 from 资料库. */
+const TABS: Place[] = [
+  { ...HOME, also: /^\/(recent|added|daily|settings)$/ },
+  { to: '/library/songs', label: '资料库', icon: 'library', also: /^\/(library|album|artist|playlist|audiobook|favorites|folders)/ },
+  NETEASE,
+  SEARCH,
+]
 
 function Item({ place, path, size = 18 }: { place: Place; path: string; size?: number }) {
   const current = path === place.to || place.also?.test(path)
@@ -42,6 +50,7 @@ export function Sidebar() {
       <div className="brand"><img src="/icons/icon-192.png" alt="" width={30} height={30} /><span>私音</span></div>
       <Item place={HOME} path={path} />
       <Item place={SEARCH} path={path} />
+      <Item place={NETEASE} path={path} />
       <h2>资料库</h2>
       {inLibrary.map((place) => <Item key={place.to} place={place} path={path} />)}
       {hasFolders && <Item place={FOLDERS} path={path} />}
@@ -61,10 +70,9 @@ export function Sidebar() {
 
 export function TabBar() {
   const { path } = useRoute()
-  const hasFolders = useStore(library, (l) => l.capabilities.folders)
   return (
     <nav className="tab-bar" aria-label="主导航">
-      {[HOME, LIBRARY, SEARCH, ...(hasFolders ? [FOLDERS] : []), SETTINGS].map((place) => <Item key={place.to} place={place} path={path} size={22} />)}
+      {TABS.map((place) => <Item key={place.to} place={place} path={path} size={22} />)}
     </nav>
   )
 }

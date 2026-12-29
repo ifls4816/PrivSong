@@ -57,6 +57,47 @@
 .edit-row .icon-button { margin-left: -8px; }
 .add-all { margin-bottom: 8px; }
 
+/* ---- NetEase Cloud Music ---- */
+
+.greeting { display: flex; align-items: center; gap: 12px; max-width: 100%; margin: 0 0 16px -8px; padding: 8px 12px 8px 8px; border-radius: 12px; }
+.greeting:hover { background: var(--hover); }
+.greeting .cover { width: 48px; }
+.greeting > span { display: grid; min-width: 0; }
+.greeting-name { font-size: 16px; font-weight: 600; }
+.greeting > .icon { color: var(--muted); }
+.features { display: grid; grid-template-columns: repeat(2, minmax(0, 420px)); gap: 16px; margin-bottom: 20px; }
+.feature { position: relative; min-height: 176px; overflow: hidden; border-radius: 16px; background: var(--container); }
+.feature[data-source='radar'] { background: linear-gradient(135deg, light-dark(#1a8594, #142130), light-dark(#0f5475, #213b54)); color: #fff; }
+/* The rings of a radar, out of the corner. */
+.feature[data-source='radar']::before { content: ''; position: absolute; top: -90px; right: -90px; width: 260px; aspect-ratio: 1; border-radius: 50%; background: repeating-radial-gradient(circle, transparent 0 41px, rgb(255 255 255 / 14%) 42px 43px); }
+.feature-main { position: relative; display: flex; flex-direction: column; min-height: 176px; padding: 16px; border-radius: 16px; transition: background 0.12s; }
+.feature-main:hover { background: var(--hover); }
+.feature-main:focus-visible { outline-offset: -2px; }
+.feature-title { font-weight: 600; }
+.feature-big { margin-top: auto; font-size: 34px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.feature[data-source='daily'] .feature-big { font-size: 44px; line-height: 1.1; color: var(--accent-text); }
+.feature-about { font-size: 13px; opacity: 0.75; }
+.feature-covers { display: flex; height: 34px; margin-top: auto; }
+.feature-covers .cover { width: 34px; margin-right: -8px; border-radius: 6px; box-shadow: 0 0 0 2px var(--container); }
+.feature[data-source='radar'] .feature-about { margin-bottom: auto; }
+.feature-play { position: absolute; right: 14px; bottom: 14px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--accent-fill); color: #fff; transition: transform 0.12s; }
+.feature[data-source='radar'] .feature-play { background: #fff; color: #0f6680; }
+.feature-play:hover { transform: scale(1.06); }
+.features + section > :is(.empty, .spinner) { min-height: 0; margin-block: 40px; }
+.feature > .feature-title { display: block; position: absolute; top: 16px; left: 16px; }
+.feature > .empty { min-height: 176px; gap: 10px; padding: 40px 16px 12px; }
+.feature > .empty > .icon { display: none; }
+.feature > .spinner { margin: 74px auto; }
+.feature[data-source='radar'] > .empty { position: relative; color: inherit; }
+.feature[data-source='radar'] .button { background: rgb(255 255 255 / 20%); }
+
+.qr-sign-in { display: grid; justify-items: center; gap: 14px; max-width: 440px; margin: 0 auto; padding: 24px 0; text-align: center; }
+/* White in either theme: a phone reads dark on light. */
+.qr-code { display: grid; place-items: center; width: 232px; height: 232px; padding: 18px; border-radius: 16px; background: #fff; color: #a0a0aa; box-shadow: 0 0 0 1px var(--line), var(--cover-shadow); }
+.qr-code svg:not(.icon) { width: 100%; height: 100%; fill: #000; }
+.qr-code .spinner { margin: 0; }
+.qr-status { font-weight: 600; }
+
 /* ---- Settings ---- */
 
 .settings { max-width: 680px; }
@@ -64,6 +105,7 @@
 .group > h2 { margin: 0 4px 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .group > div { overflow: hidden; border-radius: 12px; background: var(--container); }
 .group > p { margin: 8px 4px 0; }
+.dialog .group { margin-bottom: 0; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 48px; padding: 8px 16px; }
 .row + .row { border-top: 1px solid var(--line); }
 .row > .muted { overflow-wrap: anywhere; text-align: right; }
@@ -72,6 +114,10 @@ button.row:focus-visible { outline-offset: -2px; border-radius: 12px; }
 .row.action { justify-content: flex-start; color: var(--accent-text); font-weight: 500; }
 .row.action:disabled { color: var(--muted); }
 .row.choice .icon { color: var(--accent-text); }
+.switch { position: relative; flex: none; width: 44px; height: 26px; border-radius: 13px; background: var(--track); transition: background 0.15s; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 30%); transition: transform 0.15s; }
+[aria-checked='true'] > .switch { background: var(--accent-fill); }
+[aria-checked='true'] > .switch::after { transform: translateX(18px); }
 .shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 24px; padding: 12px 16px; }
 .shortcuts > div { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
 .shortcuts dd { color: var(--muted); }
@@ -99,4 +145,6 @@ kbd { padding: 2px 8px; border: 1px solid var(--line); border-bottom-width: 2px;
   .song-meta { min-width: 0; }
   .song-main { gap: 12px; }
   .row { font-size: 15px; }
+  .features { gap: 12px; }
+  .feature-big { font-size: 26px; }
 }

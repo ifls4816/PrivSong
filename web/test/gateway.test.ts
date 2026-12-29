@@ -26,7 +26,7 @@ beforeAll(async () => {
     else if (path.endsWith('.m3u8')) res.end('#EXTM3U\n#EXTINF:5,\nseg0.m4s\n')
     else reply(null)
   }))
-  const app = createApp({ port: 0, host: '', dataDir: data, fixedServer: { kind: 'fnos', url: `${origin(nas)}/` } })
+  const app = createApp({ port: 0, host: '', dataDir: data, fixedServer: { kind: 'fnos', url: `${origin(nas)}/` }, neteaseServer: null })
   gateway = await listen(createServer((req, res) => void app(req, res)))
   const response = await fetch(`${origin(gateway)}/api/session`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin(gateway) }, body: JSON.stringify({ username: 'u', password: 'p' }),

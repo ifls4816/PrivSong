@@ -1,6 +1,7 @@
 import type Hls from 'hls.js/light'
-import type { Track } from '../../shared/types'
-import { api, streamUrl, transcodeUrl } from '../api'
+import type { NeteaseStream, Track } from '../../shared/types'
+import { api, neteaseFileUrl, streamUrl, transcodeUrl } from '../api'
+import { findStream } from '../state/netease'
 import { hasNativeHls } from './browser'
 import type { Stream } from './streams'
 import { dropTranscode, holdTranscode } from './transcodes'
@@ -19,8 +20,8 @@ export interface DeckListener {
   waiting(deck: Deck): void
   moved(deck: Deck): void
   ended(deck: Deck): void
-  /** None of the song's streams played. */
-  failed(deck: Deck): void
+  /** None of the song's streams played. For one of NetEase's that it gave no stream for, `reason` is why. */
+  failed(deck: Deck, reason?: unknown): void
 }
 
 /** An id for one playing of one song. crypto.randomUUID only exists over HTTPS. */
@@ -46,6 +47,8 @@ export class Deck {
   private wanted = false
   /** Where to begin once the element knows the song's length. */
   private startAt = 0
+  /** How long the stream is, where that isn't the song's own length: NetEase may only give a clip. */
+  private length: number | undefined
   private hls: Hls | null = null
   private heartbeat: ReturnType<typeof setInterval> | undefined
   private stall: ReturnType<typeof setTimeout> | undefined
@@ -91,7 +94,8 @@ export class Deck {
    * arrived. WebKit took the first second of a FLAC for all of it.
    */
   get duration(): number {
-    if (this.track?.duration) return this.track.duration
+    const told = this.length ?? this.track?.duration
+    if (told) return told
     const known = this.audio.duration * 1000
     return Number.isFinite(known) && known > 0 ? known : 0
   }
@@ -152,6 +156,11 @@ export class Deck {
     this.generation++
     this.playId = newPlayId()
     this.startAt = position
+    this.length = undefined
+    if (stream!.kind === 'netease') {
+      this.openNetease(track)
+      return
+    }
     if (stream!.kind === 'original') {
       audio.src = streamUrl(track.id)
       audio.load()
@@ -172,6 +181,20 @@ export class Deck {
     // Straight away where possible: Safari only lets sound begin in the tap itself.
     if (ending) void ending.then(start)
     else start()
+  }
+
+  private openNetease(track: Track): void {
+    const { audio } = this
+    // Emptied now, in the tap itself: Safari lets an element that was loaded in one go on without.
+    audio.removeAttribute('src')
+    audio.load()
+    const attach = this.whileOpen((stream: NeteaseStream) => {
+      if (stream.trial) this.length = stream.duration ?? 0
+      audio.src = neteaseFileUrl(stream)
+      audio.load()
+      if (this.wanted) this.play()
+    })
+    void findStream(track).then(attach, this.whileOpen((reason: unknown) => this.fail(reason)))
   }
 
   private async openHls(url: string, position: number): Promise<void> {
@@ -238,16 +261,16 @@ export class Deck {
   /**
    * Tries what's left to try, from where the song stopped. A stream that has already played gets a
    * second go first: a server drops a transcode it hasn't heard about for a while, say on a laptop
-   * that slept.
+   * that slept. With a `reason` there's nothing left to try.
    */
-  private fail(): void {
+  private fail(reason?: unknown): void {
     const { position, wanted } = this
     const again = this.audio.played.length > 0 && (this.failedAt === null || position > this.failedAt + PROGRESS)
     this.failedAt = position
     this.close()
     if (!again) this.at++
-    if (!this.stream) {
-      this.listener.failed(this)
+    if (reason !== undefined || !this.stream) {
+      this.listener.failed(this, reason)
       return
     }
     this.open(position)

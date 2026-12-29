@@ -12,7 +12,7 @@ import { IconButton } from '../ui/controls'
 import { Cover } from '../ui/Cover'
 import { usePhone, usePresence } from '../ui/hooks'
 import { openMenu } from '../ui/Menu'
-import { HeartButton, songMenu } from '../ui/songs'
+import { Badges, HeartButton, songMenu } from '../ui/songs'
 import { Seek, SleepButton, Transport, Volume } from './controls'
 import { LyricsPanel } from './LyricsPanel'
 import { QueuePanel } from './QueuePanel'
@@ -68,6 +68,7 @@ function Sheet({ track, shown }: { track: Track; shown: boolean }) {
             <div>
               <h1 className="ellipsis" title={track.title}>{track.title}</h1>
               <p className="ellipsis">
+                <Badges track={track} />
                 {known ? <button type="button" onClick={() => leavePlayingFor(paths.artist(track.artists[0] ?? '未知艺人'))}>{artistLine(track)}</button> : artistLine(track)}
                 {!phone && album && <> · {album}</>}
               </p>

@@ -32,6 +32,8 @@ export interface Track {
   progress?: Progress
   /** The place in a playlist, when the server numbers them. */
   entryId?: string
+  /** On NetEase songs only: the list it was found in, which decides whether NetEase lets it play. */
+  netease?: { source: NeteaseSource; vip: boolean }
 }
 
 export interface Progress {
@@ -95,6 +97,8 @@ export interface SessionInfo {
   account: Account | null
   /** Set when the gateway only talks to one server. */
   fixedKind: SourceKind | null
+  /** Whether this browser is signed in to NetEase, which has nothing to do with the account above. */
+  netease: boolean
 }
 
 export interface SignInRequest {
@@ -116,8 +120,40 @@ export interface PlaybackEvent {
   paused: boolean
 }
 
+// ---- NetEase Cloud Music, beside whichever server the account is on ----
+
+export type NeteaseSource = 'daily' | 'radar' | 'likes'
+
+export interface NeteaseProfile {
+  userId: number
+  nickname: string
+  /** What /api/cover takes, like a track's. */
+  avatar?: string
+}
+
+/** A code to sign in with: its picture shows `url`, and `key` is what to ask about. */
+export interface NeteaseQrCode {
+  key: string
+  url: string
+}
+
+export type NeteaseSignIn =
+  | { status: 'waiting' | 'expired' }
+  | { status: 'scanned'; nickname?: string }
+  | { status: 'signed_in'; profile: NeteaseProfile | null }
+
+export interface NeteaseStream {
+  /** On NetEase's CDN, good for some minutes. The gateway fetches it. */
+  url: string
+  /** Only a clip of the song, `duration` long. */
+  trial: boolean
+  duration?: number
+}
+
 export type ErrorCode =
   | 'signed_out' | 'expired' | 'credentials' | 'unreachable' | 'upstream' | 'invalid' | 'not_found' | 'conflict' | 'forbidden'
+  /** NetEase takes the login no longer, or has none; or it takes it, but says nothing of the account. */
+  | 'netease_signed_out' | 'netease_account'
 
 export interface ErrorBody {
   code: ErrorCode

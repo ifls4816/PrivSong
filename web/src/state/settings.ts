@@ -4,7 +4,14 @@ import { Store } from './store'
 
 export type Theme = 'system' | 'light' | 'dark'
 
-export interface Settings { quality: Quality; theme: Theme; volume: number; muted: boolean }
+export interface Settings {
+  quality: Quality
+  theme: Theme
+  volume: number
+  muted: boolean
+  /** NetEase's VIP songs in 我喜欢的 play from the library. */
+  vipFromLibrary: boolean
+}
 
 const saved = readLocal<Partial<Settings>>('settings', {})
 
@@ -13,6 +20,7 @@ export const settings = new Store<Settings>({
   theme: saved.theme === 'light' || saved.theme === 'dark' ? saved.theme : 'system',
   volume: typeof saved.volume === 'number' ? Math.min(Math.max(saved.volume, 0), 1) : 1,
   muted: saved.muted === true,
+  vipFromLibrary: saved.vipFromLibrary === true,
 })
 
 settings.subscribe(() => {

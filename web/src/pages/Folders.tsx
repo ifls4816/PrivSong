@@ -5,7 +5,7 @@ import { navigate, paths, useRoute } from '../router'
 import { useStore } from '../state/store'
 import { library } from '../state/library'
 import { EmptyState, IconButton, Link, LoadFailed, Spinner } from '../ui/controls'
-import { useLoaded } from '../ui/hooks'
+import { useLoaded, usePhone } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { PlayButtons, SongList } from '../ui/songs'
 import { Page } from './Page'
@@ -26,12 +26,13 @@ export function Folders() {
   const { query } = useRoute()
   const path = readPath(query.get('path'))
   const here = path.at(-1)
+  const phone = usePhone()
   const available = useStore(library, (l) => l.capabilities.folders || l.refreshing)
   const content = useLoaded(`folder ${here?.id ?? ''}`, () => api.folder(here?.id ?? null))
-  if (!available) return <Page title="文件夹"><EmptyState icon="folder">服务器不支持按文件夹浏览</EmptyState></Page>
+  if (!available) return <Page title="文件夹" back={phone}><EmptyState icon="folder">服务器不支持按文件夹浏览</EmptyState></Page>
   const { folders = [], tracks = [] } = content.value ?? {}
   return (
-    <Page title={here?.name ?? '文件夹'} back={here !== undefined}>
+    <Page title={here?.name ?? '文件夹'} back={phone || here !== undefined}>
       {here && (
         <nav className="crumbs" aria-label="所在位置">
           <Link to="/folders">文件夹</Link>

@@ -18,6 +18,10 @@ describe('the ways to play a song', () => {
     expect(streamsFor(track('a'), 'low', { ...browser, playsOpusHls: false })).toEqual([{ ...flac, bitrate: 128 }, original])
   })
 
+  it('are NetEase\'s one stream, asked for twice, whatever the quality', () => {
+    expect(streamsFor(track('netease:1', { netease: { source: 'daily', vip: false } }), 'low', browser)).toEqual([{ kind: 'netease' }, { kind: 'netease' }])
+  })
+
   it('are only the transcode for one track of a whole-disc file', () => {
     expect(streamsFor(track('a', { isCue: true }), 'low', browser)).toEqual([flac])
   })

@@ -1,5 +1,6 @@
 import type { Account, SessionInfo, SignInRequest, SourceKind } from '../../shared/types'
 import { api, whenExpired } from '../api'
+import { confirmNetease } from './netease'
 import { readLocal, writeLocal } from './storage'
 import { Store } from './store'
 
@@ -21,7 +22,8 @@ export const lastSignIn = (): LastSignIn => readLocal<LastSignIn>('last-sign-in'
 
 whenExpired(() => { if (session.get().account) session.patch({ expired: true }) })
 
-function accept({ account, fixedKind }: SessionInfo): void {
+function accept({ account, fixedKind, netease }: SessionInfo): void {
+  confirmNetease(netease)
   writeLocal('account', account)
   session.set({ account, fixedKind, checking: false, expired: false })
 }

@@ -9,6 +9,8 @@ export interface Config {
   dataDir: string
   /** The one server this gateway talks to, when it's pinned to one. */
   fixedServer: { kind: SourceKind; url: string } | null
+  /** For tests: a server that stands in for NetEase's. */
+  neteaseServer: string | null
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): Config {
@@ -23,5 +25,6 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     fixedServer: env.PRIVSONG_SERVER
       ? { kind, url: kind === 'fnos' ? normalizeFnosAddress(env.PRIVSONG_SERVER) : normalizeEmbyAddress(env.PRIVSONG_SERVER) }
       : null,
+    neteaseServer: env.PRIVSONG_NETEASE_URL?.replace(/\/+$/, '') || null,
   }
 }

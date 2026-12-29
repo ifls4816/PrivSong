@@ -69,6 +69,9 @@ export function leavePlayingFor(to: string): void {
   route.set(readRoute())
 }
 
+/** For what's shown both on the player page and elsewhere. */
+export const goTo = (to: string): void => (route.get().playing ? leavePlayingFor(to) : navigate(to))
+
 /** Puts each page back where it was scrolled to when it was left, and a new one at its top. */
 export function useScrollMemory(element: RefObject<HTMLElement | null>): void {
   const { key } = useRoute()

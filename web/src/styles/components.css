@@ -118,6 +118,7 @@ button.card-play { pointer-events: auto; }
 .song-album { flex: 0.7; }
 .song-meta { display: flex; flex-direction: column; align-items: flex-end; flex: none; min-width: 76px; padding: 0 6px; font-size: 13px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tag { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.badge { display: inline-block; margin-right: 6px; padding: 0 4px; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 14px; vertical-align: 1px; }
 .song[data-current] .song-title { color: var(--accent-text); font-weight: 600; }
 .song[data-unavailable] .song-main { opacity: 0.45; }
 .song .heart:not([aria-pressed='true']) { opacity: 0; }

@@ -60,6 +60,12 @@ describe('media requests', () => {
     await expect(open('/odd')).rejects.toMatchObject({ code: 'upstream' })
   })
 
+  it('go no further than they are allowed to', async () => {
+    const allows = (url: URL) => url.origin === origin(nas)
+    await expect(openMedia({ url: `${origin(nas)}/cloud`, credentials: {}, allows })).rejects.toMatchObject({ code: 'upstream' })
+    expect(seen.map((r) => r.at)).toEqual(['nas'])
+  })
+
   it('never follow a redirect with an API call', async () => {
     expect((await fetchText(`${origin(nas)}/cloud`)).status).toBe(302)
     expect(seen).toHaveLength(1)

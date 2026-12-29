@@ -5,6 +5,7 @@ import { connectMediaSession, connectTitle } from './player/mediaSession'
 import { player } from './player/player'
 import { connectShortcuts } from './player/shortcuts'
 import { wakeLibrary } from './state/library'
+import { wakeNetease } from './state/netease'
 import { checkSession } from './state/session'
 import './styles/base.css'
 import './styles/layout.css'
@@ -18,9 +19,10 @@ connectTitle()
 connectShortcuts()
 
 window.addEventListener('pagehide', () => player.suspend())
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakeLibrary() })
+const wake = () => { wakeLibrary(); wakeNetease() }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake() })
 // A page left open overnight still gets the new day's picks.
-setInterval(wakeLibrary, 10 * 60_000)
+setInterval(wake, 10 * 60_000)
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
 

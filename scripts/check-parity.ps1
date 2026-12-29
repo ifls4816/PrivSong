@@ -26,7 +26,8 @@ if ($cases.Count -lt 1) { throw 'Missing cloud login cases' }
 foreach ($path in @(
     'ios/PrivSongTests/NeteaseTests.swift',
     'androidpad/app/src/test/java/com/privsong/app/NeteaseTest.kt',
-    'windows/src/netease/client.rs'
+    'windows/src/netease/client.rs',
+    'web/test/netease.test.ts'
 )) {
     if (!(Read-ProjectFile $path).Contains($fixture)) { throw "Cloud login test data differs in $path" }
 }

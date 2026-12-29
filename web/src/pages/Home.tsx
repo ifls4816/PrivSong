@@ -3,13 +3,14 @@ import type { Track } from '../../shared/types'
 import { groupAlbums, artistLine } from '../library/models'
 import { player } from '../player/player'
 import { currentEntry } from '../player/queue'
-import { paths } from '../router'
+import { navigate, paths } from '../router'
 import { useRecentIds } from '../state/activity'
 import { library, refreshLibrary, type Library } from '../state/library'
 import { useStore } from '../state/store'
 import { Button, EmptyState, IconButton } from '../ui/controls'
 import { Card, Shelf } from '../ui/cards'
 import { Cover } from '../ui/Cover'
+import { usePhone } from '../ui/hooks'
 import { openMenu } from '../ui/Menu'
 import { newPlaylist, playlistMenu } from '../ui/playlists'
 import { PlayingBars, songMenu } from '../ui/songs'
@@ -30,6 +31,7 @@ export const newest = (songs: Track[]): Track[] => songs.toSorted((a, b) => (b.a
 export function Home() {
   const l = useStore(library)
   const recent = useRecentlyPlayed()
+  const phone = usePhone()
   const daily = useMemo(() => pick(l, l.daily?.ids ?? []), [l])
   const albums = useMemo(() => {
     // The new songs only say which albums; the cards show and open the whole ones.
@@ -44,6 +46,7 @@ export function Home() {
       <>
         {l.refreshing && !isEmpty && <span className="muted small">刷新中</span>}
         <IconButton icon="refresh" label="刷新" disabled={l.refreshing} className={l.refreshing ? 'turning' : ''} onClick={() => void refreshLibrary()} />
+        {phone && <IconButton icon="settings" size={22} label="设置" onClick={() => navigate('/settings')} />}
       </>
     )}>
       {l.error && <p className="error banner" role="alert">刷新失败：{l.error}</p>}

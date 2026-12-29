@@ -3,6 +3,7 @@ import { api, ApiError } from '../api'
 import { progressFromPlayback } from '../library/audiobook'
 import { recordPlay, recordProgress } from '../state/activity'
 import { library } from '../state/library'
+import { askToSignIn } from '../state/netease'
 import { signOut } from '../state/session'
 import { settings } from '../state/settings'
 import { readLarge, readLocal, writeLarge, writeLocal } from '../state/storage'
@@ -19,8 +20,6 @@ const REPORT_EVERY = 10_000
 const SAVE_EVERY = 5_000
 /** How long before the end of a song the next one starts loading. */
 const PRELOAD_BEFORE = 30_000
-/** 上一首 later than this into a song goes back to its beginning instead. */
-const RESTART_AFTER = 3_000
 /** Paused this long, a song lets go of its connection and of the server's transcoder. */
 const IDLE_LIMIT = 10 * 60_000
 
@@ -129,9 +128,10 @@ class Player implements DeckListener {
     if (target !== null) this.goTo(target)
   }
 
+  /** The song before, however far into this one. The first song has none, so it starts over. */
   previous(): void {
     const target = step(this.queue, -1)
-    if (target === null || this.position.get() > RESTART_AFTER) this.seek(0)
+    if (target === null) this.seek(0)
     else this.goTo(target)
   }
 
@@ -361,7 +361,7 @@ class Player implements DeckListener {
     this.sound()
   }
 
-  failed(deck: Deck): void {
+  failed(deck: Deck, reason?: unknown): void {
     if (deck !== this.front) {
       this.notAhead = deck.entry
       deck.release()
@@ -372,7 +372,7 @@ class Player implements DeckListener {
     deck.release()
     if (!this.state.get().playing) return
     this.state.patch({ buffering: true })
-    void this.checkServer().then((server) => {
+    void this.checkServer(reason).then((server) => {
       if (currentEntry(this.queue)?.key !== entry || this.isLoaded || !this.state.get().playing) return
       const target = step(this.queue, 1)
       if (server === 'answers' && target !== null && skipsPastFailure(++this.skipped, this.queue.entries.length)) {
@@ -385,18 +385,26 @@ class Player implements DeckListener {
       this.position.set(position)
       this.report('stop')
       if (server === 'answers') showToast(`无法播放「${this.current!.title}」`)
-      else if (server === 'gone') showToast('无法连接服务器，播放已暂停')
+      else if (server === 'gone') showToast(`无法连接${this.current!.netease ? '云音乐' : '服务器'}，播放已暂停`)
+      else if (this.current!.netease) askToSignIn()
     })
   }
 
-  /** If the server is gone, or no longer takes the login, the next song wouldn't fare better. */
-  private async checkServer(): Promise<'answers' | 'gone' | 'expired'> {
+  /**
+   * If the server is gone, or no longer takes the login, the next song wouldn't fare better. NetEase has
+   * said by itself what was wrong; where only the file failed, there's nothing wrong with NetEase.
+   */
+  private async checkServer(reason: unknown): Promise<'answers' | 'gone' | 'expired'> {
     try {
-      await api.check()
+      if (reason !== undefined) throw reason
+      if (!this.current?.netease) await api.check()
       return 'answers'
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : null
-      return code === 'upstream' ? 'answers' : code === 'expired' || code === 'signed_out' ? 'expired' : 'gone'
+      switch (error instanceof ApiError ? error.code : null) {
+        case 'upstream': case 'not_found': return 'answers'
+        case 'expired': case 'signed_out': case 'netease_signed_out': return 'expired'
+        default: return 'gone'
+      }
     }
   }
 
@@ -405,6 +413,8 @@ class Player implements DeckListener {
   /** Once per playing, when sound actually comes out. */
   private count(deck: Deck): void {
     const track = deck.track!
+    // The server doesn't know NetEase's songs, so nor do its history and 最近播放.
+    if (track.netease) return
     if (this.counted === deck.entry && this.reported?.playId === deck.playId) return
     // A song that moved to another stream is still the same playing to the listener.
     const isNew = this.counted !== deck.entry

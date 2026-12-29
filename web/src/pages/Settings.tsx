@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { leave, player } from '../player/player'
 import { QUALITIES } from '../player/streams'
+import { navigate } from '../router'
 import { minutesLeft, sleepMenu } from '../shell/controls'
 import { cacheSize, clearCache, keepsCovers, sizeText } from '../state/cache'
 import { library, refreshLibrary } from '../state/library'
+import { netease, signOutOfNetease } from '../state/netease'
 import { session } from '../state/session'
 import { settings, type Theme } from '../state/settings'
 import { useStore } from '../state/store'
@@ -30,7 +32,7 @@ export function Settings() {
   const sleep = useStore(player.state, (s) => s.sleep)
   const phone = usePhone()
   return (
-    <Page title="设置">
+    <Page title="设置" back={phone}>
       <div className="settings">
         <Group title="连接信息">
           <Row label="类型">{account?.kind === 'emby' ? 'Emby' : '飞牛音乐'}</Row>
@@ -54,6 +56,7 @@ export function Settings() {
             <span>睡眠定时</span><span className="muted">{sleep ? `剩余 ${minutesLeft(sleep.at)} 分钟` : '关'}</span>
           </button>
         </Group>
+        <NeteaseSettings title="云音乐" />
         {account && <Storage key={account.id} accountId={account.id} />}
         <Group title="外观">
           <div className="row">
@@ -79,6 +82,24 @@ export function Settings() {
   )
 }
 
+/** The NetEase account; also in a dialog over its own page, which names it already. */
+export function NeteaseSettings({ title }: { title?: string }) {
+  const { signedIn, profile } = useStore(netease)
+  const fromLibrary = useStore(settings, (s) => s.vipFromLibrary)
+  if (!signedIn) return <Group title={title}><button type="button" className="row action" onClick={() => navigate('/netease')}>扫码登录</button></Group>
+  return (
+    <Group title={title} note="打开后，「我喜欢的」里的 VIP 歌曲改为播放资料库中歌名和歌手相同的歌曲，并标上「资料库」；资料库里没有的会置灰，不能播放。非 VIP 歌曲不受影响。">
+      <Row label="账号">{profile ? `${profile.nickname}（ID ${profile.userId}）` : '云音乐用户'}</Row>
+      <button type="button" role="switch" aria-checked={fromLibrary} className="row choice" onClick={() => settings.patch({ vipFromLibrary: !fromLibrary })}>
+        <span>VIP 歌曲用资料库音源</span><span className="switch" />
+      </button>
+      <button type="button" className="row action danger" onClick={() => openDialog(
+        <ConfirmDialog title="退出云音乐账号？" confirm="退出登录" danger onConfirm={signOutOfNetease}>会删除这个浏览器保存的云音乐登录信息。音乐服务器的登录不受影响。</ConfirmDialog>,
+      )}>退出云音乐</button>
+    </Group>
+  )
+}
+
 function Storage({ accountId }: { accountId: string }) {
   const savedAt = useStore(library, (l) => l.savedAt)
   const [cleared, setCleared] = useState(0)
@@ -100,10 +121,10 @@ function Storage({ accountId }: { accountId: string }) {
   )
 }
 
-function Group({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+function Group({ title, note, children }: { title?: string; note?: string; children: ReactNode }) {
   return (
     <section className="group">
-      <h2>{title}</h2>
+      {title && <h2>{title}</h2>}
       <div>{children}</div>
       {note && <p className="muted small">{note}</p>}
     </section>

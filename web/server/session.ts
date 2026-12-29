@@ -7,8 +7,8 @@ import type { Session } from './source'
 const KEY_BYTES = 32
 const IV_BYTES = 12
 const TAG_BYTES = 16
-/** Bound into every sealed session, so a later format can't be mistaken for this one. */
-const FORMAT = Buffer.from('privsong-session-1')
+/** Bound into everything sealed, so that one kind, or a later format, can't be mistaken for another. */
+export type Format = 'privsong-session-1' | 'privsong-netease-1'
 
 /** The key every session is sealed with, made on the first start. Deleting it signs everyone out. */
 export function loadKey(dataDir: string): Buffer {
@@ -24,20 +24,20 @@ export function loadKey(dataDir: string): Buffer {
   return key
 }
 
-export function seal(session: Session, key: Buffer): string {
+export function seal(value: unknown, key: Buffer, format: Format = 'privsong-session-1'): string {
   const iv = randomBytes(IV_BYTES)
-  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(FORMAT)
-  const sealed = Buffer.concat([cipher.update(JSON.stringify(session), 'utf8'), cipher.final()])
+  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(Buffer.from(format))
+  const sealed = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()])
   return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url')
 }
 
 /** Null for anything this key didn't seal. */
-export function unseal(text: string, key: Buffer): Session | null {
+export function unseal<T = Session>(text: string, key: Buffer, format: Format = 'privsong-session-1'): T | null {
   const bytes = Buffer.from(text, 'base64url')
   if (bytes.length <= IV_BYTES + TAG_BYTES) return null
   try {
     const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, IV_BYTES), { authTagLength: TAG_BYTES })
-      .setAAD(FORMAT).setAuthTag(bytes.subarray(IV_BYTES, IV_BYTES + TAG_BYTES))
+      .setAAD(Buffer.from(format)).setAuthTag(bytes.subarray(IV_BYTES, IV_BYTES + TAG_BYTES))
     return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8'))
   } catch {
     return null
