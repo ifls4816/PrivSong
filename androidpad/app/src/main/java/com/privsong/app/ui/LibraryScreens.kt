@@ -79,7 +79,7 @@ fun LibraryScreen(nav: AppNav) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("资料库", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            Text("文件夹", color = MaterialTheme.colorScheme.primary,
+            if (library.snapshot.hasFolders) Text("文件夹", color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { nav.push(Route.Folder(null)) }.padding(8.dp))
             Text("我喜欢的", color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { nav.push(Route.Favorites) }.padding(8.dp))

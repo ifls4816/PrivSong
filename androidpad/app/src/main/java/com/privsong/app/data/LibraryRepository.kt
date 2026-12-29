@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.time.LocalDate
 
 /** Everything the library screens draw, derived once per refresh rather than per frame. */
@@ -131,6 +132,21 @@ class LibraryRepository(
         _sessionExpired.value = false
         // Another server can use the same IDs for other songs.
         synchronized(knownSongs) { knownSongs.clear() }
+    }
+
+    /** Whether the server still takes the login, null when that can't be found out. One it doesn't take is shown. */
+    suspend fun isSignedIn(): Boolean? {
+        val session = _session.value ?: return false
+        return try {
+            source(session).checkLogin(session)
+            true
+        } catch (e: ServerException.Unauthorized) {
+            if (_session.value == session) _sessionExpired.value = true
+            false
+        } catch (e: IOException) {
+            Log.w(TAG, "login not checked", e)
+            null
+        }
     }
 
     fun dismissSessionExpired() { _sessionExpired.value = false }

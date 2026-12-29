@@ -285,7 +285,7 @@ internal fun PlaylistEditor(playlist: MusicPlaylist, nav: AppNav) {
 
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlaylistEditTab.entries.forEach { option ->
+            PlaylistEditTab.entries.filter { it != PlaylistEditTab.FOLDERS || library.snapshot.hasFolders }.forEach { option ->
                 FilterChip(selected = tab == option, enabled = !saving, onClick = {
                     focus.clearFocus()
                     keyboard?.hide()

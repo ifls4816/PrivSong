@@ -68,6 +68,10 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) :
         return ServerSession(base.toString(), response.user.id, response.user.name.ifEmpty { username }, response.accessToken, ServerKind.EMBY)
     }
 
+    override suspend fun checkLogin(session: ServerSession) {
+        sendRaw(request(session, "Users/${session.userId}").build())
+    }
+
     // ---- Library ----
 
     suspend fun views(session: ServerSession): List<EmbyLibraryView> =
@@ -321,28 +325,24 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) :
         session: ServerSession, item: AudioItem, bitrate: Int?, playSessionId: String,
     ): List<StreamCandidate> {
         val base = session.serverUrl.toHttpUrlOrNull() ?: return emptyList()
-        val list = mutableListOf<StreamCandidate>()
-        val transcode = bitrate ?: if (needsTranscode(item)) 320_000 else null
-        if (transcode != null) {
-            val b = base.newBuilder().addPathSegments("Audio/${item.id}/universal")
-                .addQueryParameter("UserId", session.userId)
-                .addQueryParameter("DeviceId", deviceId)
-                .addQueryParameter("PlaySessionId", playSessionId)
-                .addQueryParameter("Static", "false")
-                .addQueryParameter("Container", "ts")
-                .addQueryParameter("TranscodingContainer", "ts")
-                .addQueryParameter("TranscodingProtocol", "hls")
-                .addQueryParameter("AudioCodec", "aac")
-                .addQueryParameter("AudioBitRate", "$transcode")
-                .addQueryParameter("MaxAudioBitrate", "$transcode")
-                .addQueryParameter("MaxStreamingBitrate", "$transcode")
-                .addQueryParameter("EnableAutoStreamCopy", "false")
-                .addQueryParameter("EnableDirectPlay", "false")
-                .addQueryParameter("EnableDirectStream", "false")
-                .addQueryParameter("api_key", session.accessToken)
-            item.mediaSources?.firstOrNull()?.id?.takeIf { it.isNotEmpty() }?.let { b.addQueryParameter("MediaSourceId", it) }
-            list += StreamCandidate(b.build().toString(), isHls = true)
-        }
+        val limit = "${bitrate ?: 320_000}"
+        val transcode = base.newBuilder().addPathSegments("Audio/${item.id}/universal")
+            .addQueryParameter("UserId", session.userId)
+            .addQueryParameter("DeviceId", deviceId)
+            .addQueryParameter("PlaySessionId", playSessionId)
+            .addQueryParameter("Static", "false")
+            .addQueryParameter("Container", "ts")
+            .addQueryParameter("TranscodingContainer", "ts")
+            .addQueryParameter("TranscodingProtocol", "hls")
+            .addQueryParameter("AudioCodec", "aac")
+            .addQueryParameter("AudioBitRate", limit)
+            .addQueryParameter("MaxAudioBitrate", limit)
+            .addQueryParameter("MaxStreamingBitrate", limit)
+            .addQueryParameter("EnableAutoStreamCopy", "false")
+            .addQueryParameter("EnableDirectPlay", "false")
+            .addQueryParameter("EnableDirectStream", "false")
+            .addQueryParameter("api_key", session.accessToken)
+        item.mediaSources?.firstOrNull()?.id?.takeIf { it.isNotEmpty() }?.let { transcode.addQueryParameter("MediaSourceId", it) }
         val original = base.newBuilder().addPathSegments("Audio/${item.id}/stream")
             .addQueryParameter("Static", "true")
             .addQueryParameter("PlaySessionId", playSessionId)
@@ -351,13 +351,10 @@ class EmbyClient(private val http: OkHttpClient, private val deviceId: String) :
         val download = base.newBuilder().addPathSegments("Items/${item.id}/Download")
             .addQueryParameter("api_key", session.accessToken)
             .build().toString()
-        list += StreamCandidate(original, isHls = false)
-        list += StreamCandidate(download, isHls = false)
-        // The transcode last as well, for a file this device turns out not to decode.
-        if (transcode == null) {
-            list += streamCandidates(session, item, 320_000, playSessionId).first()
-        }
-        return list.distinct()
+        val transcoded = listOf(StreamCandidate(transcode.build().toString(), isHls = true))
+        val asIs = listOf(StreamCandidate(original, isHls = false), StreamCandidate(download, isHls = false))
+        // Last, the transcode is for a file this device turns out not to decode.
+        return if (needsTranscode(item) || isOverLimit(item, bitrate)) transcoded + asIs else asIs + transcoded
     }
 
     override suspend fun reportPlayback(

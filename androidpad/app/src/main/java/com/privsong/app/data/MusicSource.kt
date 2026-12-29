@@ -40,8 +40,10 @@ data class LibraryContent(
     val audiobookEpisodes: List<AudioItem>?,
     val playlists: List<MusicPlaylist>?,
     val recentlyAdded: List<AudioItem>?,
+    val hasFolders: Boolean? = true,
 ) {
-    val isPartial: Boolean get() = audiobookEpisodes == null || playlists == null || recentlyAdded == null
+    val isPartial: Boolean
+        get() = audiobookEpisodes == null || playlists == null || recentlyAdded == null || hasFolders == null
 }
 
 /** Null when [part] of the library couldn't be fetched: the songs still show without it. */
@@ -78,6 +80,8 @@ interface MusicSource {
     suspend fun authenticate(server: String, username: String, password: String): ServerSession
     /** Ends what the server still does for the session, then the login itself, where that takes asking. */
     suspend fun signOut(session: ServerSession) {}
+    /** Asks for something that takes only a login: [ServerException.Unauthorized] when it is no longer good. */
+    suspend fun checkLogin(session: ServerSession)
 
     suspend fun libraryContent(session: ServerSession): LibraryContent
     suspend fun searchSongs(session: ServerSession, term: String, limit: Int = 50): List<AudioItem>
@@ -122,6 +126,10 @@ interface MusicSource {
 }
 
 fun newPlaySessionId(): String = UUID.randomUUID().toString().replace("-", "")
+
+/** Whether a stream limited to [bitrate], null for none, takes a transcode: a song that is within the limit doesn't. */
+internal fun isOverLimit(item: AudioItem, bitrate: Int?): Boolean =
+    bitrate != null && item.sourceBitrate.let { it == null || it > bitrate }
 
 /**
  * Formats Android 8.1's decoders don't take (the Tmall Genie CC has FLAC, AAC, MP3, Opus and

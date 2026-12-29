@@ -74,7 +74,7 @@ export function freshState() {
     history: [id('车站'), id('Glide')],
     playlists: [
       { guid: guid('playlist', '通勤'), name: '通勤', tracks: [id('出发'), id('地铁'), id('Lift')], createdAt: EPOCH, updatedAt: EPOCH },
-      { guid: guid('playlist', '安静'), name: '安静', tracks: [id('雪'), id('Hiss')], createdAt: EPOCH + DAY, updatedAt: EPOCH + DAY },
+      { guid: guid('playlist', '安静'), name: '安静', tracks: [id('雪'), id('丢失的歌'), id('Hiss')], createdAt: EPOCH + DAY, updatedAt: EPOCH + DAY },
     ],
     tokens: new Set(),
     transcodes: new Map(),

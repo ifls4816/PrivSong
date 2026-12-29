@@ -236,8 +236,8 @@ fun SongRow(
     modifier: Modifier = Modifier,
     trackNumber: Int? = null,
     showArtwork: Boolean = true,
-    /** False greys the row out and ignores taps (NetEase VIP songs with nothing to play). */
-    enabled: Boolean = true,
+    /** False greys the row out and ignores taps (NetEase VIP songs with nothing to play, songs whose file is gone). */
+    enabled: Boolean = !song.isMissing,
     /** A small tag after the title, e.g. 「资料库」 for a library song standing in for a NetEase one. */
     badge: String? = null,
     subtitle: String = song.subtitle,
@@ -289,7 +289,7 @@ fun SongRow(
         val trailing = remember(song, dim) {
             buildAnnotatedString {
                 append(song.durationMs.clockText())
-                val tags = song.infoTags
+                val tags = if (song.isMissing) listOf("文件不可用") else song.infoTags
                 if (tags.isNotEmpty()) {
                     append('\n')
                     withStyle(SpanStyle(fontSize = small.fontSize, fontWeight = small.fontWeight, color = dim.copy(alpha = 0.7f))) {
@@ -311,11 +311,13 @@ fun SongRow(
         ) {
             Icon(Icons.Rounded.MoreVert, "更多")
             if (menuOpen) DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("下一首播放") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
-                    onClick = { menuOpen = false; actions.playNext(song) })
-                DropdownMenuItem(text = { Text("加入播放队列") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
-                    onClick = { menuOpen = false; actions.addToQueue(song) })
-                if (song.netease == null && !song.isAudiobookAudio) {
+                if (!song.isMissing) {
+                    DropdownMenuItem(text = { Text("下一首播放") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
+                        onClick = { menuOpen = false; actions.playNext(song) })
+                    DropdownMenuItem(text = { Text("加入播放队列") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                        onClick = { menuOpen = false; actions.addToQueue(song) })
+                }
+                if (song.netease == null && !song.isAudiobookAudio && !song.isMissing) {
                     actions.addToPlaylist?.let { add ->
                         DropdownMenuItem(text = { Text("加入歌单") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
                             onClick = { menuOpen = false; add(song) })

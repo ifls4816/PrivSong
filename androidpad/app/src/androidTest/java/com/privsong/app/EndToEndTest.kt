@@ -112,6 +112,43 @@ class EndToEndTest {
         browsesFolders("晨光")
     }
 
+    @Test fun theQueueItselfIsShuffled() {
+        signIn(ServerKind.FNOS)
+        val songs = app.repository.library.value.songs.take(8)
+        val ids = songs.map { it.id }
+        fun state() = app.player.state.value
+        fun queue() = state().queue.map { it.id }
+        compose.runOnUiThread { app.player.play(songs.take(6), 2) }
+        waitUntil("the queue plays") { state().isPlaying && state().current?.id == ids[2] }
+        compose.runOnUiThread { app.player.toggleShuffle() }
+        waitUntil("the song playing is in front") { state().shuffle && queue().size == 6 && queue().first() == ids[2] && state().currentIndex == 0 }
+        assertEquals(ids.take(6).toSet(), queue().toSet())
+        // One that's new to the queue, and one that moves in it.
+        compose.runOnUiThread { app.player.playNext(songs[7]); app.player.addToQueue(songs[0]) }
+        waitUntil("both have their place") { queue().size == 7 && queue()[1] == ids[7] && queue().last() == ids[0] }
+        assertEquals("It plays on", ids[2], state().current?.id)
+        compose.runOnUiThread { app.player.next() }
+        waitUntil("下一首播放 is what comes next") { state().current?.id == ids[7] && state().isPlaying }
+        compose.runOnUiThread { app.player.toggleShuffle() }
+        waitUntil("the order from before is back") { !state().shuffle && queue() == ids.take(6) + ids[7] }
+        assertEquals(ids[7], state().current?.id)
+    }
+
+    @Test fun aSongWhoseFileIsGoneIsShownButNotPlayed() {
+        signIn(ServerKind.FNOS)
+        tab("资料库")
+        compose.onNode(hasText("歌单") and hasClickAction()).performClick()
+        waitForText("安静")
+        compose.onAllNodes(hasText("安静") and hasClickAction()).onFirst().performClick()
+        waitUntil("the lost song says so") { compose.onAllNodesWithText("文件不可用", substring = true).fetchSemanticsNodes().size == 1 }
+        screenshot("lost-file")
+        val playlist = app.repository.library.value.snapshot.playlists.first { it.name == "安静" }
+        val songs = runBlocking { app.repository.playlistSongs(playlist.id) }
+        assertEquals(listOf("雪", "丢失的歌", "Hiss"), songs.map { it.name })
+        compose.runOnUiThread { app.player.play(songs, 2) }
+        waitUntil("the others are queued") { app.player.state.value.let { state -> state.isPlaying && state.current?.name == "Hiss" && state.queue.size == 2 } }
+    }
+
     @Test fun aLowerQualityPlaysTheTranscode() {
         signIn(ServerKind.FNOS)
         val song = song("海风")

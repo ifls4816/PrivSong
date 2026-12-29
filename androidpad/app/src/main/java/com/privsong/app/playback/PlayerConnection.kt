@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.privsong.app.data.AudioItem
@@ -45,15 +46,24 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
     private var connecting = false
     val sleepTimer = SleepTimer()
 
+    /**
+     * The queue's song ids in the order from before shuffling; null while it isn't shuffled. Kept here for
+     * PlaybackService, which puts the queue in order when shuffling is turned on or off, and saves this with it.
+     */
+    internal var unshuffled: List<String>? = null
+
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
+    /** The queue's songs as they were last read; null once either may have changed. A long queue takes a while to read. */
+    private var queue: List<AudioItem>? = null
+
     init {
         // A favorite flipped or a library refresh changes the songs the queue shows; re-read them.
-        scope.launch { repo.library.drop(1).collect { sync() } }
+        scope.launch { repo.library.drop(1).collect { queue = null; sync() } }
     }
 
     fun connect() {
@@ -77,15 +87,19 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
     }
 
     private val listener = object : Player.Listener {
+        // Whatever the reason: of several changes in a row a controller is told only the last one's.
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) { queue = null }
+
         override fun onEvents(player: Player, events: Player.Events) = sync()
     }
 
     private fun sync() {
         val c = controller ?: return
-        val queue = (0 until c.mediaItemCount).map { i ->
+        val queue = this.queue ?: (0 until c.mediaItemCount).map { i ->
             val item = c.getMediaItemAt(i)
             repo.song(item.mediaId) ?: placeholder(item)
         }
+        this.queue = queue
         _state.value = PlayerUiState(
             current = c.currentMediaItem?.let { repo.song(it.mediaId) ?: placeholder(it) },
             isPlaying = c.isPlaying,
@@ -100,13 +114,18 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
         _positionMs.value = c.currentPosition.coerceAtLeast(0)
     }
 
+    /** Replaces the queue with [songs], without those whose file the server has lost, and plays. */
     fun play(songs: List<AudioItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0L) {
         val c = controller ?: run { connect(); return }
-        if (songs.isEmpty()) return
-        repo.registerQueued(songs)
-        val start = if (shuffle) songs.indices.random() else startIndex.coerceIn(0, songs.lastIndex)
+        val playable = songs.filterNot { it.isMissing }
+        if (playable.isEmpty()) return
+        repo.registerQueued(playable)
+        val order = if (shuffle) shuffledOrder(playable.size).map(playable::get) else playable
+        val start = if (shuffle) 0 else songs.take(startIndex).count { !it.isMissing }.coerceAtMost(playable.lastIndex)
+        // Before the mode below, so that the service finds the queue in order already.
+        unshuffled = if (shuffle) playable.map { it.id } else null
+        c.setMediaItems(order.map { mediaItemFor(it, repo) }, start, if (shuffle) 0L else startPositionMs.coerceAtLeast(0L))
         c.shuffleModeEnabled = shuffle
-        c.setMediaItems(songs.map { mediaItemFor(it, repo) }, start, if (shuffle) 0L else startPositionMs.coerceAtLeast(0L))
         c.prepare()
         c.play()
     }
@@ -122,10 +141,12 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
 
     private fun insert(song: AudioItem, next: Boolean) {
         val c = controller ?: return
+        if (song.isMissing || c.currentMediaItem?.mediaId == song.id) return
         repo.registerQueued(listOf(song))
         if (c.mediaItemCount == 0) { play(listOf(song)); return }
-        val index = if (next) c.currentMediaItemIndex + 1 else c.mediaItemCount
-        c.addMediaItem(index, mediaItemFor(song, repo))
+        // A song that's in the queue already moves there instead of being listed twice.
+        for (i in c.mediaItemCount - 1 downTo 0) if (c.getMediaItemAt(i).mediaId == song.id) c.removeMediaItem(i)
+        c.addMediaItem(if (next) c.currentMediaItemIndex + 1 else c.mediaItemCount, mediaItemFor(song, repo))
     }
 
     fun togglePlay() {
@@ -158,6 +179,8 @@ class PlayerConnection(private val context: Context, private val repo: LibraryRe
     fun clearUpcoming() {
         controller?.run {
             if (currentMediaItem == null) return
+            // What has played stays in the order it played in.
+            unshuffled = null
             shuffleModeEnabled = false
             repeatMode = Player.REPEAT_MODE_OFF
             removeMediaItems(currentMediaItemIndex + 1, mediaItemCount)

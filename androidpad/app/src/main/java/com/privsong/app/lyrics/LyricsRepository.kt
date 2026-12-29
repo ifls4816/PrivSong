@@ -77,7 +77,8 @@ class LyricsRepository(
         val served = try {
             repo.serverLyrics(session, song)
         } catch (e: IOException) {
-            // The file may still have them.
+            // The file may still have them. That of a whole disc has none for one of its songs.
+            if (song.isCue) throw e
             Log.w(TAG, "server lyrics for ${song.id} failed: ${e.message}")
             null
         }
@@ -85,6 +86,7 @@ class LyricsRepository(
             val lines = LrcParser.parse(served.text)
             if (lines.isNotEmpty()) return lines.map { line -> line.copy(timeMs = line.timeMs?.let { maxOf(it - served.offsetMs, 0) }) }
         }
+        if (song.isCue) return emptyList()
         val url = repo.originalFileUrl(session, song) ?: return null
         return withContext(Dispatchers.IO) {
             EmbeddedLyrics.read(HttpByteSource(http, url))?.let { LrcParser.parse(it) } ?: emptyList()

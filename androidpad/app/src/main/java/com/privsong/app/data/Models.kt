@@ -177,6 +177,8 @@ data class AudioItem(
     @SerialName("PrivSongNetease") val netease: NeteaseTrack? = null,
     /** A track of a whole-disc file: the file itself would play the whole disc. */
     @SerialName("PrivSongCue") val isCue: Boolean = false,
+    /** The server still lists it, in a playlist, but has lost its file or keeps it from this account. */
+    @SerialName("PrivSongMissing") val isMissing: Boolean = false,
 ) {
     val isNetease: Boolean get() = netease != null
 
@@ -318,6 +320,8 @@ data class LibrarySnapshot(
     val playlists: List<MusicPlaylist> = emptyList(),
     val randomSongs: List<AudioItem> = emptyList(),
     val recentlyAdded: List<AudioItem> = emptyList(),
+    /** The server can be browsed by folder. */
+    val hasFolders: Boolean = true,
     val savedAt: Long = 0L,
     val recommendationDay: String? = null,
 )
@@ -343,6 +347,7 @@ internal fun LibraryContent.toSnapshot(previous: LibrarySnapshot, now: Long): Li
     audiobookEpisodes = audiobookEpisodes ?: previous.audiobookEpisodes,
     playlists = playlists ?: previous.playlists,
     recentlyAdded = recentlyAdded ?: previous.recentlyAdded,
+    hasFolders = hasFolders ?: previous.hasFolders,
     // Not a whole refresh: coming back to the app tries again rather than waiting for hours.
     savedAt = if (isPartial) previous.savedAt else now,
 )

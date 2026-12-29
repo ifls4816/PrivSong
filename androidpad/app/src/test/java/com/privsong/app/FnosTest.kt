@@ -1,6 +1,7 @@
 package com.privsong.app
 
 import com.privsong.app.data.AppJson
+import com.privsong.app.data.AudioItem
 import com.privsong.app.data.FnosClient
 import com.privsong.app.data.FnosCookie
 import com.privsong.app.data.FnosProtocol
@@ -8,6 +9,7 @@ import com.privsong.app.data.FnosTrack
 import com.privsong.app.data.PlaybackEvent
 import com.privsong.app.data.ServerException
 import com.privsong.app.data.ServerKind
+import com.privsong.app.data.ServerLyrics
 import com.privsong.app.data.ServerSession
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -24,7 +26,6 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,7 +82,7 @@ class FnosTest {
         assertTrue(item.isFavorite && item.isAudio && !item.isAudiobookAudio)
         assertEquals("cue names the sheet, not the sound", "flac",
             track.copy(audioSpec = track.audioSpec!!.copy(format = "cue"), isCue = true).toItem().audioFormat)
-        assertTrue(track.copy(accessStatus = 3).isUnavailable)
+        assertTrue(!item.isMissing && track.copy(accessStatus = 3).toItem().isMissing)
     }
 
     // ---- Against a server ----
@@ -145,10 +146,16 @@ class FnosTest {
         }
     }
 
+    @Test fun lyricsWithNothingInThemArePassedOver() = runBlocking {
+        val session = serve { _, _ -> """{"preferred":"a","list":[{"guid":"a","content":" "},{"guid":"b","content":"[00:01.00]海风","offset":200}]}""" }
+        assertEquals(ServerLyrics("[00:01.00]海风", 200), client.lyrics(session, FnosTrack("t1").toItem()))
+    }
+
     @Test fun repliesInsideA200AreFailuresToo() = runBlocking {
         var reply = """{"code":120001,"msg":"UNAUTHORIZED","data":null}"""
         val session = serve { _, _ -> reply }
         assertTrue(runCatching { client.favoriteSongs(session) }.exceptionOrNull() is ServerException.Unauthorized)
+        assertTrue(runCatching { client.checkLogin(session) }.exceptionOrNull() is ServerException.Unauthorized)
         reply = """{"code":160001,"msg":"","data":null}"""
         assertEquals("已经有同名的歌单", runCatching { client.createPlaylist(session, "通勤") }.exceptionOrNull()?.message)
     }
@@ -178,6 +185,7 @@ class FnosTest {
     }
 
     @Test fun librariesNamedForAudiobooksAreKeptApart() = runBlocking {
+        var folders = true
         val session = serve { path, _ ->
             when (path) {
                 "shared-library/list" -> """{"list":[{"name":"音乐","path":"/v/Music"},{"name":"有声书","path":"/v/Books"}]}"""
@@ -185,6 +193,7 @@ class FnosTest {
                     {"guid":"gone","accessStatus":3,"audioSpec":{"path":"/v/Music/gone.mp3"}}]}"""
                 "play-history/list" -> tracks(listOf("s"))
                 "playlist/list" -> """{"list":[{"guid":"p","name":"通勤","trackCount":2}],"total":1}"""
+                "sys/config" -> """{"capabilities":{"folderView":$folders}}"""
                 else -> null
             }
         }
@@ -193,7 +202,9 @@ class FnosTest {
         assertEquals(listOf("b"), content.audiobookEpisodes!!.map { it.id })
         assertTrue(content.songs.single().userData!!.lastPlayedMillis > 0)
         assertEquals(2, content.playlists!!.single().songCount)
-        assertFalse(content.isPartial)
+        assertTrue(!content.isPartial && content.hasFolders == true)
+        folders = false
+        assertEquals(false, client.libraryContent(session).hasFolders)
     }
 
     @Test fun transcodesAreAskedForOnceAndLetGo() = runBlocking {
@@ -264,8 +275,12 @@ class FnosTest {
     @Test fun qualityChoosesTheOrderOfStreams() {
         val session = ServerSession("http://nas.local:5666/", "me", "demo", "t", ServerKind.FNOS)
         val song = FnosTrack("t1").toItem()
-        fun order(bitrate: Int?) = client.streamCandidates(session, song, bitrate, "play").map { it.url.substringAfterLast('/') }
+        fun order(bitrate: Int?, of: AudioItem = song) =
+            client.streamCandidates(session, of, bitrate, "play").map { it.url.substringAfterLast('/') }
         assertEquals(listOf("stream?guid=t1", "preset.m3u8#flac-320", "preset.m3u8#opus-320"), order(null))
-        assertEquals("preset.m3u8#opus-128", order(128_000).first())
+        assertEquals("One of unknown size may be over", "preset.m3u8#opus-128", order(128_000).first())
+        assertEquals("One within the limit plays as it is", "stream?guid=t1", order(320_000, song.copy(bitrate = 320_000)).first())
+        assertEquals("preset.m3u8#opus-256", order(256_000, song.copy(bitrate = 320_000)).first())
+        assertEquals("Unless it can't", "preset.m3u8#opus-320", order(320_000, song.copy(bitrate = 128_000, container = "wma")).first())
     }
 }

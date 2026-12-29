@@ -176,6 +176,7 @@ internal data class FnosTrack(
                 ?.let { (if (it < 100_000_000_000L) Instant.ofEpochSecond(it) else Instant.ofEpochMilli(it)).toString() },
             userData = EmbyUserData(isFavorite = isFavorite == true, lastPlayedDate = lastPlayed?.toString()),
             isCue = isCue,
+            isMissing = isUnavailable,
         )
     }
 }
@@ -205,6 +206,12 @@ private data class FnosLibrary(val name: String? = null, val path: String? = nul
     val isAudiobooks: Boolean
         get() = listOf("audiobook", "audio book", "有声书", "听书").any { name?.contains(it, ignoreCase = true) == true }
 }
+
+@Serializable
+private data class FnosConfig(val capabilities: FnosCapabilities? = null)
+
+@Serializable
+private data class FnosCapabilities(val folderView: Boolean? = null)
 
 @Serializable
 private data class FnosFolderView(val folder: FnosFolder? = null)
@@ -267,12 +274,17 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
         call(session, post(session.serverUrl.toHttpUrlOrNull() ?: throw ServerException.InvalidUrl(), "user/logout", ""))
     }
 
+    override suspend fun checkLogin(session: ServerSession) {
+        call(session, get(session.serverUrl.toHttpUrlOrNull() ?: throw ServerException.InvalidUrl(), "user/me"))
+    }
+
     // ---- Library ----
 
     override suspend fun libraryContent(session: ServerSession): LibraryContent = coroutineScope {
         val playlists = async { orNull("playlists") { playlists(session) } }
         val libraries = async { orNull("libraries") { fetch(session, "shared-library/list", FnosLibraries.serializer()).list } }
         val history = async { orNull("history") { page(session, "play-history/list", 1, HISTORY_SIZE).list } }
+        val config = async { orNull("config") { fetch(session, "sys/config", FnosConfig.serializer()) } }
         val tracks = allTracks(session, "track/list", mapOf("sort" to "title,asc")).filterNot { it.isUnavailable }
         val bookRoots = libraries.await()?.filter { it.isAudiobooks }?.mapNotNull { it.path?.trimEnd('/')?.plus("/") }
         // The history comes newest first, without times: spaced a minute apart it keeps its order.
@@ -289,6 +301,7 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
             audiobookEpisodes = if (bookRoots == null) null else books,
             playlists = playlists.await(),
             recentlyAdded = music.sortedByDescending { it.dateCreatedMillis }.take(50),
+            hasFolders = config.await()?.let { it.capabilities?.folderView == true },
         )
     }
 
@@ -369,8 +382,9 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
 
     override suspend fun lyrics(session: ServerSession, item: AudioItem): ServerLyrics? {
         val found = fetch(session, "lyric/list", FnosLyrics.serializer(), mapOf("trackGUID" to item.id))
-        val lyric = found.list.firstOrNull { it.guid == found.preferred } ?: found.list.firstOrNull()
-        return lyric?.content?.takeIf { it.isNotBlank() }?.let { ServerLyrics(it, lyric.offset?.toLong() ?: 0) }
+        val written = found.list.filterNot { it.content.isNullOrBlank() }
+        val lyric = written.firstOrNull { it.guid == found.preferred } ?: written.firstOrNull() ?: return null
+        return ServerLyrics(lyric.content.orEmpty(), lyric.offset?.toLong() ?: 0)
     }
 
     override fun originalFileUrl(session: ServerSession, item: AudioItem): String? =
@@ -384,9 +398,9 @@ class FnosClient(http: OkHttpClient, deviceId: String) : MusicSource {
         val flac = transcodeUrl(session, item, "flac", kbps ?: LOSSLESS_KBPS)
         val opus = transcodeUrl(session, item, "opus", kbps ?: LOSSLESS_KBPS)
         val order = when {
+            !item.isCue && !needsTranscode(item) && !isOverLimit(item, bitrate) -> listOf(original, flac, opus)
             kbps != null -> listOf(opus, flac, original)
-            item.isCue || needsTranscode(item) -> listOf(flac, opus, original)
-            else -> listOf(original, flac, opus)
+            else -> listOf(flac, opus, original)
         }
         return order.filterNotNull()
     }

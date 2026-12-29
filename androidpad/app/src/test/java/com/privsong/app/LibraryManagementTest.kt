@@ -98,6 +98,19 @@ class LibraryManagementTest {
     }
 
     @Test
+    fun embyIsAskedForATranscodeOnlyWhereItTakesOne() {
+        val session = ServerSession("http://localhost/", "test", "test", "test")
+        fun streams(song: AudioItem, bitrate: Int?) = EmbyClient(OkHttpClient(), "test").streamCandidates(session, song, bitrate, "play")
+            .map { if (it.isHls) "hls" + it.url.substringAfter("&AudioBitRate=").substringBefore('&') else it.url.substringBefore('?').substringAfterLast('/') }
+        val mp3 = AudioItem(id = "song", container = "mp3", bitrate = 192_000)
+        assertEquals(listOf("stream", "Download", "hls320000"), streams(mp3, null))
+        assertEquals(listOf("stream", "Download", "hls192000"), streams(mp3, 192_000))
+        assertEquals(listOf("hls128000", "stream", "Download"), streams(mp3, 128_000))
+        assertEquals("One of unknown size may be over", "hls320000", streams(mp3.copy(bitrate = null), 320_000).first())
+        assertEquals("One no device decodes", "hls320000", streams(mp3.copy(container = "wma"), null).first())
+    }
+
+    @Test
     fun heartsChangeInEveryListThatHoldsTheSong() {
         val song = AudioItem(id = "song", userData = EmbyUserData(playCount = 3))
         val episode = AudioItem(id = "episode", type = "AudioBook")

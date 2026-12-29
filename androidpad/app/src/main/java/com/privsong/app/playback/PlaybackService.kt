@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -19,6 +20,7 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -53,6 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
@@ -137,6 +140,8 @@ class PlaybackService : MediaSessionService() {
             // 上一首 goes to the song before however far into this one, here and in the notification.
             .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             .build()
+        // The queue itself is what gets shuffled (see QueueOrder.kt): the player goes on in the order it holds.
+        player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
         player.addListener(playerListener)
 
         val openApp = PendingIntent.getActivity(
@@ -160,13 +165,13 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveAudiobookPosition()
-        saveQueue()
+        saveNow()
         if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
         saveAudiobookPosition()
-        saveQueue()
+        saveNow()
         reportStopped()
         repo.releaseStreams(keep = emptySet())
         tickerJob?.cancel()
@@ -281,7 +286,7 @@ class PlaybackService : MediaSessionService() {
                 // Running on from the last song, nothing else says that this one is heard.
                 reportProgress()
             }
-            saveQueue()
+            savePlace()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -292,23 +297,25 @@ class PlaybackService : MediaSessionService() {
                 recordMusicPlayback()
             } else {
                 saveAudiobookPosition()
-                saveQueue()
+                savePlace()
             }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.contains(Player.EVENT_TIMELINE_CHANGED)) releaseStreams()
-            if ((events.contains(Player.EVENT_TIMELINE_CHANGED) && player.currentTimeline.windowCount > 0)
-                || events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
-                || events.contains(Player.EVENT_REPEAT_MODE_CHANGED)
-            ) {
-                queueSaveJob?.cancel()
-                queueSaveJob = scope.launch {
-                    delay(350)
-                    saveQueue()
-                }
-            }
         }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            // The other reason is a song's length becoming known.
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !timeline.isEmpty) saveQueueSoon()
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            shuffleQueue(shuffleModeEnabled)
+            saveQueueSoon()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) = saveQueueSoon()
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             val oldId = oldPosition.mediaItem?.mediaId
@@ -358,34 +365,76 @@ class PlaybackService : MediaSessionService() {
                 player.seekTo(player.currentMediaItemIndex, position)
                 player.prepare()
             } else if (isConnectionFailure(error)) {
-                // The server can't be reached, and the next song wouldn't fare better: stay on this
-                // one, where it stopped, until play is tapped. That starts over with its best stream.
-                neteaseRetried.remove(item.mediaId)
-                if (r != null && r.index > 0) {
-                    r.index = 0
-                    player.replaceMediaItem(player.currentMediaItemIndex, item.withStream(r))
-                    player.seekTo(player.currentMediaItemIndex, position)
-                }
-                player.pause()
-            } else {
-                // On past a song that doesn't play, unless song after song has failed. Then it
-                // stays on this one, as at the end of a queue, and play tries it again.
-                skippedInARow++
-                if (player.hasNextMediaItem() && skipsPastFailure(skippedInARow, player.mediaItemCount)) {
-                    player.seekToNextMediaItem()
-                    player.prepare()
-                } else {
-                    skippedInARow = 0
-                }
+                // The server can't be reached, and the next song wouldn't fare better.
+                stayOn(item, position)
+            } else if (isNetease) {
+                skip()
+            } else scope.launch {
+                // Nor would it with a login that the server no longer takes, which looks the same from here.
+                val isSignedIn = repo.isSignedIn()
+                // Meanwhile something else may have been picked, or this one tried again.
+                if (player.currentMediaItem?.mediaId != item.mediaId || player.playerError == null) return@launch
+                if (isSignedIn == true) skip() else stayOn(item, position)
             }
         }
     }
 
-    /** The song playing and the one ExoPlayer may be loading ahead keep what the server prepared. */
-    private fun releaseStreams() {
-        val inUse = listOf(player.currentMediaItemIndex, player.nextMediaItemIndex).filter { it in 0 until player.mediaItemCount }
-        repo.releaseStreams(inUse.mapTo(HashSet()) { player.getMediaItemAt(it).mediaId })
+    /** Stays on a song, where it stopped, until play is tapped. That starts over with its best stream. */
+    private fun stayOn(item: MediaItem, position: Long) {
+        neteaseRetried.remove(item.mediaId)
+        val r = resolved[item.mediaId]
+        if (r != null && r.index > 0) {
+            r.index = 0
+            player.replaceMediaItem(player.currentMediaItemIndex, item.withStream(r))
+            player.seekTo(player.currentMediaItemIndex, position)
+        }
+        player.pause()
     }
+
+    /**
+     * On past a song that doesn't play, unless song after song has failed. Then it stays on this one, as
+     * at the end of a queue, and play tries it again.
+     */
+    private fun skip() {
+        skippedInARow++
+        val goesOn = player.hasNextMediaItem() && skipsPastFailure(skippedInARow, player.mediaItemCount)
+        if (goesOn) {
+            player.seekToNextMediaItem()
+            player.prepare()
+        } else {
+            skippedInARow = 0
+        }
+    }
+
+    // ---- Shuffling ----
+
+    /** Shuffles the queue with the current song in front, or puts it back in the order it had. */
+    private fun shuffleQueue(shuffle: Boolean) {
+        val before = app.player.unshuffled
+        // A queue that was shuffled as it was made comes with its order from before.
+        if (player.mediaItemCount == 0 || shuffle == (before != null)) return
+        val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+        app.player.unshuffled = if (shuffle) ids else null
+        arrange(if (before == null) shuffledOrder(ids.size, first = player.currentMediaItemIndex) else unshuffledOrder(ids, before))
+    }
+
+    /** Puts the queue in [order], the places its songs have now, around the current one, which plays on. */
+    private fun arrange(order: List<Int>) {
+        val current = player.currentMediaItemIndex
+        val items = order.map(player::getMediaItemAt)
+        val place = order.indexOf(current)
+        player.removeMediaItems(current + 1, player.mediaItemCount)
+        player.removeMediaItems(0, current)
+        player.addMediaItems(1, items.drop(place + 1))
+        player.addMediaItems(0, items.take(place))
+    }
+
+    /** The song playing and the one ExoPlayer may be loading ahead. */
+    private fun songsInUse(): Set<String> = listOf(player.currentMediaItemIndex, player.nextMediaItemIndex)
+        .filter { it in 0 until player.mediaItemCount }.mapTo(HashSet()) { player.getMediaItemAt(it).mediaId }
+
+    /** The songs in use keep what the server prepared. */
+    private fun releaseStreams() = repo.releaseStreams(songsInUse())
 
     /** No connection to the server, as opposed to a server that answered with an error. */
     private fun isConnectionFailure(error: PlaybackException): Boolean =
@@ -398,6 +447,7 @@ class PlaybackService : MediaSessionService() {
     private fun startTicker() {
         tickerJob = scope.launch {
             var ticks = 0
+            var idle = 0
             while (isActive) {
                 delay(1_000)
                 if (player.currentMediaItem != null) lastPositionMs = player.currentPosition
@@ -410,10 +460,28 @@ class PlaybackService : MediaSessionService() {
                 if (ticks % 30 == 0 && player.isPlaying) {
                     trackAudiobookPlayback()
                     saveAudiobookPosition()
-                    saveQueue()
+                    savePlace()
                 }
+                val isIdle = player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_READY && !player.playWhenReady
+                idle = if (isIdle) idle + 1 else 0
+                if (idle >= IDLE_LIMIT_S && songsInUse().any { resolved[it]?.isTranscode == true }) letGoOfTranscode()
             }
         }
+    }
+
+    /**
+     * Paused for long, a transcode only keeps the server busy. Stopped, the player stays where it is, and
+     * play has it prepare the song again, which asks the server for another. At the end of the queue play
+     * begins from the start, so it goes there.
+     */
+    private fun letGoOfTranscode() {
+        val isOver = player.playbackState == Player.STATE_ENDED
+        player.stop()
+        if (isOver) {
+            player.pause()
+            player.seekTo(0, 0)
+        }
+        repo.releaseStreams(keep = emptySet())
     }
 
     // ---- Audiobook checkpoints ----
@@ -499,9 +567,28 @@ class PlaybackService : MediaSessionService() {
         val positionMs: Long,
         val shuffle: Boolean = false,
         val repeatMode: Int = Player.REPEAT_MODE_OFF,
+        /** Song ids. Missing in a queue saved while the player did the shuffling, which is then shuffled now. */
+        val unshuffled: List<String>? = null,
     )
 
+    /** Where in the queue it is. Kept apart from the songs: it changes all the time, and they can take megabytes. */
+    @Serializable
+    private data class SavedPlace(val songId: String, val index: Int, val positionMs: Long)
+
     private fun queueFile(session: ServerSession) = File(filesDir, "queue-${session.accountId}.json")
+    private fun placeFile(session: ServerSession) = File(filesDir, "queue-place-${session.accountId}.json")
+
+    /** Once the changes stop for a moment. */
+    private fun saveQueueSoon() {
+        queueSaveJob?.cancel()
+        queueSaveJob = scope.launch {
+            delay(350)
+            saveQueue()
+        }
+    }
+
+    /** On the way out: the songs only if they've changed since they were last saved. */
+    private fun saveNow() = if (queueSaveJob?.isActive == true) saveQueue() else savePlace()
 
     private fun saveQueue() {
         val session = repo.session.value ?: return
@@ -509,13 +596,27 @@ class PlaybackService : MediaSessionService() {
         val songs = (0 until player.mediaItemCount).mapNotNull { repo.song(player.getMediaItemAt(it).mediaId) }
         if (songs.size != player.mediaItemCount) return
         val saved = SavedQueue(songs, player.currentMediaItemIndex, player.currentPosition.coerceAtLeast(0),
-            player.shuffleModeEnabled, player.repeatMode)
+            player.shuffleModeEnabled, player.repeatMode, app.player.unshuffled)
+        write(queueFile(session), SavedQueue.serializer(), saved)
+        // After it, so that what's left of an earlier queue isn't taken for a place in this one.
+        savePlace()
+    }
+
+    private fun savePlace() {
+        val session = repo.session.value ?: return
+        val item = player.currentMediaItem ?: return
+        write(placeFile(session), SavedPlace.serializer(),
+            SavedPlace(item.mediaId, player.currentMediaItemIndex, player.currentPosition.coerceAtLeast(0)))
+    }
+
+    /** One at a time, in the order they were asked for. */
+    private fun <T> write(target: File, serializer: KSerializer<T>, value: T) {
         reportScope.launch {
             queueWrites.withLock {
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        val encoded = AppJson.encodeToString(SavedQueue.serializer(), saved)
-                        val file = AtomicFile(queueFile(session))
+                        val encoded = AppJson.encodeToString(serializer, value)
+                        val file = AtomicFile(target)
                         val output = file.startWrite()
                         try {
                             output.write(encoded.toByteArray())
@@ -530,22 +631,27 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /** Null when there is none, or nothing to be made of it. */
+    private fun <T> read(source: File, serializer: KSerializer<T>): T? = runCatching {
+        AtomicFile(source).openRead().bufferedReader().use { AppJson.decodeFromString(serializer, it.readText()) }
+    }.getOrNull()
+
     private fun restoreQueue() {
         val session = repo.session.value ?: return
         scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching {
-                    AtomicFile(queueFile(session)).openRead().bufferedReader().use { reader ->
-                        AppJson.decodeFromString(SavedQueue.serializer(), reader.readText())
-                    }
-                }.getOrNull()
-            } ?: return@launch
+            val (saved, place) = withContext(Dispatchers.IO) {
+                read(queueFile(session), SavedQueue.serializer()) to read(placeFile(session), SavedPlace.serializer())
+            }
+            if (saved == null) return@launch
             if (player.mediaItemCount > 0 || saved.songs.isEmpty() || repo.session.value != session) return@launch
             repo.registerQueued(saved.songs)
             val quality = repo.currentQuality
             val items = saved.songs.mapNotNull { resolve(PlayerConnection.mediaItemFor(it, repo), quality) }
             if (items.isEmpty()) return@launch
-            player.setMediaItems(items, saved.index.coerceIn(0, items.lastIndex), saved.positionMs)
+            val fits = place != null && saved.songs.getOrNull(place.index)?.id == place.songId
+            val (index, position) = if (place != null && fits) place.index to place.positionMs else saved.index to saved.positionMs
+            app.player.unshuffled = saved.unshuffled?.takeIf { saved.shuffle }
+            player.setMediaItems(items, index.coerceIn(0, items.lastIndex), position)
             player.shuffleModeEnabled = saved.shuffle
             player.repeatMode = saved.repeatMode
             player.playWhenReady = false
@@ -558,6 +664,8 @@ class PlaybackService : MediaSessionService() {
         private const val NETEASE_SCHEME = "netease"
         /** NetEase stream URLs last about 20 minutes. */
         private const val NETEASE_URL_TTL_MS = 10 * 60_000L
+        /** Not playing for this long, a song lets go of the server's transcoder. */
+        private const val IDLE_LIMIT_S = 10 * 60
         private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         private val queueWrites = Mutex()
 
