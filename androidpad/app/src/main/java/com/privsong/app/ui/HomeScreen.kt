@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +80,7 @@ fun HomeScreen(nav: AppNav) {
                     Text("刷新中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = nav.repo::refresh) { Icon(Icons.Rounded.Refresh, "刷新") }
+                IconButton(onClick = { nav.push(Route.Settings) }) { Icon(Icons.Rounded.Settings, "设置") }
             }
         }
         library.error?.let { err ->

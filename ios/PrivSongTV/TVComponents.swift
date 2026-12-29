@@ -7,16 +7,28 @@ enum TVLayout {
     static let grid = [GridItem(.adaptive(minimum: card, maximum: card), spacing: cardSpacing, alignment: .top)]
 }
 
+/// Stands in for a cover on a card that leads to a list rather than being one thing.
+struct TVCardBadge {
+    enum Content {
+        case text(String)
+        case symbol(String)
+    }
+
+    let content: Content
+    let colors: [Color]
+}
+
 /// Cover art over a title and a line of detail. The cover lifts when it has the focus.
 struct TVCardLabel: View {
     let title: String
     let detail: String
     let artwork: AuthenticatedURL?
     var isRound = false
+    var badge: TVCardBadge?
 
     var body: some View {
         VStack(alignment: isRound ? .center : .leading, spacing: 10) {
-            ArtworkView(url: artwork, cornerRadius: isRound ? TVLayout.card / 2 : 14)
+            cover
                 .frame(width: TVLayout.card, height: TVLayout.card)
                 .hoverEffect(.highlight)
             VStack(alignment: isRound ? .center : .leading, spacing: 2) {
@@ -27,6 +39,27 @@ struct TVCardLabel: View {
         }
         .frame(width: TVLayout.card)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var cover: some View {
+        if let badge {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: badge.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay {
+                    Group {
+                        switch badge.content {
+                        case .text(let text): Text(text)
+                        case .symbol(let name): Image(systemName: name)
+                        }
+                    }
+                    .font(.system(size: 104, weight: .bold))
+                    .foregroundStyle(.white)
+                }
+                .accessibilityHidden(true)
+        } else {
+            ArtworkView(url: artwork, cornerRadius: isRound ? TVLayout.card / 2 : 14)
+        }
     }
 }
 
@@ -39,12 +72,12 @@ extension View {
 
 /// A titled row of cards that scrolls sideways.
 struct TVShelf<Content: View>: View {
-    let title: String
+    let title: String?
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if let title { Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader) }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: TVLayout.cardSpacing) { content }
                     .padding(.vertical, 20)
@@ -53,6 +86,18 @@ struct TVShelf<Content: View>: View {
             .scrollIndicators(.hidden)
         }
         .focusSection()
+    }
+}
+
+/// The first of `songs` as cards; the queue gets them all.
+struct TVSongShelf: View {
+    let title: String?
+    let songs: [AudioItem]
+
+    var body: some View {
+        TVShelf(title: title) {
+            ForEach(songs.prefix(30)) { TVSongCard(song: $0, songs: songs) }
+        }
     }
 }
 
@@ -80,6 +125,10 @@ struct TVSongRow: View {
     let song: AudioItem
     var number: Int?
     var detail: String?
+    /// A VIP song the library has no copy of.
+    var isUnavailable = false
+    /// Played from the library in place of a VIP song.
+    var showsLibraryTag = false
     let action: () -> Void
 
     var body: some View {
@@ -97,6 +146,9 @@ struct TVSongRow: View {
                     Text(detail ?? song.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 24)
+                if isUnavailable || showsLibraryTag {
+                    Text(isUnavailable ? "VIP" : "资料库").font(.caption2).foregroundStyle(.secondary)
+                }
                 if isCurrent {
                     Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "speaker.fill").foregroundStyle(Color.musicRed)
                         .accessibilityLabel("正在播放")
@@ -107,6 +159,7 @@ struct TVSongRow: View {
                 Text(song.duration.playbackClockText).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
         }
+        .disabled(isUnavailable)
         .contextMenu { TVSongMenu(song: song) }
     }
 }
@@ -131,13 +184,20 @@ struct TVSongList: View {
     @Environment(\.openPlayer) private var openPlayer
     let songs: [AudioItem]
     var showsTrackNumbers = false
+    /// See `NeteaseSongList`.
+    var unavailableIds: Set<String> = []
+    var libraryIds: Set<String> = []
 
     var body: some View {
         // By place rather than ID: a playlist may hold a song twice.
         List(songs.indices, id: \.self) { index in
             let song = songs[index]
-            TVSongRow(song: song, number: showsTrackNumbers ? song.indexNumber ?? index + 1 : nil) {
-                store.play(song: song, in: songs, selectedQueueIndex: index)
+            TVSongRow(
+                song: song, number: showsTrackNumbers ? song.indexNumber ?? index + 1 : nil,
+                isUnavailable: unavailableIds.contains(song.id), showsLibraryTag: libraryIds.contains(song.id)
+            ) {
+                let isPlayable = { (song: AudioItem) in !unavailableIds.contains(song.id) }
+                store.play(song: song, in: songs.filter(isPlayable), selectedQueueIndex: songs[..<index].filter(isPlayable).count)
                 openPlayer()
             }
         }

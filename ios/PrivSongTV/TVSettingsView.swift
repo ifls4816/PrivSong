@@ -4,6 +4,7 @@ struct TVSettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var confirmsSignOut = false
     @State private var confirmsClearing = false
+    @State private var confirmsNeteaseSignOut = false
     @State private var cacheBytes: Int64?
 
     var body: some View {
@@ -25,6 +26,15 @@ struct TVSettingsView: View {
             } footer: {
                 Text("服务器在家里的网络上时按局域网音质播放，否则按外网音质。本机不能解码的格式由服务器转码。")
             }
+            Section("云音乐") {
+                if store.netease.isSignedIn {
+                    row("账号", store.netease.profile?.nickname ?? "云音乐用户")
+                    Toggle("VIP 歌曲用资料库音源", isOn: Bindable(store.netease).playsVIPLikesFromLibrary)
+                    Button("退出云音乐", role: .destructive) { confirmsNeteaseSignOut = true }
+                } else {
+                    row("账号", "未登录，在「云音乐」页扫码登录")
+                }
+            }
             Section("存储空间") {
                 Button { confirmsClearing = true } label: {
                     LabeledContent("清理缓存", value: cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
@@ -44,6 +54,11 @@ struct TVSettingsView: View {
             Button("清理缓存", role: .destructive) { Task { await updateCache(clear: true) } }
         } message: {
             Text("封面和资料库缓存会按需重新下载。播放队列、历史记录和有声书进度会保留。")
+        }
+        .confirmationDialog("退出云音乐账号？", isPresented: $confirmsNeteaseSignOut, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { store.netease.signOut() }
+        } message: {
+            Text("会删除本机保存的云音乐登录信息。")
         }
         .confirmationDialog("断开连接？", isPresented: $confirmsSignOut, titleVisibility: .visible) {
             Button("断开连接", role: .destructive) { store.signOut() }

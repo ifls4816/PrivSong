@@ -200,6 +200,14 @@ final class FnosTests: XCTestCase {
             player.play(song: song, in: [song], session: session)
             try await wait("\(song.name) plays") { player.currentSong?.id == song.id && player.isPlaying && player.precisePlaybackTime > 1.5 }
         }
+        // 上一首 changes song however far in it is; before the first song there is none.
+        player.play(song: picked[3], in: [picked[0], picked[3]], session: session)
+        try await wait("the second song is well under way") { player.currentSong?.id == picked[3].id && player.elapsed > 3.5 }
+        player.previous()
+        try await wait("the first song plays") { player.currentSong?.id == picked[0].id && player.isPlaying && player.elapsed > 3.5 }
+        player.previous()
+        try await wait("the first song starts over") { player.currentSong?.id == picked[0].id && player.elapsed < 3 }
+
         player.play(song: picked[0], in: [picked[0]], session: session)
         player.loadLyricsIfNeeded(for: picked[0])
         try await wait("the lyrics come") { player.lyrics.count == 4 }

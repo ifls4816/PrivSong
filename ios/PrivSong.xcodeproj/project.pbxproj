@@ -34,6 +34,7 @@
 		1A0000010000000000000032 /* PlaybackPartsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000132 /* PlaybackPartsTests.swift */; };
 		1A000001000000000000001B /* NeteaseViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011E /* NeteaseViews.swift */; };
 		1A000001000000000000001A /* NeteaseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011D /* NeteaseStore.swift */; };
+		1A0000010000000000000037 /* NeteaseLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000137 /* NeteaseLogin.swift */; };
 		1A0000010000000000000019 /* NeteaseClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000011C /* NeteaseClient.swift */; };
 		1A000001000000000000001D /* AccountContentPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000120 /* AccountContentPersistence.swift */; };
 		1A000001000000000000001E /* AudiobookProgressTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000121 /* AudiobookProgressTracker.swift */; };
@@ -86,6 +87,7 @@
 		1B000001000000000001001C /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000136 /* AppTheme.swift */; };
 		1B000001000000000001001D /* ArtworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000001000000000000010C /* ArtworkView.swift */; };
 		1B000001000000000001001E /* DiskCacheMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000131 /* DiskCacheMaintenance.swift */; };
+		1B000001000000000001001F /* NeteaseLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000137 /* NeteaseLogin.swift */; };
 		1B0000010000000000030001 /* PrivSongTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020001 /* PrivSongTVApp.swift */; };
 		1B0000010000000000030002 /* TVBrowseViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020002 /* TVBrowseViews.swift */; };
 		1B0000010000000000030003 /* TVComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020003 /* TVComponents.swift */; };
@@ -93,6 +95,7 @@
 		1B0000010000000000030005 /* TVPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020005 /* TVPlayerView.swift */; };
 		1B0000010000000000030006 /* TVRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020006 /* TVRootView.swift */; };
 		1B0000010000000000030007 /* TVSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020007 /* TVSettingsView.swift */; };
+		1B0000010000000000030008 /* TVNeteaseViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020008 /* TVNeteaseViews.swift */; };
 		1B0000010000000000050001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000040002 /* Assets.xcassets */; };
 		1B0000010000000000050002 /* FnosTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000135 /* FnosTests.swift */; };
 		1B0000010000000000050003 /* TVEndToEndTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000040006 /* TVEndToEndTests.swift */; };
@@ -177,6 +180,7 @@
 		1A0000010000000000000134 /* FnosClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FnosClient.swift; sourceTree = "<group>"; };
 		1A0000010000000000000135 /* FnosTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FnosTests.swift; sourceTree = "<group>"; };
 		1A0000010000000000000136 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
+		1A0000010000000000000137 /* NeteaseLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseLogin.swift; sourceTree = "<group>"; };
 		1B0000010000000000020001 /* PrivSongTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivSongTVApp.swift; sourceTree = "<group>"; };
 		1B0000010000000000020002 /* TVBrowseViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVBrowseViews.swift; sourceTree = "<group>"; };
 		1B0000010000000000020003 /* TVComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVComponents.swift; sourceTree = "<group>"; };
@@ -184,6 +188,7 @@
 		1B0000010000000000020005 /* TVPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPlayerView.swift; sourceTree = "<group>"; };
 		1B0000010000000000020006 /* TVRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVRootView.swift; sourceTree = "<group>"; };
 		1B0000010000000000020007 /* TVSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsView.swift; sourceTree = "<group>"; };
+		1B0000010000000000020008 /* TVNeteaseViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVNeteaseViews.swift; sourceTree = "<group>"; };
 		1B0000010000000000040001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1B0000010000000000040002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1B0000010000000000040003 /* PrivSongTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PrivSongTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -286,6 +291,7 @@
 			children = (
 				1A0000010000000000000105 /* AppStore.swift */,
 				1A000001000000000000011D /* NeteaseStore.swift */,
+				1A0000010000000000000137 /* NeteaseLogin.swift */,
 				1A0000010000000000000120 /* AccountContentPersistence.swift */,
 				1A0000010000000000000121 /* AudiobookProgressTracker.swift */,
 				1A0000010000000000000122 /* FavoritesSync.swift */,
@@ -356,6 +362,7 @@
 				1B0000010000000000020005 /* TVPlayerView.swift */,
 				1B0000010000000000020006 /* TVRootView.swift */,
 				1B0000010000000000020007 /* TVSettingsView.swift */,
+				1B0000010000000000020008 /* TVNeteaseViews.swift */,
 				1B0000010000000000040001 /* Info.plist */,
 				1B0000010000000000040002 /* Assets.xcassets */,
 			);
@@ -571,6 +578,7 @@
 				1A0000010000000000000016 /* CarPlayCoordinator.swift in Sources */,
 				1A000001000000000000001B /* NeteaseViews.swift in Sources */,
 				1A000001000000000000001A /* NeteaseStore.swift in Sources */,
+				1A0000010000000000000037 /* NeteaseLogin.swift in Sources */,
 				1A0000010000000000000019 /* NeteaseClient.swift in Sources */,
 				1A000001000000000000001D /* AccountContentPersistence.swift in Sources */,
 				1A000001000000000000001E /* AudiobookProgressTracker.swift in Sources */,
@@ -637,6 +645,7 @@
 				1B000001000000000001001C /* AppTheme.swift in Sources */,
 				1B000001000000000001001D /* ArtworkView.swift in Sources */,
 				1B000001000000000001001E /* DiskCacheMaintenance.swift in Sources */,
+				1B000001000000000001001F /* NeteaseLogin.swift in Sources */,
 				1B0000010000000000030001 /* PrivSongTVApp.swift in Sources */,
 				1B0000010000000000030002 /* TVBrowseViews.swift in Sources */,
 				1B0000010000000000030003 /* TVComponents.swift in Sources */,
@@ -644,6 +653,7 @@
 				1B0000010000000000030005 /* TVPlayerView.swift in Sources */,
 				1B0000010000000000030006 /* TVRootView.swift in Sources */,
 				1B0000010000000000030007 /* TVSettingsView.swift in Sources */,
+				1B0000010000000000030008 /* TVNeteaseViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

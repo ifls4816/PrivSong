@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,7 +63,6 @@ enum class AppTab(val title: String, val icon: ImageVector) {
     LIBRARY("资料库", Icons.Rounded.LibraryMusic),
     NETEASE("云音乐", Icons.Rounded.Cloud),
     SEARCH("搜索", Icons.Rounded.Search),
-    SETTINGS("设置", Icons.Rounded.Settings),
 }
 
 /** Screens pushed on top of a tab. */
@@ -81,6 +79,7 @@ sealed interface Route {
     data object Favorites : Route
     /** Null for the list of music libraries. */
     data class Folder(val folder: AudioItem?) : Route
+    data object Settings : Route
 }
 
 /** Everything a screen needs to reach the rest of the app. */
@@ -231,13 +230,13 @@ private fun TabContent(tab: AppTab, route: Route?, nav: AppNav, tabStates: Savea
             is Route.Songs -> SongListScreen(route.title, route.songs, nav)
             Route.Favorites -> FavoritesScreen(nav)
             is Route.Folder -> FolderScreen(route.folder, nav)
+            Route.Settings -> SettingsScreen(nav)
             null -> tabStates.SaveableStateProvider(tab.name) {
                 when (tab) {
                     AppTab.HOME -> HomeScreen(nav)
                     AppTab.LIBRARY -> LibraryScreen(nav)
                     AppTab.NETEASE -> NeteaseScreen(nav)
                     AppTab.SEARCH -> SearchScreen(nav)
-                    AppTab.SETTINGS -> SettingsScreen(nav)
                 }
             }
         }

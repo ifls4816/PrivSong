@@ -14,6 +14,7 @@ final class TVEndToEndTests: XCTestCase {
         }
         app.launchEnvironment["PRIVSONG_TEST_SERVER"] = server
         app.launchEnvironment["PRIVSONG_TEST_KIND"] = kind
+        app.launchEnvironment["PRIVSONG_TEST_NETEASE"] = server + "/netease"
         app.launch()
     }
 
@@ -22,8 +23,10 @@ final class TVEndToEndTests: XCTestCase {
         signIn()
         keep("home")
 
-        // Down from the tab bar to the first shelf, and play its first song.
-        press(.down, until: { self.app.buttons.matching(self.focused).firstMatch.exists && !self.app.tabBars.buttons.matching(self.focused).firstMatch.exists })
+        // The picks of the day, from the button above them.
+        open("发现")
+        focus(app.buttons["播放"])
+        keep("discover")
         remote.press(.select)
         let elapsed = app.staticTexts["elapsed"]
         XCTAssertTrue(elapsed.waitForExistence(timeout: 20), "The player opens")
@@ -44,21 +47,31 @@ final class TVEndToEndTests: XCTestCase {
         remote.press(.menu)
         wait("the player closes") { !elapsed.exists || !elapsed.isHittable }
 
-        for (tab, content) in [("专辑", "晨光"), ("艺人", "林一"), ("歌单", "通勤"), ("歌曲", "随机播放"), ("设置", "断开连接")] {
-            open(tab)
-            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", content)).firstMatch
-                .waitForExistence(timeout: 15), "\(tab) shows \(content)")
-            keep(tab)
+        // Every part of the library is behind a tile on the first page.
+        for (page, content) in [
+            ("albums", "晨光"), ("artists", "林一"), ("playlists", "通勤"), ("songs", "36 首歌曲"),
+            ("audiobooks", "长篇故事"), ("favorites", "霓虹"), ("folders", "音乐")
+        ] {
+            openLibrary(page)
+            XCTAssertTrue(element(containing: content).waitForExistence(timeout: 15), "\(page) shows \(content)")
+            keep(page)
         }
+        openLibrary("search")
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 15), "The search page takes text")
+        keep("search")
+
+        open("设置")
+        XCTAssertTrue(element(containing: "断开连接").waitForExistence(timeout: 15))
+        keep("settings")
     }
 
     func testSignsInToEmbyAndOpensAnAlbum() throws {
         try launch("emby")
         signIn()
-        open("专辑")
+        openLibrary("albums")
         let album = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Paper Planes")).firstMatch
         XCTAssertTrue(album.waitForExistence(timeout: 20))
-        press(.down, until: { !self.app.tabBars.buttons.matching(self.focused).firstMatch.exists })
+        focus(album)
         remote.press(.select)
         XCTAssertTrue(app.buttons["播放"].waitForExistence(timeout: 15), "The album opens")
         keep("album")
@@ -66,6 +79,32 @@ final class TVEndToEndTests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(app.staticTexts["elapsed"].waitForExistence(timeout: 20))
         wait("the album plays") { !["0:00", "0:01"].contains(self.app.staticTexts["elapsed"].label) }
+    }
+
+    func testSignsInToNeteaseAndPlays() throws {
+        try launch("fnos")
+        signIn()
+        open("云音乐")
+        XCTAssertTrue(app.images["云音乐登录二维码"].waitForExistence(timeout: 20), "A code to scan shows")
+        keep("netease-sign-in")
+
+        // The mock confirms the code by itself after a few checks.
+        let daily = app.buttons["netease-daily"]
+        XCTAssertTrue(daily.waitForExistence(timeout: 40), "The lists show once signed in")
+        XCTAssertTrue(app.buttons["netease-likes"].waitForExistence(timeout: 20))
+        keep("netease")
+        focus(daily)
+        remote.press(.select)
+        XCTAssertTrue(element(containing: "日出之前").waitForExistence(timeout: 15), "The whole list opens")
+        keep("netease-daily")
+        press(.left, until: { self.app.buttons["播放"].hasFocus || self.app.buttons["随机"].hasFocus || self.app.buttons["刷新"].hasFocus })
+        focus(app.buttons["播放"])
+        remote.press(.select)
+        let elapsed = app.staticTexts["elapsed"]
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 20))
+        wait("the NetEase song plays") { !["0:00", "0:01"].contains(elapsed.label) }
+        XCTAssertTrue(app.buttons["第一句"].waitForExistence(timeout: 15), "Its lyrics show")
+        keep("netease-player")
     }
 
     // MARK: Steps
@@ -78,17 +117,42 @@ final class TVEndToEndTests: XCTestCase {
         keep("sign-in")
         press(.down, until: { connect.hasFocus })
         remote.press(.select)
-        XCTAssertTrue(app.staticTexts["每日推荐"].waitForExistence(timeout: 60), "The library shows")
+        XCTAssertTrue(app.buttons["library-songs"].waitForExistence(timeout: 60), "The library shows")
     }
 
-    /// In the order of the tab bar, which shows only as many as fit.
-    private let tabs = ["正在播放", "首页", "歌曲", "专辑", "艺人", "歌单", "有声书", "搜索", "设置"]
+    /// In the order of the tab bar.
+    private let tabs = ["正在播放", "首页", "发现", "云音乐", "设置"]
+
+    private func openLibrary(_ page: String) {
+        open("首页")
+        focus(app.buttons["library-\(page)"])
+        remote.press(.select)
+    }
+
+    private func element(containing text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// Moves toward the element from wherever the focus is.
+    private func focus(_ element: XCUIElement) {
+        XCTAssertTrue(element.waitForExistence(timeout: 20))
+        for _ in 0..<25 {
+            if element.hasFocus { return }
+            let holder = app.descendants(matching: .any).matching(focused).firstMatch
+            let (from, to) = (holder.exists ? holder.frame : .zero, element.frame)
+            let button: XCUIRemote.Button = to.minY >= from.maxY ? .down : to.maxY <= from.minY ? .up : to.midX > from.midX ? .right : .left
+            remote.press(button)
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        keep("failed")
+        XCTAssertTrue(element.hasFocus, "Focus didn't get to \(element)")
+    }
 
     private func open(_ tab: String) {
         let current = app.tabBars.buttons.matching(focused).firstMatch
         press(.menu, until: { current.exists }, most: 6)
         let target = tabs.firstIndex(of: tab)!
-        for _ in 0..<16 {
+        for _ in 0..<10 {
             guard current.exists, let at = tabs.firstIndex(of: current.label), at != target else { break }
             remote.press(target > at ? .right : .left)
             Thread.sleep(forTimeInterval: 0.5)

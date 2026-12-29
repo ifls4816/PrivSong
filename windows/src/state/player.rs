@@ -433,10 +433,10 @@ impl Player {
         }
     }
 
-    /// Back to the start of the song, or in its first seconds to the one before.
+    /// The song before, however far into this one. The first song has none, so it starts over.
     pub fn previous(&mut self, cx: &mut Context<Self>) {
         self.skipped_in_a_row = 0;
-        match self.queue.step(-1).filter(|_| self.position(cx) <= 3_000) {
+        match self.queue.step(-1) {
             Some(at) => self.go_to(at, cx),
             None => self.seek(0, cx),
         }

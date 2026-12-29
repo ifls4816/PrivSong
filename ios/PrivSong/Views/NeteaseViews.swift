@@ -1,5 +1,3 @@
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
@@ -712,14 +710,8 @@ struct NeteaseAccountView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
-    @State private var qrCode: NeteaseStore.LoginQRCode?
-    @State private var qrImage: UIImage?
-    @State private var loginStatus: NeteaseStore.LoginStatus?
-    @State private var errorMessage: String?
-    /// A check failed on the network; polling continues with the same QR code.
-    @State private var connectionNote: String?
+    @State private var login = NeteaseLogin()
     @State private var appLinkNote: String?
-    @State private var isCheckingLogin = false
     @State private var loginAttempt = UUID()
     @State private var isConfirmingSignOut = false
 
@@ -736,17 +728,13 @@ struct NeteaseAccountView: View {
         .formStyle(.grouped)
         .task(id: loginAttempt) {
             guard !store.netease.isSignedIn else { return }
-            await runLogin()
+            appLinkNote = nil
+            await login.run(in: store.netease)
         }
         .onChange(of: scenePhase) { _, phase in
-            // Back from scanning in the NetEase app: check right away instead of waiting for the
-            // next poll, which may also have been cut off while this app was suspended.
-            guard phase == .active,
-                  let qrCode,
-                  !store.netease.isSignedIn,
-                  loginStatus != .expired,
-                  errorMessage == nil else { return }
-            Task { _ = try? await checkLogin(qrCode) }
+            // Back from scanning in the NetEase app.
+            guard phase == .active, !store.netease.isSignedIn else { return }
+            Task { await login.checkNow(in: store.netease) }
         }
         .onChange(of: store.netease.isSignedIn) { _, isSignedIn in
             if isSignedIn {
@@ -817,11 +805,11 @@ struct NeteaseAccountView: View {
         Section {
             VStack(spacing: 14) {
                 qrCodeView
-                Text(statusText)
+                Text(login.statusText)
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                if let connectionNote, errorMessage == nil {
+                if let connectionNote = login.connectionNote, login.errorMessage == nil {
                     Text(connectionNote)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -831,9 +819,9 @@ struct NeteaseAccountView: View {
             }
             .padding(.vertical, 8)
 
-            if let qrCode, loginStatus != .expired {
+            if let code = login.code, login.status != .expired {
                 Button {
-                    Task { await openInNeteaseApp(qrCode.url) }
+                    Task { await openInNeteaseApp(code.url) }
                 } label: {
                     Label("在本机云音乐中打开", systemImage: "arrow.up.forward.app")
                 }
@@ -844,7 +832,7 @@ struct NeteaseAccountView: View {
                 }
             }
 
-            if let qrImage {
+            if let qrImage = login.image {
                 ShareLink(
                     item: Image(uiImage: qrImage),
                     preview: SharePreview("云音乐登录二维码", image: Image(uiImage: qrImage))
@@ -853,7 +841,7 @@ struct NeteaseAccountView: View {
                 }
             }
 
-            if loginStatus == .expired || errorMessage != nil {
+            if login.needsNewCode {
                 Button {
                     loginAttempt = UUID()
                 } label: {
@@ -871,15 +859,15 @@ struct NeteaseAccountView: View {
         ZStack {
             RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous)
                 .fill(Color.white)
-            if let qrImage {
+            if let qrImage = login.image {
                 Image(uiImage: qrImage)
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
                     .padding(14)
-                    .opacity(loginStatus == .expired ? 0.2 : 1)
+                    .opacity(login.status == .expired ? 0.2 : 1)
                     .accessibilityLabel("云音乐登录二维码")
-            } else if errorMessage == nil {
+            } else if login.errorMessage == nil {
                 ProgressView()
                     .tint(.gray)
             } else {
@@ -892,75 +880,6 @@ struct NeteaseAccountView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var statusText: String {
-        if let errorMessage {
-            return errorMessage
-        }
-        switch loginStatus {
-        case .waitingForScan, nil:
-            return qrCode == nil ? "正在生成二维码" : "等待扫码"
-        case .waitingForConfirmation(let nickname):
-            if let nickname, !nickname.isEmpty {
-                return "\(nickname) 已扫码，请在云音乐中确认登录"
-            }
-            return "已扫码，请在云音乐中确认登录"
-        case .expired:
-            return "二维码已过期，请刷新"
-        case .signedIn:
-            return "登录成功"
-        }
-    }
-
-    /// Shows a fresh QR code and polls it until it's confirmed, expires, or the page closes.
-    private func runLogin() async {
-        qrCode = nil
-        qrImage = nil
-        loginStatus = nil
-        errorMessage = nil
-        connectionNote = nil
-        appLinkNote = nil
-        do {
-            let code = try await store.netease.createLoginQRCode()
-            qrCode = code
-            qrImage = Self.qrImage(for: code.url)
-            loginStatus = .waitingForScan
-            while !Task.isCancelled {
-                try await Task.sleep(for: .seconds(2))
-                if try await checkLogin(code) {
-                    return
-                }
-            }
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            errorMessage = NeteaseStore.message(for: error)
-        }
-    }
-
-    /// One status check. Returns true once polling can stop (signed in or expired).
-    ///
-    /// Network errors don't end the login: iOS suspends this app while the user scans in the
-    /// NetEase app, which cuts off the request in flight, and the QR code stays valid meanwhile.
-    private func checkLogin(_ code: NeteaseStore.LoginQRCode) async throws -> Bool {
-        // The check made on returning to the app may already have signed in.
-        guard !store.netease.isSignedIn else { return true }
-        guard !isCheckingLogin else { return false }
-        isCheckingLogin = true
-        defer { isCheckingLogin = false }
-        do {
-            let status = try await store.netease.checkLoginQRCode(code)
-            guard code == qrCode else { return true }
-            connectionNote = nil
-            loginStatus = status
-            return status == .expired || status == .signedIn
-        } catch let error as URLError {
-            guard code == qrCode, error.code != .cancelled else { return false }
-            connectionNote = "网络连接中断，正在重试…"
-            return false
-        }
-    }
-
     /// Tries the login link as a universal link, which only the NetEase app can take; it never
     /// falls back to a browser.
     private func openInNeteaseApp(_ url: URL) async {
@@ -969,14 +888,5 @@ struct NeteaseAccountView: View {
         if !opened {
             appLinkNote = "本机的云音乐没有打开这个链接。请用「分享或保存二维码」存到相册，再在云音乐的「扫一扫」中从相册选取。"
         }
-    }
-
-    private static func qrImage(for url: URL) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(url.absoluteString.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
-              let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
     }
 }

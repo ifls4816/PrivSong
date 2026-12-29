@@ -500,25 +500,18 @@ final class PlayerController {
         playRelative(offset: 1, wrap: repeatMode == .all)
     }
 
+    /// The song before, however far into this one. The first song has none, so it starts over.
     func previous() {
         // At the very end of a track the engine may have moved on already: that track becomes
         // current first, so 上一首 plays the one that ended from its start.
         adoptQueuedNextTrackIfAdvanced()
-        // The queue saved from the last run, before anything has played: a song left partway
-        // starts over, as a playing one would; otherwise go back a song.
-        if currentSong == nil, let restoredQueueIndex {
-            if restoredQueuePosition > 3 {
-                playQueued(at: restoredQueueIndex)
-            } else {
-                playRelative(offset: -1, wrap: repeatMode == .all)
-            }
-            return
-        }
-        if elapsed > 3 {
+        guard !playRelative(offset: -1, wrap: repeatMode == .all) else { return }
+        if currentSong != nil {
             seek(toSeconds: 0)
-            return
+        } else if let restoredQueueIndex, restoredQueuePosition > 3 {
+            // The queue saved from the last run, before anything has played.
+            playQueued(at: restoredQueueIndex)
         }
-        playRelative(offset: -1, wrap: repeatMode == .all)
     }
 
     private func toggleShuffle() {
@@ -1342,14 +1335,17 @@ final class PlayerController {
         }
     }
 
-    private func playRelative(offset: Int, wrap: Bool, autoplay: Bool = true) {
+    /// False when the queue has no song there.
+    @discardableResult
+    private func playRelative(offset: Int, wrap: Bool, autoplay: Bool = true) -> Bool {
         // Before anything has played since launch, the restored queue's place is the current one,
         // so 上一首 and 下一首 work on the saved queue too.
         guard let currentIndex = currentQueueIndex ?? restoredQueueIndex,
               let targetIndex = PlaybackQueue.entryIndex(
                   from: currentIndex, offset: offset, queueCount: queue.count, wraps: wrap
-              ) else { return }
+              ) else { return false }
         playQueued(at: targetIndex, autoplay: autoplay)
+        return true
     }
 
     func handleTrackEnded() {

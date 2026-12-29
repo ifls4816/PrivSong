@@ -56,9 +56,11 @@ on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.0-21`.
 - Playlist editing, audiobook resume, synced lyrics, sleep timer and network-specific quality
 - Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
 
-On Apple TV: shelves on the home page, songs, albums, artists, playlists, folders, favorites, audiobooks and search;
-a full-screen player with synced lyrics, the queue, a sleep timer and a progress bar that seeks with the clickpad.
-Hold the clickpad on a song for 下一首播放 and 喜欢. 云音乐, playlist editing and CarPlay stay on the iPhone. tvOS
+On Apple TV there are five tabs. 正在播放 is a full-screen player with synced lyrics, the queue, a sleep timer and a
+progress bar that seeks with the clickpad. 首页 leads to search, songs, albums, artists, playlists, audiobooks,
+favorites and folders through its tiles, with 最近播放 below them. 发现 has the picks of the day, 最近添加 and 最常播放.
+云音乐 signs in with a code to scan and holds the account's three lists. 设置 is the fifth. Hold the clickpad on a
+song for 下一首播放 and 喜欢. Playlist editing and CarPlay stay on the iPhone. tvOS
 may empty the only folder it lets an app write to, so the library cache and the saved queue can be gone after a
 while; audiobook positions are kept in the settings as well.
 

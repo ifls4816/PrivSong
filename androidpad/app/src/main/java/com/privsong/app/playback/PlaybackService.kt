@@ -125,6 +125,8 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // 上一首 goes to the song before however far into this one, here and in the notification.
+            .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             .build()
         player.addListener(playerListener)
 

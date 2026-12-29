@@ -14,6 +14,7 @@ struct PrivSongTVApp: App {
         if ProcessInfo.processInfo.environment["PRIVSONG_TEST_SERVER"] != nil,
            ProcessInfo.processInfo.environment["PRIVSONG_TEST_KIND"] != nil {
             SharedAppEnvironment.shared.store.signOut()
+            SharedAppEnvironment.shared.store.netease.signOut()
         }
         #endif
     }

@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// Lists that aren't an album, artist or playlist of their own.
-enum TVSongCollection: Hashable {
-    case favorites
-    case folders
-}
-
 /// Cover and buttons on the left, what's in it on the right.
 struct TVDetailPage<Actions: View, Content: View>: View {
     let title: String
@@ -36,7 +30,7 @@ struct TVDetailPage<Actions: View, Content: View>: View {
     }
 }
 
-private struct TVPlayButtons: View {
+struct TVPlayButtons: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openPlayer) private var openPlayer
     let songs: [AudioItem]
@@ -155,32 +149,7 @@ struct TVAudiobookView: View {
     }
 }
 
-struct TVSongCollectionView: View {
-    @Environment(AppStore.self) private var store
-    let collection: TVSongCollection
-
-    var body: some View {
-        switch collection {
-        case .favorites:
-            if store.favoriteSongs.isEmpty {
-                ContentUnavailableView("还没有喜欢的歌曲", systemImage: "star")
-            } else {
-                TVDetailPage(
-                    title: "我喜欢的", detail: "\(store.favoriteSongs.count) 首歌曲",
-                    artwork: store.favoriteSongs.first.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.large) }
-                ) {
-                    TVPlayButtons(songs: store.favoriteSongs)
-                } content: {
-                    TVSongList(songs: store.favoriteSongs)
-                }
-            }
-        case .folders:
-            TVFoldersView()
-        }
-    }
-}
-
-private struct TVFoldersView: View {
+struct TVFoldersView: View {
     @Environment(AppStore.self) private var store
     @State private var folders: [MusicFolder]?
     @State private var failure: String?

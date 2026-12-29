@@ -152,8 +152,9 @@ struct NeteasePlayback: Equatable, Sendable {
               let rawURL = item.url,
               let url = URL(string: rawURL),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              url.port == nil, url.user == nil, url.password == nil,
-              let host = url.host?.lowercased(), isNeteaseMediaHost(host) else {
+              url.user == nil, url.password == nil,
+              let host = url.host?.lowercased(),
+              url.port == nil && isNeteaseMediaHost(host) || isTestServer(url) else {
             return .unavailable
         }
 
@@ -162,6 +163,11 @@ struct NeteasePlayback: Equatable, Sendable {
         let isShortened = streamMs > 0 && songDurationMs > 0 && songDurationMs - streamMs > 5_000
         let kind: Kind = item.freeTrialInfo != nil || isShortened ? .trial : .full
         return NeteasePlayback(kind: kind, url: url, duration: streamMs > 0 ? TimeInterval(streamMs) / 1000 : nil)
+    }
+
+    private static func isTestServer(_ url: URL) -> Bool {
+        guard let test = NeteaseClient.testOrigin.flatMap(URL.init(string:)) else { return false }
+        return url.host == test.host && url.port == test.port
     }
 
     static func isNeteaseMediaHost(_ host: String) -> Bool {
@@ -821,8 +827,16 @@ struct NeteaseClient: Sendable {
         let cookies: [String: String]
     }
 
-    static let webOrigin = "https://music.163.com"
-    static let eapiOrigin = "https://interfacepc.music.163.com"
+    static let webOrigin = testOrigin ?? "https://music.163.com"
+    static let eapiOrigin = testOrigin ?? "https://interfacepc.music.163.com"
+    /// The mock server's NetEase, for the tests that drive the whole app.
+    static let testOrigin: String? = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["PRIVSONG_TEST_NETEASE"]
+        #else
+        return nil
+        #endif
+    }()
     /// The official "私人雷达" playlist; NetEase fills it per account.
     static let radarPlaylistId: Int64 = 3_136_952_023
     private static let weapiUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0"

@@ -12,8 +12,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -61,13 +65,15 @@ fun SettingsScreen(nav: AppNav) {
         if (neteaseSignedIn && neteaseProfile == null) nav.netease.loadProfile()
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
-            Text("设置", style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, top = 4.dp, end = 16.dp)) {
+            IconButton(onClick = nav.back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+            Text("设置", style = MaterialTheme.typography.titleLarge)
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) { Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
             Group("连接信息") {
                 InfoRow("类型", session?.kind?.title ?: "")
                 InfoRow("服务器", session?.serverUrl ?: "")
@@ -161,7 +167,7 @@ fun SettingsScreen(nav: AppNav) {
             Text("私音 Android ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp), textAlign = TextAlign.Center)
-        }
+        } }
     }
 
     if (confirmNeteaseSignOut) {

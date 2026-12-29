@@ -57,6 +57,7 @@ class EndToEndTest {
     @Test fun fnosPlaysAndEdits() {
         signIn(ServerKind.FNOS)
         screenshot("home")
+        opensSettings()
         playFromSearch("出发")
         screenshot("search")
 
@@ -70,6 +71,13 @@ class EndToEndTest {
         // The server's offset moves the line at 5 s half a second forward.
         waitUntil("the lyric seeks") { app.player.positionMs.value in 4_400..9_000 }
         compose.onNodeWithContentDescription("收起").performClick()
+
+        // 上一首 changes song however far into this one it is.
+        val pair = listOf(song("海风"), song("出发"))
+        compose.runOnUiThread { app.player.play(pair, 1) }
+        waitUntil("the second song is well under way") { app.player.state.value.current?.id == pair[1].id && app.player.positionMs.value > 3_500 }
+        compose.runOnUiThread { app.player.previous() }
+        waitUntil("the first song plays") { app.player.state.value.current?.id == pair[0].id && app.player.state.value.isPlaying }
 
         // Songs that can't be played as they are: a track of a disc, a format no phone decodes, a redirect.
         for (title in listOf("现场 第一首", "母带", "云端")) {
@@ -196,6 +204,15 @@ class EndToEndTest {
         }
         compose.onNodeWithContentDescription("返回").assertIsDisplayed()
         screenshot("folders")
+    }
+
+    /** From the gear on 首页, and back. */
+    private fun opensSettings() {
+        compose.onNodeWithContentDescription("设置").performClick()
+        waitForText("连接信息")
+        screenshot("settings")
+        compose.onNodeWithContentDescription("返回").performClick()
+        waitForText("首页")
     }
 
     private fun tab(title: String) = compose.onAllNodes(hasText(title) and hasClickAction()).onFirst().performClick()

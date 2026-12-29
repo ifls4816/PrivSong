@@ -64,7 +64,7 @@ replace — and the release tag is `v<versionName>-<versionCode>`.
   `MusicSource` stands between the app and the server; `FnosClient` holds all of the fnOS protocol
 - Phones get a bottom tab bar and a player page with the cover, lyrics or queue filling the space
 - Settings → 清理缓存 shows total disk usage and clears covers and the library snapshot together
-- Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书
+- Home: 每日推荐, 最近添加, 最近播放, 我的歌单, 有声书; the gear opens 设置
 - Library: 歌曲 / 专辑 / 艺人 / 歌单 / 有声书, 我喜欢的; detail pages are two-pane on landscape tablets
 - Folders: browse the libraries as they are filed on the server
 - Sleep timer: 15 to 90 minutes, or once the current song ends

@@ -363,9 +363,10 @@ impl Root {
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .pl(px(if signed_in { 8. } else { 16. }))
-                            .when(!signed_in, |name| name.child(img(crate::app_icon()).size(px(18.)).rounded(px(4.))))
-                            .child(div().text_size(px(12.)).child("私音")),
+                            .pl(px(16.))
+                            .when(!signed_in, |name| {
+                                name.child(img(crate::app_icon()).size(px(18.)).rounded(px(4.))).child(div().text_size(px(12.)).child("私音"))
+                            }),
                     ),
             )
             .when(signed_in && !over_cover, |bar| bar.child(self.search_box(window, cx)))

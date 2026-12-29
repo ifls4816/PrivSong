@@ -6,7 +6,7 @@ extension EnvironmentValues {
 }
 
 private enum TVTab: Hashable {
-    case player, home, songs, albums, artists, playlists, audiobooks, search, settings
+    case player, home, discover, netease, settings
 }
 
 struct TVRootView: View {
@@ -30,18 +30,10 @@ private struct TVMainView: View {
     var body: some View {
         @Bindable var store = store
         TabView(selection: $tab) {
-            if player.currentSong != nil || player.restoredSong != nil {
-                Tab("正在播放", systemImage: "play.circle", value: TVTab.player) { TVPlayerView() }
-            }
+            Tab("正在播放", systemImage: "play.circle", value: TVTab.player) { TVPlayerView() }
             Tab("首页", systemImage: "house", value: TVTab.home) { TVPage { TVHomeView() } }
-            Tab("歌曲", systemImage: "music.note", value: TVTab.songs) { TVPage { TVSongsView() } }
-            Tab("专辑", systemImage: "square.stack", value: TVTab.albums) { TVPage { TVAlbumsView() } }
-            Tab("艺人", systemImage: "music.mic", value: TVTab.artists) { TVPage { TVArtistsView() } }
-            Tab("歌单", systemImage: "music.note.list", value: TVTab.playlists) { TVPage { TVPlaylistsView() } }
-            if !store.audiobooks.isEmpty {
-                Tab("有声书", systemImage: "book", value: TVTab.audiobooks) { TVPage { TVAudiobooksView() } }
-            }
-            Tab("搜索", systemImage: "magnifyingglass", value: TVTab.search, role: .search) { TVPage { TVSearchView() } }
+            Tab("发现", systemImage: "safari", value: TVTab.discover) { TVPage { TVDiscoverView() } }
+            Tab("云音乐", systemImage: "music.note.square.stack", value: TVTab.netease) { TVPage { TVNeteaseView() } }
             Tab("设置", systemImage: "gearshape", value: TVTab.settings) { TVPage { TVSettingsView() } }
         }
         .environment(\.openPlayer, { showsPlayer = true })
@@ -68,7 +60,8 @@ private struct TVPage<Content: View>: View {
                 .navigationDestination(for: MusicPlaylist.self) { TVPlaylistView(playlist: $0) }
                 .navigationDestination(for: Audiobook.self) { TVAudiobookView(audiobook: $0) }
                 .navigationDestination(for: MusicFolder.self) { TVFolderView(folder: $0) }
-                .navigationDestination(for: TVSongCollection.self) { TVSongCollectionView(collection: $0) }
+                .navigationDestination(for: TVLibraryPage.self) { TVLibraryPageView(page: $0) }
+                .navigationDestination(for: NeteaseSource.self) { TVNeteaseListView(source: $0) }
         }
     }
 }

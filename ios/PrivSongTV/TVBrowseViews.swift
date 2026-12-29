@@ -1,5 +1,57 @@
 import SwiftUI
 
+/// The parts of the library, each a page of its own behind a tile on 首页.
+enum TVLibraryPage: String, CaseIterable {
+    case search, songs, albums, artists, playlists, audiobooks, favorites, folders
+
+    var title: String {
+        switch self {
+        case .search: "搜索"
+        case .songs: "歌曲"
+        case .albums: "专辑"
+        case .artists: "艺人"
+        case .playlists: "歌单"
+        case .audiobooks: "有声书"
+        case .favorites: "我喜欢的"
+        case .folders: "文件夹"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .search: "magnifyingglass"
+        case .songs: "music.note"
+        case .albums: "square.stack"
+        case .artists: "music.mic"
+        case .playlists: "music.note.list"
+        case .audiobooks: "book"
+        case .favorites: "star"
+        case .folders: "folder"
+        }
+    }
+}
+
+struct TVLibraryPageView: View {
+    let page: TVLibraryPage
+
+    var body: some View {
+        Group {
+            switch page {
+            case .search: TVSearchView()
+            case .songs: TVSongsView()
+            case .albums: TVAlbumsView()
+            case .artists: TVArtistsView()
+            case .playlists: TVPlaylistsView()
+            case .audiobooks: TVAudiobooksView()
+            case .favorites: TVFavoritesView()
+            case .folders: TVFoldersView()
+            }
+        }
+        .toolbar(.hidden, for: .tabBar)
+    }
+}
+
+/// The user's own: the library's parts, what was played last, playlists and audiobooks.
 struct TVHomeView: View {
     @Environment(AppStore.self) private var store
 
@@ -7,9 +59,10 @@ struct TVHomeView: View {
         if store.hasHomeContent || store.hasBrowseContent {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 48) {
-                    if !store.recentlyPlayedSongs.isEmpty { songs("最近播放", store.recentlyPlayedSongs) }
-                    if !store.dailyRecommendedSongs.isEmpty { songs("每日推荐", store.dailyRecommendedSongs) }
-                    if !store.recentlyAddedSongs.isEmpty { songs("最近添加", store.recentlyAddedSongs) }
+                    tiles
+                    if !store.recentlyPlayedSongs.isEmpty {
+                        TVSongShelf(title: "最近播放", songs: store.recentlyPlayedSongs)
+                    }
                     if !store.playlists.isEmpty {
                         TVShelf(title: "我的歌单") {
                             ForEach(store.orderedPlaylists.prefix(20)) { TVPlaylistCard(playlist: $0) }
@@ -28,17 +81,81 @@ struct TVHomeView: View {
         }
     }
 
-    private func songs(_ title: String, _ songs: [AudioItem]) -> some View {
-        let shown = Array(songs.prefix(30))
-        return TVShelf(title: title) {
-            ForEach(shown) { TVSongCard(song: $0, songs: songs) }
+    private var tiles: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32), count: 4), spacing: 32) {
+            ForEach(TVLibraryPage.allCases.filter { $0 != .audiobooks || !store.audiobooks.isEmpty }, id: \.self) { page in
+                NavigationLink(value: page) {
+                    HStack(spacing: 20) {
+                        Image(systemName: page.systemImage).frame(width: 48)
+                        Text(page.title)
+                        Spacer(minLength: 0)
+                        if let count = count(page) {
+                            Text("\(count)").font(.callout).monospacedDigit().opacity(0.6)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                }
+                .buttonBorderShape(.roundedRectangle(radius: 24))
+                .accessibilityIdentifier("library-\(page.rawValue)")
+            }
+        }
+        .padding(.vertical, 12)
+        .focusSection()
+    }
+
+    private func count(_ page: TVLibraryPage) -> Int? {
+        switch page {
+        case .songs: store.songs.count
+        case .albums: store.albums.count
+        case .artists: store.artists.count
+        case .playlists: store.playlists.count
+        case .audiobooks: store.audiobooks.count
+        case .favorites: store.favoriteSongs.count
+        case .search, .folders: nil
+        }
+    }
+}
+
+/// Something to play without knowing what: the picks of the day, what's new and what's played most.
+struct TVDiscoverView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        if store.hasBrowseContent {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 48) {
+                    if !store.dailyRecommendedSongs.isEmpty { daily }
+                    if !store.recentlyAddedSongs.isEmpty { TVSongShelf(title: "最近添加", songs: store.recentlyAddedSongs) }
+                    if !store.mostPlayedSongs.isEmpty { TVSongShelf(title: "最常播放", songs: store.mostPlayedSongs) }
+                }
+            }
+            .scrollClipDisabled()
+        } else {
+            TVEmptyState(title: "暂无发现内容", systemImage: "safari")
+        }
+    }
+
+    private var daily: some View {
+        let songs = store.dailyRecommendedSongs
+        return VStack(alignment: .leading, spacing: 32) {
+            HStack(spacing: 28) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("每日推荐").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    Text("从你的资料库里挑的 \(songs.count) 首，每天更新").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                TVPlayButtons(songs: songs)
+                Button("换一批", systemImage: "arrow.triangle.2.circlepath") { Task { await store.refreshDailyRecommendation() } }
+            }
+            .focusSection()
+            TVSongShelf(title: nil, songs: songs)
         }
     }
 }
 
 struct TVSongsView: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.openPlayer) private var openPlayer
 
     var body: some View {
         if store.songs.isEmpty {
@@ -46,9 +163,7 @@ struct TVSongsView: View {
         } else {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 32) {
-                    Button("随机播放", systemImage: "shuffle") { shuffle(store.songs) }
-                    NavigationLink(value: TVSongCollection.favorites) { Label("我喜欢的", systemImage: "star") }
-                    NavigationLink(value: TVSongCollection.folders) { Label("文件夹", systemImage: "folder") }
+                    TVPlayButtons(songs: store.songs)
                     Spacer()
                     Text("\(store.songs.count) 首歌曲").foregroundStyle(.secondary)
                 }
@@ -57,11 +172,24 @@ struct TVSongsView: View {
             }
         }
     }
+}
 
-    private func shuffle(_ songs: [AudioItem]) {
-        guard let first = songs.randomElement() else { return }
-        store.play(song: first, in: songs, shuffle: true)
-        openPlayer()
+struct TVFavoritesView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        if store.favoriteSongs.isEmpty {
+            ContentUnavailableView("还没有喜欢的歌曲", systemImage: "star")
+        } else {
+            TVDetailPage(
+                title: "我喜欢的", detail: "\(store.favoriteSongs.count) 首歌曲",
+                artwork: store.favoriteSongs.first.flatMap { store.imageURL(for: $0, size: ArtworkPixelSize.large) }
+            ) {
+                TVPlayButtons(songs: store.favoriteSongs)
+            } content: {
+                TVSongList(songs: store.favoriteSongs)
+            }
+        }
     }
 }
 
