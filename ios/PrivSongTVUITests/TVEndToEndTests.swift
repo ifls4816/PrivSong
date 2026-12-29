@@ -227,22 +227,36 @@ final class TVEndToEndTests: XCTestCase {
     /// Moves toward the element from wherever the focus is.
     private func focus(_ element: XCUIElement) {
         XCTAssertTrue(element.waitForExistence(timeout: 20))
+        /// What had the focus before the last move toward the element.
+        var before: CGRect?
         for attempt in 0..<25 {
             if element.hasFocus { return }
             let holder = app.descendants(matching: .any).matching(focused).firstMatch
             guard holder.exists else {
-                // tvOS 27 sometimes doesn't say what it has moved the focus to until it moves again.
+                // tvOS sometimes doesn't say what it has moved the focus to until it moves again. One step on
+                // from right beside the element that's where it is, and moving again would only lose it. Were
+                // it not, what the test presses next wouldn't do what it waits for.
+                if let before, isBeside(before, element.frame) { return }
+                before = nil
                 remote.press(attempt.isMultiple(of: 2) ? .right : .left)
                 Thread.sleep(forTimeInterval: 0.5)
                 continue
             }
             let (from, to) = (holder.frame, element.frame)
             let button: XCUIRemote.Button = to.minY >= from.maxY ? .down : to.maxY <= from.minY ? .up : to.midX > from.midX ? .right : .left
+            before = from
             remote.press(button)
             Thread.sleep(forTimeInterval: 0.5)
         }
         keep("failed")
         XCTAssertTrue(element.hasFocus, "Focus didn't get to \(element)")
+    }
+
+    /// Next to each other in a row or a column, with no room for anything between them.
+    private func isBeside(_ a: CGRect, _ b: CGRect) -> Bool {
+        let across = max(b.minX - a.maxX, a.minX - b.maxX)
+        let down = max(b.minY - a.maxY, a.minY - b.maxY)
+        return min(across, down) < 0 && max(across, down) < 100
     }
 
     private func open(_ tab: String) {
