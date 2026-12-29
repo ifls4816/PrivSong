@@ -174,6 +174,11 @@ final class TVEndToEndTests: XCTestCase {
         press(.down, until: { connect.hasFocus })
         remote.press(.select)
         XCTAssertTrue(app.buttons["library-songs"].waitForExistence(timeout: 60), "The library shows")
+        // It fades in over the sign-in page before it takes the focus, and until then the back button
+        // leaves the app.
+        wait("the library has the focus") {
+            !self.app.secureTextFields.firstMatch.exists && self.app.descendants(matching: .any).matching(self.focused).firstMatch.exists
+        }
     }
 
     /// In the order of the tab bar.
