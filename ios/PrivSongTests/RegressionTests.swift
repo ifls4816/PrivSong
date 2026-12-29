@@ -1727,6 +1727,8 @@ final class StoreStateTests: XCTestCase {
             ["selection": "p3"],
             forKey: "\(AccountPreferences.Key.unfinishedPlaylistWrites.rawValue).\(first.account.id)"
         )
+        // What a server without folders leaves.
+        environment.defaults.set(["folders"], forKey: "\(AccountPreferences.Key.missingFeatures.rawValue).\(first.account.id)")
         let firstKeys = AccountPreferences.Key.allCases.map { "\($0.rawValue).\(first.account.id)" }
         for key in firstKeys {
             XCTAssertNotNil(environment.defaults.object(forKey: key), key)

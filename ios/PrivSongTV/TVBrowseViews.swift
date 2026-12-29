@@ -213,7 +213,7 @@ struct TVFavoritesView: View {
 
     var body: some View {
         if store.favoriteSongs.isEmpty {
-            ContentUnavailableView("还没有喜欢的歌曲", systemImage: "star")
+            ContentUnavailableView("还没有喜欢的歌曲", systemImage: "star").holdsFocus()
         } else {
             TVDetailPage(
                 title: "我喜欢的", detail: "\(store.favoriteSongs.count) 首歌曲",

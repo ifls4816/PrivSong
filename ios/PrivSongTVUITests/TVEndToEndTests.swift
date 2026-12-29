@@ -136,6 +136,22 @@ final class TVEndToEndTests: XCTestCase {
 
     private var playingTitle: String { app.staticTexts["playing-title"].firstMatch.label }
 
+    /// With nothing on it to press yet, the page must still have the focus, or back leaves the app.
+    func testGoesBackFromAPageThatIsLoading() throws {
+        try launch("fnos")
+        signIn()
+        let server = try XCTUnwrap(ProcessInfo.processInfo.environment["PRIVSONG_TEST_SERVER"])
+        _ = try Data(contentsOf: XCTUnwrap(URL(string: server + "/__mock__/slow?path=/folder-view/list&ms=20000")))
+        defer { _ = URL(string: server + "/__mock__/slow").flatMap { try? Data(contentsOf: $0) } }
+        openLibrary("folders")
+        Thread.sleep(forTimeInterval: 3)
+        keep("loading")
+        remote.press(.menu)
+        let tile = app.buttons["library-folders"]
+        wait("the page before is back") { self.app.state == .runningForeground && tile.exists && tile.isHittable }
+        XCTAssertFalse(element(containing: "Kite & Co").exists, "The folders had yet to come")
+    }
+
     func testSignsInToEmbyAndOpensAnAlbum() throws {
         try launch("emby")
         signIn()
@@ -231,6 +247,8 @@ final class TVEndToEndTests: XCTestCase {
 
     private func open(_ tab: String) {
         let current = app.tabBars.buttons.matching(focused).firstMatch
+        // On a slow machine a page that has just come up may take a moment to get the focus.
+        _ = app.descendants(matching: .any).matching(focused).firstMatch.waitForExistence(timeout: 3)
         press(.menu, until: { current.exists }, most: 6)
         let target = tabs.firstIndex(of: tab)!
         for _ in 0..<10 {

@@ -113,6 +113,7 @@ final class FnosTests: XCTestCase {
         let plays: [String]
         let quits: [String]
         let transcodes: [Transcode]
+        let activeTranscodes: [String]
         let badSignatures: [String]
         let leakedCookies: Int
         let leakedLogins: Int
@@ -135,6 +136,8 @@ final class FnosTests: XCTestCase {
         _ = try await URLSession.shared.data(from: server.appending(path: "__mock__/reset"))
         let client = MusicClient()
         await client.invalidateCachedLibraryViews()
+        // The server has forgotten the last test's transcodes, and the app is to as well.
+        _ = await FnosState.shared.endAll()
         return (client, try await client.authenticate(kind: kind, server: server.absoluteString, username: "demo", password: "demo-pass"))
     }
 
@@ -245,16 +248,18 @@ final class FnosTests: XCTestCase {
         player.pause()
         try await wait("the stream is let go of") { player.activeItem == nil }
         let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, try await state(server).quits.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
+        while Date() < deadline, try await !state(server).activeTranscodes.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
         let paused = try await state(server)
-        XCTAssertEqual(paused.quits, [song.id])
+        XCTAssertEqual(paused.activeTranscodes, [])
         XCTAssertGreaterThan(player.elapsed, 1.4, "It stays where it was paused")
         player.seek(toSeconds: 6)
         player.resume()
         try await wait("it goes on from there") { player.isPlaying && player.precisePlaybackTime > 7 }
         XCTAssertLessThan(player.precisePlaybackTime, 12)
         let resumed = try await state(server)
-        XCTAssertEqual(resumed.transcodes.map(\.guid), [song.id, song.id], "Asked for again")
+        // More than once more, should the network settling have it reconnect.
+        XCTAssertGreaterThan(resumed.transcodes.count, paused.transcodes.count, "Asked for again")
+        XCTAssertEqual(resumed.activeTranscodes, [song.id])
         player.pause()
     }
 

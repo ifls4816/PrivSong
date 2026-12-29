@@ -221,14 +221,21 @@ struct TVSongList: View {
     }
 }
 
+extension View {
+    /// For what a page shows while there is nothing on it to press. With the focus nowhere, the back button is
+    /// the system's, and leaves the app rather than the page. A tab's first page has the tab bar for that.
+    func holdsFocus(_ isNeeded: Bool = true) -> some View { focusable(isNeeded) }
+}
+
 struct TVEmptyState: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.isPresented) private var isPresented
     let title: String
     let systemImage: String
 
     var body: some View {
         if store.isLoadingContent {
-            TVShelvesSkeleton().accessibilityLabel("正在载入资料库")
+            TVShelvesSkeleton().accessibilityLabel("正在载入资料库").holdsFocus(isPresented)
         } else {
             ContentUnavailableView {
                 Label(title, systemImage: systemImage)

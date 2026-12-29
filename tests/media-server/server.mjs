@@ -47,6 +47,9 @@ export async function startServer({ port = 0, host = '127.0.0.1', maxPageSize } 
         })
       }
       if (url.pathname === '/__mock__/reset') { state = fresh(); return json(res, 200, {}) }
+      // Has one path take its time, until it's called without any.
+      if (url.pathname === '/__mock__/slow') { state.slow = Object.fromEntries(url.searchParams); return json(res, 200, {}) }
+      if (state.slow?.path && url.pathname.endsWith(state.slow.path)) await new Promise((done) => setTimeout(done, Number(state.slow.ms)))
       if (url.pathname === '/__mock__/expire') { state.tokens.clear(); return json(res, 200, {}) }
       if (url.pathname === '/__mock__/expire-netease') { state.netease.sessions.clear(); return json(res, 200, {}) }
       if (url.pathname.startsWith('/netease/')) return await netease(req, res, url)

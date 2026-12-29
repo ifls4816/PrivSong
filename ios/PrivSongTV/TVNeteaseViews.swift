@@ -125,12 +125,13 @@ struct TVNeteaseListView: View {
 /// A list with no songs to show: still loading, or why and a way to try again.
 private struct TVNeteaseEmptyState: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.isPresented) private var isPresented
     let source: NeteaseSource
 
     var body: some View {
         let state = store.netease.state(for: source)
         if state.isLoading || (!state.hasLoaded && state.errorMessage == nil) {
-            TVCardsSkeleton().skeletonShimmer().accessibilityLabel("正在载入")
+            TVCardsSkeleton().skeletonShimmer().accessibilityLabel("正在载入").holdsFocus(isPresented)
         } else {
             HStack(spacing: 32) {
                 Text(state.errorMessage ?? (source == .likes ? "还没有红心歌曲。" : "云音乐这次没有返回歌曲。"))

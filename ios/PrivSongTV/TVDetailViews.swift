@@ -100,9 +100,9 @@ struct TVPlaylistView: View {
             TVPlayButtons(songs: songs)
         } content: {
             if isLoading {
-                ProgressView()
+                ProgressView().holdsFocus()
             } else if songs.isEmpty {
-                ContentUnavailableView(failure ?? "歌单还没有曲目", systemImage: "music.note.list")
+                ContentUnavailableView(failure ?? "歌单还没有曲目", systemImage: "music.note.list").holdsFocus()
             } else {
                 TVSongList(songs: songs)
             }
@@ -164,9 +164,9 @@ struct TVFoldersView: View {
                     }
                 }
             } else if folders != nil || failure != nil {
-                ContentUnavailableView(failure ?? "暂无文件夹", systemImage: "folder")
+                ContentUnavailableView(failure ?? "暂无文件夹", systemImage: "folder").holdsFocus()
             } else {
-                ProgressView()
+                ProgressView().holdsFocus()
             }
         }
         .task {
@@ -191,9 +191,9 @@ struct TVFolderView: View {
             if let songs, !songs.isEmpty {
                 TVSongList(songs: songs)
             } else if songs != nil || failure != nil {
-                ContentUnavailableView(failure ?? "这个目录里没有歌曲", systemImage: "folder")
+                ContentUnavailableView(failure ?? "这个目录里没有歌曲", systemImage: "folder").holdsFocus()
             } else {
-                ProgressView()
+                ProgressView().holdsFocus()
             }
         }
         .task {
