@@ -311,7 +311,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-            shuffleQueue(shuffleModeEnabled)
+            // Not from in here: the session would hear of each step together with the place the last one led to,
+            // which may be past the end of a queue that was shorter for a moment.
+            scope.launch(Dispatchers.Main) { shuffleQueue() }
             saveQueueSoon()
         }
 
@@ -409,7 +411,8 @@ class PlaybackService : MediaSessionService() {
     // ---- Shuffling ----
 
     /** Shuffles the queue with the current song in front, or puts it back in the order it had. */
-    private fun shuffleQueue(shuffle: Boolean) {
+    private fun shuffleQueue() {
+        val shuffle = player.shuffleModeEnabled
         val before = app.player.unshuffled
         // A queue that was shuffled as it was made comes with its order from before.
         if (player.mediaItemCount == 0 || shuffle == (before != null)) return
