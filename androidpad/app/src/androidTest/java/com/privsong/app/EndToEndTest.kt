@@ -1,6 +1,8 @@
 package com.privsong.app
 
 import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -22,6 +24,7 @@ import com.privsong.app.data.AudioItem
 import com.privsong.app.data.PlaybackQuality
 import com.privsong.app.data.ServerKind
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -40,9 +43,14 @@ import java.net.URL
  * The app against tests/media-server, which has to be running on the machine that hosts the emulator:
  * signing in, playing and editing through the real screens, then what the server saw of it.
  */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class EndToEndTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    /**
+     * Effects go on on the main thread, as they do in the app. The rule's own dispatcher goes on wherever it is
+     * woken: signing in then changed the page from a network thread now and then, and the app ended with the test.
+     */
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
 
     private val server = InstrumentationRegistry.getArguments().getString("server") ?: "http://10.0.2.2:5666"
     private val app get() = PrivSongApp.instance
@@ -274,6 +282,8 @@ class EndToEndTest {
     private fun waitUntil(what: String, timeoutMs: Long = 45_000, condition: () -> Boolean) = try {
         compose.waitUntil(timeoutMs, condition)
     } catch (e: Throwable) {
+        // Should the app end while the test is put away, this is the only word of what went wrong first.
+        Log.e("EndToEndTest", "Waited until $what", e)
         screenshot("failed")
         throw AssertionError("Waited $timeoutMs ms until $what; player: ${app.player.state.value.copy(queue = emptyList())} at ${app.player.positionMs.value}", e)
     }
