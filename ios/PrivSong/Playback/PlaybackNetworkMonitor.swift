@@ -46,6 +46,54 @@ struct NetworkIdentity: Sendable {
     }
 }
 
+#if os(tvOS)
+/// Whether the Apple TV is online, and when it joins another network, which a stream's connection doesn't survive. It
+/// stays at home with the server: songs come from the address signed in with, at the 局域网 quality, and nothing looks
+/// for another way there.
+@MainActor
+final class PlaybackNetworkMonitor {
+    let kind = PlaybackNetworkKind.localNetwork
+    private(set) var isAvailable = true
+    private var identity: NetworkIdentity?
+    private let pathMonitor = NWPathMonitor()
+
+    /// See the iPhone's, below.
+    var onOffline: (() -> Void)?
+    var onNetworkChange: ((_ isCellular: Bool) -> Void)?
+
+    func start() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let isAvailable = path.status == .satisfied
+            let identity = NetworkIdentity(path: path)
+            Task { @MainActor in self?.handlePathUpdate(isAvailable: isAvailable, identity: identity) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "PrivSong.network-path", qos: .utility))
+    }
+
+    private func handlePathUpdate(isAvailable: Bool, identity: NetworkIdentity) {
+        let wasAvailable = self.isAvailable
+        self.isAvailable = isAvailable
+        guard isAvailable else {
+            onOffline?()
+            return
+        }
+        let previous = self.identity
+        self.identity = identity
+        guard NetworkIdentity.isNetworkChange(
+            wasAvailable: wasAvailable, wasCellular: false, isCellular: false, previous: previous, current: identity
+        ) else { return }
+        onNetworkChange?(false)
+    }
+
+    // What the player, shared with the iPhone, asks of the check for the server's local address.
+    let localServerURL: URL? = nil
+    let isDetectingLocalServer = false
+    var onLocalServerSettled: ((_ addressChanged: Bool, _ kindChanged: Bool) -> Void)?
+    func switchAccount(to session: ServerSession?) {}
+    func detectLocalServer() {}
+    func forgetLocalServerAddress() {}
+}
+#else
 /// Follows the network the app is on and where the server is on it: offline or online,
 /// cellular or Wi-Fi, and on Wi-Fi whether the server answers at its own local address (局域网) or
 /// only through the internet (外网 Wi-Fi). That picks the address songs stream from and their
@@ -193,3 +241,4 @@ final class PlaybackNetworkMonitor {
         onLocalServerSettled?(addressChanged, kindChanged)
     }
 }
+#endif

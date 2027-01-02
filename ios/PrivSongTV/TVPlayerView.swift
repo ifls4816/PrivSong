@@ -11,13 +11,17 @@ struct TVPlayerView: View {
     /// For the page over the others, which the remote's back button closes. Asked for in so many words:
     /// tvOS 27 doesn't always close it by itself. As a tab it has none, and back goes to the tab bar.
     var onClose: (() -> Void)?
-    @State private var panel = Panel.lyrics
+    @State private var showsLyrics = true
+    /// Over the lyrics or the cover alone, whichever it was opened from and closes to.
+    @State private var showsQueue = false
     /// The page comes together as it opens: the cover grows into place and the controls rise.
     @State private var hasArrived = false
     /// The side the next song's titles come in from: trailing for 下一首 and an automatic
     /// advance, leading for 上一首.
     @State private var titleEntryEdge = Edge.trailing
     @FocusState private var isPlayPauseFocused: Bool
+
+    private var panel: Panel { showsQueue ? .queue : showsLyrics ? .lyrics : .none }
 
     var body: some View {
         if let song = player.currentSong ?? player.restoredSong {
@@ -139,18 +143,18 @@ struct TVPlayerView: View {
             .accessibilityIdentifier("play-pause")
             .focused($isPlayPauseFocused)
             Button { player.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("下一首")
-            panelButton(.lyrics, "quote.bubble", "歌词")
-            panelButton(.queue, "list.bullet", "播放队列")
-            TVSleepMenu()
+            panelButton(.lyrics, "quote.bubble", "歌词") {
+                showsLyrics = showsQueue || !showsLyrics
+                showsQueue = false
+            }
+            panelButton(.queue, "list.bullet", "播放队列") { showsQueue.toggle() }
         }
         .buttonBorderShape(.circle)
     }
 
-    private func panelButton(_ value: Panel, _ systemImage: String, _ label: String) -> some View {
+    private func panelButton(_ value: Panel, _ systemImage: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.4, dampingFraction: 0.86)) {
-                panel = panel == value ? .none : value
-            }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.4, dampingFraction: 0.86), action)
         } label: {
             Image(systemName: systemImage)
                 .symbolVariant(panel == value ? .fill : .none)
@@ -272,24 +276,5 @@ private struct TVQueueView: View {
             }
         }
         .animation(.snappy, value: upcoming.map(\.id))
-    }
-}
-
-private struct TVSleepMenu: View {
-    @Environment(PlayerController.self) private var player
-
-    var body: some View {
-        Menu {
-            if let end = player.sleepTimerEndDate {
-                Button("关闭睡眠定时（\(end.formatted(date: .omitted, time: .shortened)) 停止）", role: .destructive) { player.cancelSleepTimer() }
-            }
-            ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
-                Button("\(minutes) 分钟") { player.setSleepTimer(after: TimeInterval(minutes * 60)) }
-            }
-        } label: {
-            Image(systemName: player.sleepTimerEndDate == nil ? "moon.zzz" : "moon.zzz.fill")
-                .symbolEffect(.breathe, isActive: player.sleepTimerEndDate != nil)
-        }
-        .accessibilityLabel("睡眠定时")
     }
 }

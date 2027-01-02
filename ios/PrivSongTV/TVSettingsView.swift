@@ -4,7 +4,7 @@ import SwiftUI
 /// system's own settings. Only what does something when pressed takes the focus.
 struct TVSettingsView: View {
     private enum Setting: Hashable {
-        case refresh, localQuality, remoteQuality, vipSource, neteaseSignOut, cache, signOut
+        case refresh, quality, vipSource, neteaseSignOut, cache, signOut
     }
 
     @Environment(AppStore.self) private var store
@@ -63,8 +63,7 @@ struct TVSettingsView: View {
     private var explanation: String {
         switch focused {
         case .refresh: "从服务器重新读取歌曲、专辑、歌单和有声书。"
-        case .localQuality: Self.localQualityNote
-        case .remoteQuality: Self.remoteQualityNote
+        case .quality: Self.qualityNote
         case .vipSource: "需要会员的歌曲，资料库里有同一首时播放资料库里的文件。"
         case .neteaseSignOut: "删除本机保存的云音乐登录信息。"
         case .cache: "删除封面和资料库缓存，需要时会重新下载。播放队列、历史记录和有声书进度会保留。"
@@ -73,8 +72,7 @@ struct TVSettingsView: View {
         }
     }
 
-    private static let localQualityNote = "服务器在家里的网络上时按此音质播放。本机不能解码的格式由服务器转码。"
-    private static let remoteQualityNote = "从外面连接服务器时按此音质播放。本机不能解码的格式由服务器转码。"
+    private static let qualityNote = "无损直接播放原文件，其他音质由服务器把码率更高的歌曲转码。本机不能解码的格式总是转码。"
 
     // MARK: The settings
 
@@ -93,12 +91,12 @@ struct TVSettingsView: View {
             header("资料库")
         }
         Section {
-            quality("局域网音质", note: Self.localQualityNote, selection: $store.localNetworkOnlineQuality)
-                .focused($focused, equals: .localQuality)
-            quality("外网音质", note: Self.remoteQualityNote, selection: $store.wifiOnlineQuality)
-                .focused($focused, equals: .remoteQuality)
+            NavigationLink { TVQualityView(note: Self.qualityNote, selection: $store.localNetworkOnlineQuality) } label: {
+                LabeledContent("局域网音质", value: store.localNetworkOnlineQuality.displayTitle)
+            }
+            .focused($focused, equals: .quality)
         } header: {
-            header("播放音质")
+            header("播放")
         }
         if store.netease.isSignedIn {
             Section {
@@ -126,12 +124,6 @@ struct TVSettingsView: View {
             .foregroundStyle(Color(uiColor: .secondaryLabel))
             .padding(.top, 12)
             .padding(.bottom, 16)
-    }
-
-    private func quality(_ title: String, note: String, selection: Binding<OnlinePlaybackQuality>) -> some View {
-        NavigationLink { TVQualityView(title: title, note: note, selection: selection) } label: {
-            LabeledContent(title, value: selection.wrappedValue.displayTitle)
-        }
     }
 
     private func updateCache(clear: Bool) async {
@@ -167,7 +159,6 @@ private struct TVSettingsColumns<About: View, Rows: View>: View {
 private struct TVQualityView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: OnlinePlaybackQuality?
-    let title: String
     let note: String
     @Binding var selection: OnlinePlaybackQuality
 
@@ -175,7 +166,7 @@ private struct TVQualityView: View {
         TVSettingsColumns {
             VStack(spacing: 28) {
                 Image(systemName: "waveform").font(.system(size: 120)).foregroundStyle(Color.musicRed)
-                Text(title).font(.title2.bold())
+                Text("局域网音质").font(.title2.bold())
                 Text(note).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
         } rows: {

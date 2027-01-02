@@ -64,7 +64,7 @@ final class TVEndToEndTests: XCTestCase {
         XCTAssertFalse(element(containing: "主屏幕推荐不可用").exists, "The app and its extension share a folder")
         // What's said on the left is about the row that has the focus.
         press(.down, until: { self.element(containing: "从服务器重新读取").exists })
-        press(.down, until: { self.element(containing: "服务器在家里的网络上时").exists })
+        press(.down, until: { self.element(containing: "无损直接播放原文件").exists })
         Thread.sleep(forTimeInterval: 1)
         keep("settings-quality")
         let choice = element(containing: "192 kbps")
@@ -122,11 +122,27 @@ final class TVEndToEndTests: XCTestCase {
         remote.press(.select)
         Thread.sleep(forTimeInterval: 2)
         keep("queue")
+        XCTAssertTrue(app.staticTexts["接下来播放"].exists)
+        // The queue closes to what it was opened from: the lyrics, or the cover alone.
+        let lyric = app.buttons["第一句"]
         remote.press(.select)
+        XCTAssertTrue(lyric.waitForExistence(timeout: 5), "The lyrics are back")
         Thread.sleep(forTimeInterval: 1.5)
-        keep("cover")
+        keep("lyrics-back")
         focus(app.buttons["歌词"])
         remote.press(.select)
+        wait("the cover is alone") { !lyric.exists }
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("cover")
+        focus(app.buttons["播放队列"])
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["接下来播放"].waitForExistence(timeout: 5))
+        remote.press(.select)
+        wait("the queue closes to the cover") { !self.app.staticTexts["接下来播放"].exists }
+        XCTAssertFalse(lyric.exists)
+        focus(app.buttons["歌词"])
+        remote.press(.select)
+        XCTAssertTrue(lyric.waitForExistence(timeout: 5), "The lyrics show again")
         Thread.sleep(forTimeInterval: 2)
         // Up over the progress bar into the lyrics, which hold still for the remote.
         remote.press(.up)
