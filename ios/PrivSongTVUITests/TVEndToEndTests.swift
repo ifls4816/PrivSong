@@ -150,6 +150,7 @@ final class TVEndToEndTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.4)
             }
             XCTAssertFalse(controlsHaveFocus, "The remote is in the queue")
+            if way == .left { keep("queue-focused") }
             // tvOS 27 may take the back button for what it shows of the song in a corner.
             press(way, until: { button.hasFocus }, most: 3)
         }

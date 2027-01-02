@@ -279,6 +279,9 @@ private struct TVQueueView: View {
                     TVSongRow(song: entry.song) { player.playQueued(entryID: entry.id) }
                 }
                 .listStyle(.plain)
+                // Room for the row with the focus, which is wider than the rest.
+                .safeAreaPadding(.horizontal, 24)
+                .padding(.horizontal, -24)
                 .transition(.opacity)
             }
         }

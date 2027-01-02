@@ -10,7 +10,7 @@ struct TVDetailPage<Actions: View, Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(alignment: .top, spacing: 80) {
+        HStack(alignment: .top, spacing: 40) {
             VStack(alignment: .leading, spacing: 28) {
                 ArtworkView(url: artwork, cornerRadius: isRound ? 230 : 22)
                     .frame(width: 460, height: 460)
@@ -23,6 +23,8 @@ struct TVDetailPage<Actions: View, Content: View>: View {
             .frame(width: 460, alignment: .leading)
             .focusSection()
             content
+                // The row with the focus is wider than its list, which cuts off what goes past its own edge.
+                .safeAreaPadding(.leading, 40)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .focusSection()
         }
