@@ -30,7 +30,7 @@ Two workflows live at the repository root.
 - The iOS job of the [combined release](../.github/workflows/release.yml) — `xcodebuild build` for `iphoneos` on the `macos-26` runner. CI has no signing certificate, so
   the IPA is **unsigned** and must be re-signed (Sideloadly / AltStore / SideStore) before installing.
   The Apple TV job does the same for `appletvos`, and leaves the entitlements in the package for whoever signs it.
-- `Regression tests` — runs the test suite on iOS 26 and iOS 27 simulators, and the Apple TV tests on tvOS 26 and 27.
+- `Regression tests` — runs the test suite on an iOS 27 simulator, and the Apple TV tests on tvOS 27.
   Both start `../tests/media-server` and really play from it.
 
 The IPA is a download of its own in Actions, and published with the other platforms' packages.

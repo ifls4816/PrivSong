@@ -245,6 +245,7 @@ private struct LyricLinesView: View, Equatable {
                             LyricLineRow(
                                 line: line,
                                 distance: min(abs(index - activeIndex), LyricLineRow.maxDistance),
+                                isReachable: isReachable(index),
                                 reduceMotion: reduceMotion
                             )
                             .equatable()
@@ -268,8 +269,9 @@ private struct LyricLinesView: View, Equatable {
                 .padding(.bottom, max(minHeight, 1) * (1 - Self.anchor.y))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 #if os(tvOS)
-                // Room for the light behind the line the remote is on.
-                .padding(.horizontal, 24)
+                // Room for the light behind the line the remote is on, which grows to the right.
+                .padding(.leading, 24)
+                .padding(.trailing, 52)
                 #endif
             }
             .scrollIndicators(.hidden)
@@ -309,6 +311,16 @@ private struct LyricLinesView: View, Equatable {
                 finishGlides(at: max(end, .now))
             }
         }
+    }
+
+    /// The remote goes down through the lyrics a line at a time, and would have to go through all that are left to
+    /// get out of them. A few lines past the active one is as far as it gets; from there down leads on to the controls.
+    private func isReachable(_ index: Int) -> Bool {
+        #if os(tvOS)
+        index <= activeIndex + 3
+        #else
+        true
+        #endif
     }
 
     /// Where the active line rests: a third of the way down the panel.
@@ -532,10 +544,12 @@ private struct LyricLineRow: View, Equatable {
     @State private var seekFeedbackTrigger = 0
     let line: LyricLine
     let distance: Int
+    let isReachable: Bool
     let reduceMotion: Bool
 
     nonisolated static func == (lhs: LyricLineRow, rhs: LyricLineRow) -> Bool {
-        lhs.distance == rhs.distance && lhs.reduceMotion == rhs.reduceMotion && lhs.line == rhs.line
+        lhs.distance == rhs.distance && lhs.isReachable == rhs.isReachable
+            && lhs.reduceMotion == rhs.reduceMotion && lhs.line == rhs.line
     }
 
     var body: some View {
@@ -564,7 +578,7 @@ private struct LyricLineRow: View, Equatable {
         #else
         .buttonStyle(.plain)
         #endif
-        .disabled(line.time == nil)
+        .disabled(line.time == nil || !isReachable)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: seekFeedbackTrigger)
     }
 

@@ -3,7 +3,8 @@ import SwiftUI
 /// The song playing, filling the screen: its cover over a blur of itself, with the lyrics or the
 /// queue beside it. It moves as the iPhone's player does, with the same lyrics.
 struct TVPlayerView: View {
-    private enum Panel: Hashable { case lyrics, queue, none }
+    private enum Panel: Hashable { case lyrics, queue }
+    private enum Control: Hashable { case playPause, panel(Panel) }
 
     @Environment(AppStore.self) private var store
     @Environment(PlayerController.self) private var player
@@ -11,17 +12,17 @@ struct TVPlayerView: View {
     /// For the page over the others, which the remote's back button closes. Asked for in so many words:
     /// tvOS 27 doesn't always close it by itself. As a tab it has none, and back goes to the tab bar.
     var onClose: (() -> Void)?
-    @State private var showsLyrics = true
-    /// Over the lyrics or the cover alone, whichever it was opened from and closes to.
-    @State private var showsQueue = false
+    /// What has been opened beside the cover, the last of them showing. Closing it leads back to the one before, and
+    /// with none left the cover is alone.
+    @State private var panels = [Panel.lyrics]
     /// The page comes together as it opens: the cover grows into place and the controls rise.
     @State private var hasArrived = false
     /// The side the next song's titles come in from: trailing for 下一首 and an automatic
     /// advance, leading for 上一首.
     @State private var titleEntryEdge = Edge.trailing
-    @FocusState private var isPlayPauseFocused: Bool
+    @FocusState private var focus: Control?
 
-    private var panel: Panel { showsQueue ? .queue : showsLyrics ? .lyrics : .none }
+    private var panel: Panel? { panels.last }
 
     var body: some View {
         if let song = player.currentSong ?? player.restoredSong {
@@ -36,23 +37,27 @@ struct TVPlayerView: View {
         return VStack(spacing: 36) {
             HStack(spacing: 90) {
                 VStack(spacing: 28) {
-                    TVPlayerCover(songID: song.id, url: artwork, edge: panel == .none ? 620 : 560)
+                    TVPlayerCover(songID: song.id, url: artwork, edge: panel == nil ? 620 : 560)
                     titles(song)
                 }
                 .frame(maxWidth: .infinity)
                 .scaleEffect(hasArrived || reduceMotion ? 1 : 0.86)
-                if panel != .none {
+                if let panel {
                     Group {
-                        if panel == .lyrics {
+                        switch panel {
+                        case .lyrics:
                             LyricsPanelView(
                                 song: song, timeline: player.timeline, fallbackDuration: song.duration,
                                 isPlaybackActive: player.currentSong != nil, scrubElapsed: 0, isScrubbing: false
                             )
-                        } else {
+                        case .queue:
                             TVQueueView()
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Either may be longer than anyone wants to go through to get back to the controls.
+                    .onMoveCommand { if $0 == .left { focus = .panel(panel) } }
+                    .onExitCommand { focus = .panel(panel) }
                     .id(panel)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 30)))
                     .offset(y: hasArrived || reduceMotion ? 0 : 30)
@@ -70,7 +75,7 @@ struct TVPlayerView: View {
         .opacity(hasArrived ? 1 : 0)
         .padding(.horizontal, 40)
         .background { PlayerPageBackground(imageURL: artwork) }
-        .defaultFocus($isPlayPauseFocused, true)
+        .defaultFocus($focus, .playPause)
         .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
         .onExitCommand(perform: onClose)
         .environment(\.colorScheme, .dark)
@@ -141,20 +146,21 @@ struct TVPlayerView: View {
             }
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
             .accessibilityIdentifier("play-pause")
-            .focused($isPlayPauseFocused)
+            .focused($focus, equals: .playPause)
             Button { player.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("下一首")
-            panelButton(.lyrics, "quote.bubble", "歌词") {
-                showsLyrics = showsQueue || !showsLyrics
-                showsQueue = false
-            }
-            panelButton(.queue, "list.bullet", "播放队列") { showsQueue.toggle() }
+            panelButton(.lyrics, "quote.bubble", "歌词")
+            panelButton(.queue, "list.bullet", "播放队列")
         }
         .buttonBorderShape(.circle)
     }
 
-    private func panelButton(_ value: Panel, _ systemImage: String, _ label: String, action: @escaping () -> Void) -> some View {
+    private func panelButton(_ value: Panel, _ systemImage: String, _ label: String) -> some View {
         Button {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.4, dampingFraction: 0.86), action)
+            withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.4, dampingFraction: 0.86)) {
+                let isShowing = panel == value
+                panels.removeAll { $0 == value }
+                if !isShowing { panels.append(value) }
+            }
         } label: {
             Image(systemName: systemImage)
                 .symbolVariant(panel == value ? .fill : .none)
@@ -162,6 +168,7 @@ struct TVPlayerView: View {
                 .opacity(panel == value ? 1 : 0.6)
         }
         .accessibilityLabel(label)
+        .focused($focus, equals: .panel(value))
     }
 }
 

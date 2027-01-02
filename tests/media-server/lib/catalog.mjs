@@ -85,6 +85,12 @@ export function freshState() {
 
 export const LYRICS = '[00:00.00]第一句\n[00:05.00]第二句\n[00:10.00]第三句\n[00:15.00]第四句'
 
+/** As many lines as a real song has, more than fit on any screen. */
+const LONG_LYRICS = Array.from({ length: 60 }, (_, i) =>
+  `[00:${String(Math.floor(i / 3)).padStart(2, '0')}.${['00', '33', '66'][i % 3]}]第 ${i + 1} 行`).join('\n')
+
+export const lyricsOf = (track) => (track?.title === 'Rewind' ? LONG_LYRICS : LYRICS)
+
 /** A solid-colour PNG, its colour taken from the id, so a wrong cover is visible at a glance. */
 export function cover(id, size = 200) {
   const side = Math.max(8, Math.min(Number(size) || 200, 800))

@@ -2,7 +2,7 @@
 // client mistakes: every API call must be signed, and parameter names are matched to the letter.
 import { createHash } from 'node:crypto'
 import { FORMATS_BY_NAME, contentType } from './media.mjs'
-import { LIBRARIES, LYRICS, USER, cover, guid, md5 } from './catalog.mjs'
+import { LIBRARIES, USER, cover, guid, lyricsOf, md5 } from './catalog.mjs'
 import { json, readBody, sendFile } from './http.mjs'
 
 const SIGN_PREFIX = 'NDzZTVxnRKP8Z0jXg1VAMonaG8akvh'
@@ -154,7 +154,7 @@ export function createFnos({ state, cdnOrigin, now = Date.now, maxPageSize = 300
     'GET /lyric/list': (_, res, { query }) => {
       if (!state().byId.has(query.trackGUID)) return fail(res, 100005, 'NOT FOUND')
       const id = guid('lyric', query.trackGUID)
-      ok(res, { list: [{ guid: 'other', content: '别的歌词', isLRC: false, offset: 0 }, { guid: id, content: LYRICS, isLRC: true, offset: 500 }], preferred: id })
+      ok(res, { list: [{ guid: 'other', content: '别的歌词', isLRC: false, offset: 0 }, { guid: id, content: lyricsOf(state().byId.get(query.trackGUID)), isLRC: true, offset: 500 }], preferred: id })
     },
     'GET /folder-view/list': (_, res, { query }) => {
       const parent = query.parentPath

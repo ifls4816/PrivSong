@@ -118,32 +118,44 @@ final class TVEndToEndTests: XCTestCase {
         remote.press(.select)
         Thread.sleep(forTimeInterval: 1.5)
 
+        // Paused, or on a slow machine the album would be over before all of this is.
+        remote.press(.playPause)
+        wait("the song pauses") { self.app.buttons["play-pause"].label == "播放" }
         focus(app.buttons["播放队列"])
         remote.press(.select)
         Thread.sleep(forTimeInterval: 2)
         keep("queue")
-        XCTAssertTrue(app.staticTexts["接下来播放"].exists)
-        // The queue closes to what it was opened from: the lyrics, or the cover alone.
-        let lyric = app.buttons["第一句"]
-        remote.press(.select)
-        XCTAssertTrue(lyric.waitForExistence(timeout: 5), "The lyrics are back")
-        Thread.sleep(forTimeInterval: 1.5)
-        keep("lyrics-back")
-        focus(app.buttons["歌词"])
-        remote.press(.select)
-        wait("the cover is alone") { !lyric.exists }
-        Thread.sleep(forTimeInterval: 1.5)
+        // Either button opens what it stands for, or closes it to what was there before.
+        let lyric = app.buttons["第一句"], queue = app.staticTexts["接下来播放"]
+        func toggle(_ button: String, shows: (lyrics: Bool, queue: Bool), _ what: String) {
+            focus(app.buttons[button])
+            remote.press(.select)
+            wait(what) { lyric.exists == shows.lyrics && queue.exists == shows.queue }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        toggle("播放队列", shows: (true, false), "the queue closes to the lyrics")
+        toggle("歌词", shows: (false, false), "the lyrics close to the cover")
         keep("cover")
-        focus(app.buttons["播放队列"])
-        remote.press(.select)
-        XCTAssertTrue(app.staticTexts["接下来播放"].waitForExistence(timeout: 5))
-        remote.press(.select)
-        wait("the queue closes to the cover") { !self.app.staticTexts["接下来播放"].exists }
-        XCTAssertFalse(lyric.exists)
-        focus(app.buttons["歌词"])
-        remote.press(.select)
-        XCTAssertTrue(lyric.waitForExistence(timeout: 5), "The lyrics show again")
-        Thread.sleep(forTimeInterval: 2)
+        toggle("播放队列", shows: (false, true), "the queue opens from the cover")
+        // To see all of the queue it has to be gone through, so the way back is to the left, or the back button.
+        let button = app.buttons["播放队列"]
+        for way in [XCUIRemote.Button.left, .menu] {
+            press(.up, until: { !controlsHaveFocus }, most: 4)
+            for _ in 0..<2 {
+                remote.press(.down)
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            XCTAssertFalse(controlsHaveFocus, "The remote is in the queue")
+            // tvOS 27 may take the back button for what it shows of the song in a corner.
+            press(way, until: { button.hasFocus }, most: 3)
+        }
+        XCTAssertTrue(queue.exists, "The page is still open")
+        toggle("歌词", shows: (true, false), "the lyrics open from the queue")
+        toggle("歌词", shows: (false, true), "the lyrics close to the queue")
+        keep("queue-back")
+        toggle("播放队列", shows: (false, false), "the queue closes to the cover")
+        toggle("歌词", shows: (true, false), "the lyrics open from the cover")
+        Thread.sleep(forTimeInterval: 1.5)
         // Up over the progress bar into the lyrics, which hold still for the remote.
         remote.press(.up)
         Thread.sleep(forTimeInterval: 1)
@@ -186,7 +198,8 @@ final class TVEndToEndTests: XCTestCase {
         Thread.sleep(forTimeInterval: 5)
         remote.press(.home)
         Thread.sleep(forTimeInterval: 3)
-        // The simulator has one app of its own, Settings. It comes first and has the focus; ours is next to it.
+        // The simulator has one app of its own, Settings. It comes first, and ours is next to it.
+        for _ in 0..<3 { remote.press(.left) }
         remote.press(.right)
         Thread.sleep(forTimeInterval: 8)
         keep("top-shelf")
@@ -201,15 +214,48 @@ final class TVEndToEndTests: XCTestCase {
         keep("top-shelf-player")
     }
 
+    /// A real song has more lyrics than fit on the screen, and its queue may too. The remote has to get back to the
+    /// controls from either, without going through them all.
+    func testGetsBackToTheControlsFromLongLyrics() throws {
+        try launch("fnos")
+        signIn()
+        // Rewind, the one with long lyrics.
+        try start(withSong: "31a7b2078194af597fffd350b0aa0180")
+        XCTAssertTrue(element(containing: "第 2 行").waitForExistence(timeout: 20), "The lyrics show")
+        remote.press(.playPause)
+        remote.press(.up)
+        Thread.sleep(forTimeInterval: 0.5)
+        remote.press(.up)
+        Thread.sleep(forTimeInterval: 1)
+        keep("long-lyrics")
+        XCTAssertFalse(controlsHaveFocus, "The remote is in the lyrics")
+        for _ in 0..<8 where !controlsHaveFocus {
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        keep("long-lyrics-left")
+        XCTAssertTrue(controlsHaveFocus, "The remote is back at the controls")
+    }
+
+    private var controlsHaveFocus: Bool {
+        ["播放模式", "喜欢", "取消喜欢", "上一首", "播放", "暂停", "下一首", "歌词", "播放队列"].contains { app.buttons[$0].firstMatch.exists && app.buttons[$0].firstMatch.hasFocus }
+            || app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND hasFocus == true", "播放进度")).firstMatch.exists
+    }
+
+    /// As a card on the home screen does.
+    private func start(withSong id: String) throws {
+        let card = try XCTUnwrap(URL(string: "privsong://play?song=" + id))
+        // With a kind set the app starts signed out.
+        app.launchEnvironment["PRIVSONG_TEST_KIND"] = nil
+        app.open(card)
+    }
+
     /// Started by a card after being gone for a while, the app has to read its library first.
     func testStartsWithTheSongOfACard() throws {
         try launch("fnos")
         signIn()
         // Hiss, whose ID is made from its name in tests/media-server/lib/catalog.mjs.
-        let card = try XCTUnwrap(URL(string: "privsong://play?song=237482993fb1e46d81e9903f8b6db744"))
-        // With a kind set the app starts signed out.
-        app.launchEnvironment["PRIVSONG_TEST_KIND"] = nil
-        app.open(card)
+        try start(withSong: "237482993fb1e46d81e9903f8b6db744")
         let elapsed = app.staticTexts["elapsed"]
         XCTAssertTrue(elapsed.waitForExistence(timeout: 40), "The player opens")
         XCTAssertEqual(playingTitle, "Hiss")
