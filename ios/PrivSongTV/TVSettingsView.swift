@@ -15,26 +15,23 @@ struct TVSettingsView: View {
     @State private var cacheBytes: Int64?
 
     var body: some View {
-        HStack(spacing: 80) {
-            about.frame(width: 680)
-            settings
-        }
-        .task { await updateCache(clear: false) }
-        .confirmationDialog("清理缓存？", isPresented: $confirmsClearing, titleVisibility: .visible) {
-            Button("清理缓存", role: .destructive) { Task { await updateCache(clear: true) } }
-        } message: {
-            Text("封面和资料库缓存会按需重新下载。播放队列、历史记录和有声书进度会保留。")
-        }
-        .confirmationDialog("退出云音乐账号？", isPresented: $confirmsNeteaseSignOut, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) { store.netease.signOut() }
-        } message: {
-            Text("会删除本机保存的云音乐登录信息。")
-        }
-        .confirmationDialog("断开连接？", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-            Button("断开连接", role: .destructive) { store.signOut() }
-        } message: {
-            Text("断开后会停止播放，并清除此账号的本地队列、播放记录、资料库快照和封面缓存。")
-        }
+        TVSettingsColumns { about } rows: { rows }
+            .task { await updateCache(clear: false) }
+            .confirmationDialog("清理缓存？", isPresented: $confirmsClearing, titleVisibility: .visible) {
+                Button("清理缓存", role: .destructive) { Task { await updateCache(clear: true) } }
+            } message: {
+                Text("封面和资料库缓存会按需重新下载。播放队列、历史记录和有声书进度会保留。")
+            }
+            .confirmationDialog("退出云音乐账号？", isPresented: $confirmsNeteaseSignOut, titleVisibility: .visible) {
+                Button("退出登录", role: .destructive) { store.netease.signOut() }
+            } message: {
+                Text("会删除本机保存的云音乐登录信息。")
+            }
+            .confirmationDialog("断开连接？", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+                Button("断开连接", role: .destructive) { store.signOut() }
+            } message: {
+                Text("断开后会停止播放，并清除此账号的本地队列、播放记录、资料库快照和封面缓存。")
+            }
     }
 
     // MARK: The app
@@ -66,8 +63,8 @@ struct TVSettingsView: View {
     private var explanation: String {
         switch focused {
         case .refresh: "从服务器重新读取歌曲、专辑、歌单和有声书。"
-        case .localQuality: "服务器在家里的网络上时按此音质播放。本机不能解码的格式由服务器转码。"
-        case .remoteQuality: "从外面连接服务器时按此音质播放。本机不能解码的格式由服务器转码。"
+        case .localQuality: Self.localQualityNote
+        case .remoteQuality: Self.remoteQualityNote
         case .vipSource: "需要会员的歌曲，资料库里有同一首时播放资料库里的文件。"
         case .neteaseSignOut: "删除本机保存的云音乐登录信息。"
         case .cache: "删除封面和资料库缓存，需要时会重新下载。播放队列、历史记录和有声书进度会保留。"
@@ -76,58 +73,61 @@ struct TVSettingsView: View {
         }
     }
 
+    private static let localQualityNote = "服务器在家里的网络上时按此音质播放。本机不能解码的格式由服务器转码。"
+    private static let remoteQualityNote = "从外面连接服务器时按此音质播放。本机不能解码的格式由服务器转码。"
+
     // MARK: The settings
 
-    private var settings: some View {
+    @ViewBuilder
+    private var rows: some View {
         @Bindable var store = store
-        return List {
-            Section {
-                // Stays enabled while it runs: a row that is disabled loses the focus.
-                Button(store.isLoading ? "正在刷新资料库…" : "刷新资料库") { Task { await store.refreshLibrary() } }
-                    .focused($focused, equals: .refresh)
-                Button { confirmsClearing = true } label: {
-                    LabeledContent("清理缓存", value: cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
-                }
-                .focused($focused, equals: .cache)
-            } header: {
-                header("资料库")
+        Section {
+            // Stays enabled while it runs: a row that is disabled loses the focus.
+            Button(store.isLoading ? "正在刷新资料库…" : "刷新资料库") { Task { await store.refreshLibrary() } }
+                .focused($focused, equals: .refresh)
+            Button { confirmsClearing = true } label: {
+                LabeledContent("清理缓存", value: cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
             }
+            .focused($focused, equals: .cache)
+        } header: {
+            header("资料库")
+        }
+        Section {
+            quality("局域网音质", note: Self.localQualityNote, selection: $store.localNetworkOnlineQuality)
+                .focused($focused, equals: .localQuality)
+            quality("外网音质", note: Self.remoteQualityNote, selection: $store.wifiOnlineQuality)
+                .focused($focused, equals: .remoteQuality)
+        } header: {
+            header("播放音质")
+        }
+        if store.netease.isSignedIn {
             Section {
-                Picker("局域网音质", selection: $store.localNetworkOnlineQuality) { qualities }
-                    .focused($focused, equals: .localQuality)
-                Picker("外网音质", selection: $store.wifiOnlineQuality) { qualities }
-                    .focused($focused, equals: .remoteQuality)
+                Toggle("VIP 歌曲用资料库音源", isOn: Bindable(store.netease).playsVIPLikesFromLibrary)
+                    .focused($focused, equals: .vipSource)
+                Button(role: .destructive) { confirmsNeteaseSignOut = true } label: { TVDestructiveLabel(title: "退出云音乐") }
+                    .focused($focused, equals: .neteaseSignOut)
             } header: {
-                header("播放音质")
-            }
-            if store.netease.isSignedIn {
-                Section {
-                    Toggle("VIP 歌曲用资料库音源", isOn: Bindable(store.netease).playsVIPLikesFromLibrary)
-                        .focused($focused, equals: .vipSource)
-                    Button(role: .destructive) { confirmsNeteaseSignOut = true } label: { TVDestructiveLabel(title: "退出云音乐") }
-                        .focused($focused, equals: .neteaseSignOut)
-                } header: {
-                    header(["云音乐", store.netease.profile?.nickname].compactMap(\.self).joined(separator: " · "))
-                }
-            }
-            Section {
-                Button(role: .destructive) { confirmsSignOut = true } label: { TVDestructiveLabel(title: "断开连接") }
-                    .focused($focused, equals: .signOut)
-            } header: {
-                header("服务器")
+                header(["云音乐", store.netease.profile?.nickname].compactMap(\.self).joined(separator: " · "))
             }
         }
-        // In a row of its own each, with its name; the default lines the choices up without one.
-        .pickerStyle(.navigationLink)
+        Section {
+            Button(role: .destructive) { confirmsSignOut = true } label: { TVDestructiveLabel(title: "断开连接") }
+                .focused($focused, equals: .signOut)
+        } header: {
+            header("服务器")
+        }
     }
 
-    /// Smaller than the rows it stands over, where the list's own is larger.
+    /// Smaller than the rows it stands over, where the list's own is larger. The list dims what a header has in it,
+    /// so the color is one that stays as it is.
     private func header(_ title: String) -> some View {
-        Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        Text(title).font(.caption.weight(.medium)).foregroundStyle(Color(uiColor: .secondaryLabel))
     }
 
-    private var qualities: some View {
-        ForEach(OnlinePlaybackQuality.allCases) { Text($0.displayTitle).tag($0) }
+    private func quality(_ title: String, note: String, selection: Binding<OnlinePlaybackQuality>) -> some View {
+        NavigationLink { TVQualityView(title: title, note: note, selection: selection) } label: {
+            LabeledContent(title, value: selection.wrappedValue.displayTitle)
+        }
     }
 
     private func updateCache(clear: Bool) async {
@@ -142,6 +142,54 @@ struct TVSettingsView: View {
     static var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
+}
+
+/// What the rows are about beside the rows themselves.
+private struct TVSettingsColumns<About: View, Rows: View>: View {
+    @ViewBuilder let about: About
+    @ViewBuilder let rows: Rows
+
+    var body: some View {
+        HStack(spacing: 40) {
+            about.frame(width: 680)
+            // The row with the focus is wider than the list, which cuts off what goes past its own edge.
+            List { rows }.safeAreaPadding(.leading, 40)
+        }
+    }
+}
+
+/// The qualities to choose from. A picker that opens a page shows an empty one here.
+private struct TVQualityView: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: OnlinePlaybackQuality?
+    let title: String
+    let note: String
+    @Binding var selection: OnlinePlaybackQuality
+
+    var body: some View {
+        TVSettingsColumns {
+            VStack(spacing: 28) {
+                Image(systemName: "waveform").font(.system(size: 120)).foregroundStyle(Color.musicRed)
+                Text(title).font(.title2.bold())
+                Text(note).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+        } rows: {
+            ForEach(OnlinePlaybackQuality.allCases) { quality in
+                Button {
+                    selection = quality
+                    dismiss()
+                } label: {
+                    LabeledContent(quality.displayTitle) {
+                        if quality == selection { Image(systemName: "checkmark") }
+                    }
+                }
+                .focused($focused, equals: quality)
+                .accessibilityAddTraits(quality == selection ? .isSelected : [])
+            }
+        }
+        .defaultFocus($focused, selection)
+        .toolbar(.hidden, for: .tabBar)
     }
 }
 

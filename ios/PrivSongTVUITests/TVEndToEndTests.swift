@@ -62,23 +62,22 @@ final class TVEndToEndTests: XCTestCase {
         open("设置")
         XCTAssertTrue(element(containing: "断开连接").waitForExistence(timeout: 15))
         XCTAssertFalse(element(containing: "主屏幕推荐不可用").exists, "The app and its extension share a folder")
-        // Down through the rows, past the quality's choices, to the last.
-        let steps: [(name: String, moves: Int)] = [("settings-refresh", 1), ("settings-quality", 2), ("settings-sign-out", 4)]
-        for step in steps {
-            for _ in 0..<step.moves {
-                remote.press(.down)
-                Thread.sleep(forTimeInterval: 0.4)
-            }
-            Thread.sleep(forTimeInterval: 1)
-            keep(step.name)
-            guard step.name == "settings-quality" else { continue }
-            remote.press(.select)
-            XCTAssertTrue(element(containing: "192 kbps").waitForExistence(timeout: 10), "The choices show")
-            Thread.sleep(forTimeInterval: 1)
-            keep("settings-quality-choices")
-            remote.press(.menu)
-            Thread.sleep(forTimeInterval: 1.5)
-        }
+        // What's said on the left is about the row that has the focus.
+        press(.down, until: { self.element(containing: "从服务器重新读取").exists })
+        press(.down, until: { self.element(containing: "服务器在家里的网络上时").exists })
+        Thread.sleep(forTimeInterval: 1)
+        keep("settings-quality")
+        let choice = element(containing: "192 kbps")
+        remote.press(.select)
+        XCTAssertTrue(choice.waitForExistence(timeout: 10), "The choices show")
+        Thread.sleep(forTimeInterval: 1)
+        keep("settings-quality-choices")
+        // The one that is set has the focus, so nothing changes.
+        remote.press(.select)
+        wait("choosing leads back") { !choice.exists }
+        press(.down, until: { self.element(containing: "停止播放，并清除").exists })
+        Thread.sleep(forTimeInterval: 1)
+        keep("settings-sign-out")
     }
 
     /// Everything on the player page, with the pauses it takes to see it move: the recording of this
