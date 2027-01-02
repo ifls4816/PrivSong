@@ -30,6 +30,7 @@ private struct TVMainView: View {
     @Environment(PlayerController.self) private var player
     @State private var tab = TVTab.home
     @State private var showsPlayer = false
+    @State private var opening: Task<Void, Never>?
 
     var body: some View {
         @Bindable var store = store
@@ -43,12 +44,34 @@ private struct TVMainView: View {
         .environment(\.openPlayer, { showsPlayer = true })
         .onPlayPauseCommand { player.togglePlayPauseFromRemote() }
         .fullScreenCover(isPresented: $showsPlayer) { TVPlayerView { showsPlayer = false } }
+        .onOpenURL { url in
+            guard let link = TopShelfLink(url) else { return }
+            opening?.cancel()
+            opening = Task { await play(link) }
+        }
         .alert("\(store.session?.kind.title ?? "") 登录已过期", isPresented: $store.isSessionExpiredPromptPresented) {
             Button("重新登录") { store.beginReauthentication() }
             Button("稍后", role: .cancel) {}
         } message: {
             Text("服务器不再接受当前的登录，需要重新登录才能播放和同步。已缓存的资料库仍可浏览。")
         }
+    }
+
+    /// Plays what was picked on the home screen. Started for it, the app has yet to read its library.
+    private func play(_ link: TopShelfLink) async {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while store.topShelfPlayback(for: link) == nil, !store.hasLoadedInitialContent || store.isLoadingContent,
+              ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+        }
+        guard let playback = store.topShelfPlayback(for: link) else { return }
+        if player.currentSong?.id != playback.song.id {
+            store.play(song: playback.song, in: playback.songs)
+        } else if !player.isPlaying {
+            player.resume()
+        }
+        showsPlayer = true
     }
 }
 

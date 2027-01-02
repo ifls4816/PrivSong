@@ -9,6 +9,7 @@ and its Apple TV sibling for tvOS 26+. The Android port in `../androidpad` reimp
 PrivSong/            SwiftUI sources, Info.plist, Assets.xcassets
 PrivSongTests/       regression and unit tests
 PrivSongTV/          the Apple TV app's own screens, Info.plist and layered icon
+PrivSongTopShelf/    the extension that fills the Apple TV's Top Shelf
 PrivSongTVUITests/   the Apple TV app driven with the remote
 PrivSong.xcodeproj   project with the "PrivSong" and "PrivSongTV" schemes
 ```
@@ -28,7 +29,7 @@ Two workflows live at the repository root.
 
 - The iOS job of the [combined release](../.github/workflows/release.yml) — `xcodebuild build` for `iphoneos` on the `macos-26` runner. CI has no signing certificate, so
   the IPA is **unsigned** and must be re-signed (Sideloadly / AltStore / SideStore) before installing.
-  The Apple TV job does the same for `appletvos`.
+  The Apple TV job does the same for `appletvos`, and leaves the entitlements in the package for whoever signs it.
 - `Regression tests` — runs the test suite on iOS 26 and iOS 27 simulators, and the Apple TV tests on tvOS 26 and 27.
   Both start `../tests/media-server` and really play from it.
 
@@ -61,9 +62,10 @@ On Apple TV there are five tabs. 正在播放 is a full-screen player with synce
 progress bar that seeks with the clickpad. 首页 leads to search, songs, albums, artists, playlists, audiobooks,
 favorites and folders through its tiles, with 最近播放 below them. 发现 has the picks of the day, 最近添加 and 最常播放.
 云音乐 signs in with a code to scan and holds the account's three lists. 设置 is the fifth. Hold the clickpad on a
-song for 下一首播放 and 喜欢. Playlist editing and CarPlay stay on the iPhone. tvOS
-may empty the only folder it lets an app write to, so the library cache and the saved queue can be gone after a
-while; audiobook positions are kept in the settings as well.
+song for 下一首播放 and 喜欢. With the app in the top row of the home screen, the Top Shelf shows 最近播放, 每日推荐 and
+最近添加; a card plays its song. Playlist editing and CarPlay stay on the iPhone. tvOS may empty the only folder it
+lets an app write to, so the library cache and the saved queue can be gone after a while; audiobook positions are
+kept in the settings as well.
 
 ## Notes
 
@@ -71,3 +73,7 @@ Emby addresses default to HTTPS. For servers on a trusted local network that onl
 the full `http://` address and allow Local Network access when iOS prompts. fnOS Music addresses at home may be
 typed bare and mean HTTP on port 5666. HTTP sends login credentials in
 plaintext.
+
+The Top Shelf's songs reach the home screen through an App Group shared with the extension, so the tool that signs the
+Apple TV package has to keep the extension and grant both an App Group. Without either the home screen shows the static
+image and everything else works as before; 设置 → 主屏幕推荐 says which one is missing.

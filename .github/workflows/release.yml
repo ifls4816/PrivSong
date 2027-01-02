@@ -216,10 +216,21 @@ jobs:
           grep -E "^/.+:[0-9]+:[0-9]+: (error|warning): |^error: " build-tv.log | sort -u | head -100 || true
           exit $status
 
+      # Signed by nobody, for the entitlements alone: without them in the package, whoever signs it for an
+      # Apple TV has no way to tell that the app and its Top Shelf extension share a folder.
       - name: Package IPA
         run: |
           mkdir -p Payload
           cp -R build/Release-appletvos/PrivSongTV.app Payload/
+          app=Payload/PrivSongTV.app
+          shelf=$app/PlugIns/PrivSongTopShelf.appex
+          codesign --force --sign - --entitlements PrivSongTopShelf/PrivSongTopShelf.entitlements "$shelf"
+          codesign --force --sign - --entitlements PrivSongTV/PrivSongTV.entitlements "$app"
+          for bundle in "$shelf" "$app"; do
+            codesign --display --entitlements - --xml "$bundle" | grep -q group.local.ifls.PrivSong.tv
+          done
+          # The static images, for when the extension has nothing to show.
+          plutil -extract TVTopShelfImage xml1 -o - "$app/Info.plist"
           zip -qry "PrivSong-appletv-$SUFFIX-unsigned.ipa" Payload
           unzip -tq "PrivSong-appletv-$SUFFIX-unsigned.ipa"
 

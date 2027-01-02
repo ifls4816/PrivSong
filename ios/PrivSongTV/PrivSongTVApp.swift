@@ -4,6 +4,7 @@ import SwiftUI
 struct PrivSongTVApp: App {
     @State private var store = SharedAppEnvironment.shared.store
     @State private var player = SharedAppEnvironment.shared.player
+    @State private var topShelf = TopShelfPublisher(store: SharedAppEnvironment.shared.store)
     @Environment(\.scenePhase) private var scenePhase
 
     init() {

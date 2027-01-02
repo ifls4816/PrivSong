@@ -103,6 +103,12 @@
 		1B0000010000000000050001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000040002 /* Assets.xcassets */; };
 		1B0000010000000000050002 /* FnosTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000010000000000000135 /* FnosTests.swift */; };
 		1B0000010000000000050003 /* TVEndToEndTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000040006 /* TVEndToEndTests.swift */; };
+		1B0000010000000000030009 /* TVTopShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000020009 /* TVTopShelf.swift */; };
+		1B000001000000000003000A /* TopShelfSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000040008 /* TopShelfSnapshot.swift */; };
+		1B0000010000000000050004 /* TopShelfSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000040008 /* TopShelfSnapshot.swift */; };
+		1B0000010000000000050005 /* ContentProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0000010000000000040009 /* ContentProvider.swift */; };
+		1B0000010000000000050007 /* TopShelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B000001000000000004000D /* TopShelfTests.swift */; };
+		1B0000010000000000050006 /* PrivSongTopShelf.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 1B000001000000000004000C /* PrivSongTopShelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -127,7 +133,28 @@
 			remoteGlobalIDString = 1B0000010000000000080001;
 			remoteInfo = PrivSongTV;
 		};
+		1B0000010000000000090003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1A0000010000000000000601 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1B0000010000000000080004;
+			remoteInfo = PrivSongTopShelf;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1B0000010000000000070008 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				1B0000010000000000050006 /* PrivSongTopShelf.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		1A0000010000000000000101 /* PrivSongApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivSongApp.swift; sourceTree = "<group>"; };
@@ -201,6 +228,14 @@
 		1B0000010000000000040004 /* PrivSongTVTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PrivSongTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1B0000010000000000040005 /* PrivSongTVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PrivSongTVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1B0000010000000000040006 /* TVEndToEndTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVEndToEndTests.swift; sourceTree = "<group>"; };
+		1B0000010000000000020009 /* TVTopShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVTopShelf.swift; sourceTree = "<group>"; };
+		1B0000010000000000040007 /* PrivSongTV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PrivSongTV.entitlements; sourceTree = "<group>"; };
+		1B0000010000000000040008 /* TopShelfSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopShelfSnapshot.swift; sourceTree = "<group>"; };
+		1B0000010000000000040009 /* ContentProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentProvider.swift; sourceTree = "<group>"; };
+		1B000001000000000004000A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1B000001000000000004000B /* PrivSongTopShelf.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PrivSongTopShelf.entitlements; sourceTree = "<group>"; };
+		1B000001000000000004000C /* PrivSongTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PrivSongTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B000001000000000004000D /* TopShelfTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopShelfTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -218,6 +253,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1B0000010000000000070007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -226,6 +268,7 @@
 			children = (
 				1A0000010000000000000302 /* PrivSong */,
 				1B0000010000000000060001 /* PrivSongTV */,
+				1B0000010000000000060003 /* PrivSongTopShelf */,
 				1A000001000000000000030B /* PrivSongTests */,
 				1B0000010000000000060002 /* PrivSongTVUITests */,
 				1A0000010000000000000309 /* Products */,
@@ -336,6 +379,7 @@
 				1B0000010000000000040003 /* PrivSongTV.app */,
 				1B0000010000000000040004 /* PrivSongTVTests.xctest */,
 				1B0000010000000000040005 /* PrivSongTVUITests.xctest */,
+				1B000001000000000004000C /* PrivSongTopShelf.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -356,6 +400,7 @@
 				1A000001000000000000011F /* NeteaseTests.swift */,
 				1A0000010000000000000132 /* PlaybackPartsTests.swift */,
 				1A0000010000000000000135 /* FnosTests.swift */,
+				1B000001000000000004000D /* TopShelfTests.swift */,
 			);
 			path = PrivSongTests;
 			sourceTree = "<group>";
@@ -371,7 +416,9 @@
 				1B0000010000000000020006 /* TVRootView.swift */,
 				1B0000010000000000020007 /* TVSettingsView.swift */,
 				1B0000010000000000020008 /* TVNeteaseViews.swift */,
+				1B0000010000000000020009 /* TVTopShelf.swift */,
 				1B0000010000000000040001 /* Info.plist */,
+				1B0000010000000000040007 /* PrivSongTV.entitlements */,
 				1B0000010000000000040002 /* Assets.xcassets */,
 			);
 			path = PrivSongTV;
@@ -383,6 +430,17 @@
 				1B0000010000000000040006 /* TVEndToEndTests.swift */,
 			);
 			path = PrivSongTVUITests;
+			sourceTree = "<group>";
+		};
+		1B0000010000000000060003 /* PrivSongTopShelf */ = {
+			isa = PBXGroup;
+			children = (
+				1B0000010000000000040009 /* ContentProvider.swift */,
+				1B0000010000000000040008 /* TopShelfSnapshot.swift */,
+				1B000001000000000004000A /* Info.plist */,
+				1B000001000000000004000B /* PrivSongTopShelf.entitlements */,
+			);
+			path = PrivSongTopShelf;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -440,10 +498,12 @@
 				1B0000010000000000070001 /* Sources */,
 				1B0000010000000000070002 /* Frameworks */,
 				1B0000010000000000070003 /* Resources */,
+				1B0000010000000000070008 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				1B00000100000000000A0003 /* PBXTargetDependency */,
 			);
 			name = PrivSongTV;
 			productName = PrivSongTV;
@@ -482,6 +542,22 @@
 			productReference = 1B0000010000000000040005 /* PrivSongTVUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		1B0000010000000000080004 /* PrivSongTopShelf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1B00000100000000000B0004 /* Build configuration list for PBXNativeTarget "PrivSongTopShelf" */;
+			buildPhases = (
+				1B0000010000000000070006 /* Sources */,
+				1B0000010000000000070007 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PrivSongTopShelf;
+			productName = PrivSongTopShelf;
+			productReference = 1B000001000000000004000C /* PrivSongTopShelf.appex */;
+			productType = "com.apple.product-type.tv-app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -510,6 +586,9 @@
 						CreatedOnToolsVersion = 26.5;
 						TestTargetID = 1B0000010000000000080001;
 					};
+					1B0000010000000000080004 = {
+						CreatedOnToolsVersion = 26.5;
+					};
 				};
 			};
 			buildConfigurationList = 1A0000010000000000000801 /* Build configuration list for PBXProject "PrivSong" */;
@@ -532,6 +611,7 @@
 				1B0000010000000000080001 /* PrivSongTV */,
 				1B0000010000000000080002 /* PrivSongTVTests */,
 				1B0000010000000000080003 /* PrivSongTVUITests */,
+				1B0000010000000000080004 /* PrivSongTopShelf */,
 			);
 		};
 /* End PBXProject section */
@@ -666,6 +746,8 @@
 				1B0000010000000000030006 /* TVRootView.swift in Sources */,
 				1B0000010000000000030007 /* TVSettingsView.swift in Sources */,
 				1B0000010000000000030008 /* TVNeteaseViews.swift in Sources */,
+				1B0000010000000000030009 /* TVTopShelf.swift in Sources */,
+				1B000001000000000003000A /* TopShelfSnapshot.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -674,6 +756,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1B0000010000000000050002 /* FnosTests.swift in Sources */,
+				1B0000010000000000050007 /* TopShelfTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -682,6 +765,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				1B0000010000000000050003 /* TVEndToEndTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1B0000010000000000070006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B0000010000000000050005 /* ContentProvider.swift in Sources */,
+				1B0000010000000000050004 /* TopShelfSnapshot.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -702,6 +794,11 @@
 			isa = PBXTargetDependency;
 			target = 1B0000010000000000080001 /* PrivSongTV */;
 			targetProxy = 1B0000010000000000090002 /* PBXContainerItemProxy */;
+		};
+		1B00000100000000000A0003 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1B0000010000000000080004 /* PrivSongTopShelf */;
+			targetProxy = 1B0000010000000000090003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -907,6 +1004,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				CODE_SIGN_ENTITLEMENTS = PrivSongTV/PrivSongTV.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 22;
 				DEVELOPMENT_TEAM = UPD89D99AH;
@@ -932,6 +1030,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				CODE_SIGN_ENTITLEMENTS = PrivSongTV/PrivSongTV.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 22;
 				DEVELOPMENT_TEAM = UPD89D99AH;
@@ -1027,6 +1126,58 @@
 			};
 			name = Release;
 		};
+		1B00000100000000000C0040 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PrivSongTopShelf/PrivSongTopShelf.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				DEVELOPMENT_TEAM = UPD89D99AH;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PrivSongTopShelf/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ifls.PrivSong.tv.TopShelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		1B00000100000000000C0041 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PrivSongTopShelf/PrivSongTopShelf.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				DEVELOPMENT_TEAM = UPD89D99AH;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PrivSongTopShelf/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ifls.PrivSong.tv.TopShelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1080,6 +1231,15 @@
 			buildConfigurations = (
 				1B00000100000000000C0030 /* Debug */,
 				1B00000100000000000C0031 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1B00000100000000000B0004 /* Build configuration list for PBXNativeTarget "PrivSongTopShelf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1B00000100000000000C0040 /* Debug */,
+				1B00000100000000000C0041 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

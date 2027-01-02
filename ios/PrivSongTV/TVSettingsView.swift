@@ -42,6 +42,11 @@ struct TVSettingsView: View {
                 .disabled(cacheBytes == nil || cacheBytes == 0)
             }
             Section {
+                row("主屏幕推荐", TopShelfPublisher.status)
+            } footer: {
+                Text("把私音放在主屏幕最上面一排，选中它时上方会显示这些歌曲。")
+            }
+            Section {
                 Button("断开连接", role: .destructive) { confirmsSignOut = true }
             } footer: {
                 Text("私音 Apple TV \(Self.version)")

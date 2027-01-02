@@ -60,8 +60,10 @@ final class TVEndToEndTests: XCTestCase {
         keep("search")
 
         open("设置")
-        XCTAssertTrue(element(containing: "断开连接").waitForExistence(timeout: 15))
+        // The list makes its rows as they come into view.
+        press(.down, until: { self.element(containing: "最近播放、每日推荐").exists }, most: 20)
         keep("settings")
+        press(.down, until: { self.element(containing: "断开连接").exists }, most: 20)
     }
 
     /// Everything on the player page, with the pauses it takes to see it move: the recording of this
@@ -144,6 +146,28 @@ final class TVEndToEndTests: XCTestCase {
         let tile = app.buttons["library-folders"]
         wait("the page before is back") { self.app.state == .runningForeground && tile.exists && tile.isHittable }
         XCTAssertFalse(element(containing: "Kite & Co").exists, "The folders had yet to come")
+    }
+
+    /// The cards on the home screen are the system's; what they open is the app's. It starts for it here, as it would
+    /// after being gone for a while, and has to read its library first.
+    func testPlaysWhatIsPickedOnTheHomeScreen() throws {
+        try launch("fnos")
+        signIn()
+        // Covers and all, the rows are written a moment after the library shows.
+        Thread.sleep(forTimeInterval: 5)
+        remote.press(.home)
+        Thread.sleep(forTimeInterval: 5)
+        keep("top-shelf")
+        // Hiss, whose ID is made from its name in tests/media-server/lib/catalog.mjs.
+        let card = try XCTUnwrap(URL(string: "privsong://play?from=added&song=237482993fb1e46d81e9903f8b6db744"))
+        // With a kind set the app starts signed out.
+        app.launchEnvironment["PRIVSONG_TEST_KIND"] = nil
+        app.open(card)
+        let elapsed = app.staticTexts["elapsed"]
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 40), "The player opens")
+        XCTAssertEqual(playingTitle, "Hiss")
+        wait("the song plays") { !["0:00", "0:01"].contains(elapsed.label) }
+        keep("top-shelf-player")
     }
 
     func testSignsInToEmbyAndOpensAnAlbum() throws {
