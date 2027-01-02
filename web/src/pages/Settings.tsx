@@ -17,7 +17,7 @@ import { Page } from './Page'
 
 const THEMES: [Theme, string][] = [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]
 
-/** 1.1.23 is version 1.1, build 22, as in every other client. */
+/** 1.1.24 is version 1.1, build 22, as in every other client. */
 const versionText = __APP_VERSION__.replace(/\.(\d+)$/, ' ($1)')
 
 const SHORTCUTS: [string, string][] = [

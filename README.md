@@ -35,23 +35,23 @@ to check version alignment and the shared cloud login and fnOS protocol cases. T
 
 ## Version
 
-All platforms carry the same pair of numbers — **1.1 (23)** — so a version means the same thing on each of
+All platforms carry the same pair of numbers — **1.1 (24)** — so a version means the same thing on each of
 them.
 
 | | Marketing version | Build number |
 |---|---|---|
 | iOS | `MARKETING_VERSION` in `ios/PrivSong.xcodeproj/project.pbxproj` | `CURRENT_PROJECT_VERSION` |
 | Android | `versionName` in `androidpad/app/build.gradle.kts` | `versionCode` |
-| Windows | first two numbers of `version` in `windows/Cargo.toml` | the last number: `1.1.23` is 1.1 (23) |
+| Windows | first two numbers of `version` in `windows/Cargo.toml` | the last number: `1.1.24` is 1.1 (24) |
 | Web | first two numbers of `version` in `web/package.json` | the last number |
 
 The pairs move together: bump the marketing version for a feature release, and bump the build number for
 every build you actually install. The build number is shared rather than tracked per platform because it only
 ever goes up anyway — the Tmall Genie CC refuses to replace an install at the same `versionCode` — and a
-shared number keeps `1.1 (23)` identifying one build instead of one per platform. The Apple TV app takes both fields from the
+shared number keeps `1.1 (24)` identifying one build instead of one per platform. The Apple TV app takes both fields from the
 same Xcode project.
 
-One tag identifies all platforms, for example `v1.1-23`.
+One tag identifies all platforms, for example `v1.1-24`.
 
 ## Run
 
@@ -76,12 +76,12 @@ Release. None is wrapped in another archive.
 
 | File | Installation |
 |---|---|
-| `PrivSong-android-1.1-23.apk` | Android phones and tablets, debug signature |
-| `PrivSong-ios-1.1-23-unsigned.ipa` | iPhone and iPad, sign before installing |
-| `PrivSong-appletv-1.1-23-unsigned.ipa` | Apple TV, sign before installing |
-| `PrivSong-web-1.1-23.tar.gz` | Web client, unpack and run with Node 22 or build the Docker image |
-| `PrivSong-windows-1.1-23-setup.exe` | Windows x64 installer |
-| `PrivSong-windows-1.1-23-portable.exe` | Portable Windows x64 app |
+| `PrivSong-android-1.1-24.apk` | Android phones and tablets, debug signature |
+| `PrivSong-ios-1.1-24-unsigned.ipa` | iPhone and iPad, sign before installing |
+| `PrivSong-appletv-1.1-24-unsigned.ipa` | Apple TV, sign before installing |
+| `PrivSong-web-1.1-24.tar.gz` | Web client, unpack and run with Node 22 or build the Docker image |
+| `PrivSong-windows-1.1-24-setup.exe` | Windows x64 installer |
+| `PrivSong-windows-1.1-24-portable.exe` | Portable Windows x64 app |
 
 A push to main publishes. Another branch does when **Run workflow** is given `publish`. What a release says
 is written in [.github/release-notes.md](.github/release-notes.md), whose first line names the version it is for.

@@ -41,8 +41,8 @@ The build log and each simulator’s `test-ios-<major>` bundle remain separate d
 `MARKETING_VERSION` (`1.1`) and `CURRENT_PROJECT_VERSION` (`22`) live in `PrivSong.xcodeproj/project.pbxproj`;
 `Info.plist` reads them as `CFBundleShortVersionString` / `CFBundleVersion`.
 
-Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.1 (23)` identifies one build
-on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.1-23`.
+Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.1 (24)` identifies one build
+on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.1-24`.
 
 ## What's in this version
 

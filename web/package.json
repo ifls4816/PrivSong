@@ -1,6 +1,6 @@
 {
   "name": "privsong-web",
-  "version": "1.1.23",
+  "version": "1.1.24",
   "private": true,
   "type": "module",
   "description": "PrivSong (私音) for the browser, with the gateway that talks to fnOS Music and Emby.",
