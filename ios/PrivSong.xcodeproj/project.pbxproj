@@ -556,7 +556,7 @@
 			name = PrivSongTopShelf;
 			productName = PrivSongTopShelf;
 			productReference = 1B000001000000000004000C /* PrivSongTopShelf.appex */;
-			productType = "com.apple.product-type.tv-app-extension";
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 

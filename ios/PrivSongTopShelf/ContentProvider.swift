@@ -3,11 +3,15 @@
 /// Rows of covers on the home screen, each playing its song. With nothing to show the system falls back to the
 /// static image.
 final class ContentProvider: TVTopShelfContentProvider {
-    override func loadTopShelfContent() async -> (any TVTopShelfContent)? {
+    override func loadTopShelfContent(completionHandler: @escaping @Sendable ((any TVTopShelfContent)?) -> Void) {
+        completionHandler(Self.content())
+    }
+
+    private static func content() -> TVTopShelfSectionedContent? {
         guard let storage = TopShelfStorage.shared, let snapshot = storage.load(), !snapshot.sections.isEmpty else { return nil }
         return TVTopShelfSectionedContent(sections: snapshot.sections.map { section in
             let collection = TVTopShelfItemCollection(items: section.songs.map { song in
-                Self.item(for: song, in: section.kind, cover: storage.coverURL(song.cover))
+                item(for: song, in: section.kind, cover: storage.coverURL(song.cover))
             })
             collection.title = section.kind.title
             return collection

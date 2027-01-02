@@ -155,6 +155,14 @@ jobs:
             -resultBundlePath PrivSongTV.xcresult \
             2>&1 | tee test.log
 
+      # The home screen shows the static image whatever goes wrong with the Top Shelf extension.
+      - name: Save what the system says of the Top Shelf
+        if: failure()
+        run: |
+          xcrun simctl spawn "$SIMULATOR" log show --last 30m --style compact --info \
+            --predicate 'process == "PrivSongTopShelf" OR eventMessage CONTAINS[c] "PrivSong.tv.TopShelf" OR eventMessage CONTAINS "loadTopShelfContent"' \
+            > top-shelf.log 2>&1 || true
+
       - name: Export screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path PrivSongTV.xcresult --output-path screenshots || true
@@ -167,6 +175,7 @@ jobs:
           path: |
             ios/test.log
             ios/media-server.log
+            ios/top-shelf.log
             ios/screenshots
           if-no-files-found: ignore
           retention-days: 7

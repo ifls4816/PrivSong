@@ -77,3 +77,6 @@ plaintext.
 The Top Shelf's songs reach the home screen through an App Group shared with the extension, so the tool that signs the
 Apple TV package has to keep the extension and grant both an App Group. Without either the home screen shows the static
 image and everything else works as before; 设置 → 主屏幕推荐 says which one is missing.
+
+The extension's target is a plain `app-extension`. One of the older kind, `tv-app-extension`, is gone as soon as tvOS 26
+starts it, and the home screen shows the static image without a word.
