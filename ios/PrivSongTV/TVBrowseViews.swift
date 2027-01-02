@@ -115,9 +115,8 @@ struct TVHomeView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
                 }
-                .buttonBorderShape(.roundedRectangle(radius: 24))
+                .buttonStyle(TVTileStyle())
                 .accessibilityIdentifier("library-\(page.rawValue)")
             }
         }

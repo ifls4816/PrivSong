@@ -22,6 +22,9 @@ final class TVEndToEndTests: XCTestCase {
         try launch("fnos")
         signIn()
         keep("home")
+        focus(app.buttons["library-songs"])
+        Thread.sleep(forTimeInterval: 1)
+        keep("home-tile")
 
         // The picks of the day, from the button above them.
         open("发现")
@@ -140,9 +143,10 @@ final class TVEndToEndTests: XCTestCase {
         // To see all of the queue it has to be gone through, so the way back is to the left, or the back button.
         let button = app.buttons["播放队列"]
         for way in [XCUIRemote.Button.left, .menu] {
+            // In at the foot of it.
             press(.up, until: { !controlsHaveFocus }, most: 4)
             for _ in 0..<2 {
-                remote.press(.down)
+                remote.press(.up)
                 Thread.sleep(forTimeInterval: 0.4)
             }
             XCTAssertFalse(controlsHaveFocus, "The remote is in the queue")

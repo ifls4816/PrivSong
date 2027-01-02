@@ -71,6 +71,37 @@ extension View {
     }
 }
 
+/// A wide button that leads to a page, on a ground of plain color. The system's own blurs what is behind it, and
+/// where there is nothing, as in the picture tvOS keeps of an app that isn't on screen, it's a bright block.
+struct TVTileStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Tile(configuration: configuration)
+    }
+
+    private struct Tile: View {
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.colorScheme) private var colorScheme
+        let configuration: Configuration
+
+        private var ground: Color {
+            if isFocused { return .white }
+            return colorScheme == .dark ? .white.opacity(0.12) : .black.opacity(0.08)
+        }
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isFocused ? .black : .primary)
+                .padding(.horizontal, 36)
+                .padding(.vertical, 28)
+                .background(ground, in: .rect(cornerRadius: 24, style: .continuous))
+                .shadow(color: .black.opacity(isFocused ? 0.3 : 0), radius: 20, y: 12)
+                .scaleEffect(configuration.isPressed ? 1 : isFocused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.18), value: isFocused)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+    }
+}
+
 /// A titled row of cards that scrolls sideways.
 struct TVShelf<Content: View>: View {
     let title: String?
