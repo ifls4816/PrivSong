@@ -142,7 +142,7 @@ struct TVPlayerView: View {
                 } spinner: {
                     PlaybackLoadingWave(reduceMotion: reduceMotion).accessibilityHidden(true)
                 }
-                .frame(width: 60, height: 40)
+                .frame(width: 74, height: 74)
             }
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
             .accessibilityIdentifier("play-pause")
@@ -151,7 +151,7 @@ struct TVPlayerView: View {
             panelButton(.lyrics, "quote.bubble", "歌词")
             panelButton(.queue, "list.bullet", "播放队列")
         }
-        .buttonBorderShape(.circle)
+        .buttonStyle(.tvCircle)
     }
 
     private func panelButton(_ value: Panel, _ systemImage: String, _ label: String) -> some View {
@@ -270,7 +270,7 @@ private struct TVQueueView: View {
             HStack {
                 Text("接下来播放").font(.headline)
                 Spacer()
-                if !upcoming.isEmpty { Button("清空待播") { player.clearUpcomingQueue() } }
+                if !upcoming.isEmpty { Button("清空待播") { player.clearUpcomingQueue() }.buttonStyle(.tvCapsule) }
             }
             if upcoming.isEmpty {
                 Text("后面没有歌曲了").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)

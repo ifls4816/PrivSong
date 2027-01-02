@@ -116,7 +116,7 @@ struct TVHomeView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(TVTileStyle())
+                .buttonStyle(.tvTile)
                 .accessibilityIdentifier("library-\(page.rawValue)")
             }
         }
@@ -177,6 +177,7 @@ struct TVDiscoverView: View {
                 Spacer()
                 TVPlayButtons(songs: songs)
                 Button("换一批", systemImage: "arrow.triangle.2.circlepath") { Task { await store.refreshDailyRecommendation() } }
+                    .buttonStyle(.tvCapsule)
             }
             .focusSection()
             // Another set crossfades in rather than shuffling the cards about.

@@ -71,16 +71,22 @@ extension View {
     }
 }
 
-/// A wide button that leads to a page, on a ground of plain color. The system's own blurs what is behind it, and
+/// Every button that stands on a ground of its own, which is plain color. The system's blurs what is behind it, and
 /// where there is nothing, as in the picture tvOS keeps of an app that isn't on screen, it's a bright block.
-struct TVTileStyle: ButtonStyle {
+struct TVFilledButtonStyle: ButtonStyle {
+    enum Form { case tile, capsule, circle }
+
+    let form: Form
+
     func makeBody(configuration: Configuration) -> some View {
-        Tile(configuration: configuration)
+        Filled(form: form, configuration: configuration)
     }
 
-    private struct Tile: View {
+    private struct Filled: View {
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.isEnabled) private var isEnabled
         @Environment(\.colorScheme) private var colorScheme
+        let form: Form
         let configuration: Configuration
 
         private var ground: Color {
@@ -88,18 +94,40 @@ struct TVTileStyle: ButtonStyle {
             return colorScheme == .dark ? .white.opacity(0.12) : .black.opacity(0.08)
         }
 
+        private var shape: AnyShape {
+            switch form {
+            case .tile: AnyShape(.rect(cornerRadius: 24, style: .continuous))
+            case .capsule: AnyShape(.capsule)
+            case .circle: AnyShape(.circle)
+            }
+        }
+
+        /// A small button grows by more of its size, to stand out as much.
+        private var focusedScale: CGFloat { form == .circle ? 1.14 : form == .capsule ? 1.08 : 1.06 }
+
         var body: some View {
-            configuration.label
-                .foregroundStyle(isFocused ? .black : .primary)
-                .padding(.horizontal, 36)
-                .padding(.vertical, 28)
-                .background(ground, in: .rect(cornerRadius: 24, style: .continuous))
-                .shadow(color: .black.opacity(isFocused ? 0.3 : 0), radius: 20, y: 12)
-                .scaleEffect(configuration.isPressed ? 1 : isFocused ? 1.06 : 1)
-                .animation(.easeOut(duration: 0.18), value: isFocused)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            Group {
+                switch form {
+                case .tile: configuration.label.padding(.horizontal, 36).padding(.vertical, 28)
+                case .capsule: configuration.label.lineLimit(1).padding(.horizontal, 34).frame(minHeight: 66)
+                case .circle: configuration.label.frame(minWidth: 66, minHeight: 66)
+                }
+            }
+            .foregroundStyle(isFocused ? .black : .primary)
+            .background(ground, in: shape)
+            .opacity(isEnabled ? 1 : 0.4)
+            .shadow(color: .black.opacity(isFocused ? 0.3 : 0), radius: 20, y: 12)
+            .scaleEffect(configuration.isPressed ? 1 : isFocused ? focusedScale : 1)
+            .animation(.easeOut(duration: 0.18), value: isFocused)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
         }
     }
+}
+
+extension ButtonStyle where Self == TVFilledButtonStyle {
+    static var tvTile: Self { Self(form: .tile) }
+    static var tvCapsule: Self { Self(form: .capsule) }
+    static var tvCircle: Self { Self(form: .circle) }
 }
 
 /// A titled row of cards that scrolls sideways.
@@ -273,7 +301,7 @@ struct TVEmptyState: View {
             } description: {
                 Text(store.errorMessage ?? store.libraryStatus)
             } actions: {
-                Button("刷新资料库") { Task { await store.refreshLibrary() } }
+                Button("刷新资料库") { Task { await store.refreshLibrary() } }.buttonStyle(.tvCapsule)
             }
         }
     }

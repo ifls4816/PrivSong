@@ -18,7 +18,7 @@ struct TVDetailPage<Actions: View, Content: View>: View {
                     Text(title).font(.title3.weight(.bold)).lineLimit(2)
                     Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
-                actions
+                actions.buttonStyle(.tvCapsule)
             }
             .frame(width: 460, alignment: .leading)
             .focusSection()
@@ -48,6 +48,7 @@ struct TVPlayButtons: View {
                 openPlayer()
             }
         }
+        .buttonStyle(.tvCapsule)
         .disabled(songs.isEmpty)
     }
 }

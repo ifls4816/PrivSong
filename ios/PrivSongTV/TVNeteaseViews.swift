@@ -35,6 +35,7 @@ struct TVNeteaseView: View {
                     Text(netease.profile?.nickname ?? "云音乐用户").font(.title3.weight(.semibold)).lineLimit(1)
                     Spacer()
                     Button("刷新", systemImage: "arrow.clockwise") { Task { await netease.refreshAll() } }
+                        .buttonStyle(.tvCapsule)
                 }
                 .focusSection()
                 ForEach(NeteaseSource.allCases) { TVNeteaseShelf(source: $0) }
@@ -136,7 +137,7 @@ private struct TVNeteaseEmptyState: View {
             HStack(spacing: 32) {
                 Text(state.errorMessage ?? (source == .likes ? "还没有红心歌曲。" : "云音乐这次没有返回歌曲。"))
                     .foregroundStyle(.secondary)
-                Button("重新加载") { Task { await store.netease.refresh(source) } }
+                Button("重新加载") { Task { await store.netease.refresh(source) } }.buttonStyle(.tvCapsule)
             }
         }
     }
@@ -183,6 +184,7 @@ private struct TVNeteaseSignInView: View {
                     }
                 }
                 Button("刷新二维码", systemImage: "arrow.clockwise") { attempt = UUID() }
+                    .buttonStyle(.tvCapsule)
             }
             .frame(maxWidth: 760, alignment: .leading)
         }

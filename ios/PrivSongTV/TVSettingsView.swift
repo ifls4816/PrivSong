@@ -247,6 +247,7 @@ struct TVSignInView: View {
                     .disabled(!isComplete || store.isLoading)
                     if store.isReauthenticating { Button("取消") { store.cancelReauthentication() } }
                 }
+                .buttonStyle(.tvCapsule)
                 Text(kind.addressNote).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: 820)
