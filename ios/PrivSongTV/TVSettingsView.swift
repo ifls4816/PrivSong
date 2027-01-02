@@ -119,9 +119,13 @@ struct TVSettingsView: View {
     }
 
     /// Smaller than the rows it stands over, where the list's own is larger. The list dims what a header has in it,
-    /// so the color is one that stays as it is.
+    /// so the color is one that stays as it is. The row below reaches up into it when it has the focus.
     private func header(_ title: String) -> some View {
-        Text(title).font(.caption.weight(.medium)).foregroundStyle(Color(uiColor: .secondaryLabel))
+        Text(title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Color(uiColor: .secondaryLabel))
+            .padding(.top, 12)
+            .padding(.bottom, 16)
     }
 
     private func quality(_ title: String, note: String, selection: Binding<OnlinePlaybackQuality>) -> some View {
