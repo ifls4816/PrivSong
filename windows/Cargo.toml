@@ -1,7 +1,7 @@
 [package]
 name = "privsong"
-# The last number is the build, shared with the other platforms: 1.1.22 is 1.1 (22).
-version = "1.1.22"
+# The last number is the build, shared with the other platforms: 1.1.23 is 1.1 (23).
+version = "1.1.23"
 edition = "2024"
 rust-version = "1.95"
 description = "私音 — Emby and fnOS Music client for Windows"
