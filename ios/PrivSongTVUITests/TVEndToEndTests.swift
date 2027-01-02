@@ -64,6 +64,9 @@ final class TVEndToEndTests: XCTestCase {
         press(.down, until: { self.element(containing: "最近播放、每日推荐").exists }, most: 20)
         keep("settings")
         press(.down, until: { self.element(containing: "断开连接").exists }, most: 20)
+        for _ in 0..<12 { remote.press(.down) }
+        Thread.sleep(forTimeInterval: 1)
+        keep("settings-end")
     }
 
     /// Everything on the player page, with the pauses it takes to see it move: the recording of this
@@ -148,16 +151,33 @@ final class TVEndToEndTests: XCTestCase {
         XCTAssertFalse(element(containing: "Kite & Co").exists, "The folders had yet to come")
     }
 
-    /// The cards on the home screen are the system's; what they open is the app's. It starts for it here, as it would
-    /// after being gone for a while, and has to read its library first.
+    /// The cards on the home screen, which the extension makes of what the app has left for it.
     func testPlaysWhatIsPickedOnTheHomeScreen() throws {
         try launch("fnos")
         signIn()
         // Covers and all, the rows are written a moment after the library shows.
         Thread.sleep(forTimeInterval: 5)
         remote.press(.home)
-        Thread.sleep(forTimeInterval: 5)
+        Thread.sleep(forTimeInterval: 3)
+        // The simulator has one app of its own, Settings. It comes first and has the focus; ours is next to it.
+        remote.press(.right)
+        Thread.sleep(forTimeInterval: 8)
         keep("top-shelf")
+        // Over the static image there would be nothing to move to, and the app would open without playing.
+        remote.press(.up)
+        Thread.sleep(forTimeInterval: 2)
+        keep("top-shelf-card")
+        remote.press(.select)
+        let elapsed = app.staticTexts["elapsed"]
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 40), "The player opens")
+        wait("the card's song plays") { !["0:00", "0:01"].contains(elapsed.label) }
+        keep("top-shelf-player")
+    }
+
+    /// Started by a card after being gone for a while, the app has to read its library first.
+    func testStartsWithTheSongOfACard() throws {
+        try launch("fnos")
+        signIn()
         // Hiss, whose ID is made from its name in tests/media-server/lib/catalog.mjs.
         let card = try XCTUnwrap(URL(string: "privsong://play?from=added&song=237482993fb1e46d81e9903f8b6db744"))
         // With a kind set the app starts signed out.
@@ -167,7 +187,6 @@ final class TVEndToEndTests: XCTestCase {
         XCTAssertTrue(elapsed.waitForExistence(timeout: 40), "The player opens")
         XCTAssertEqual(playingTitle, "Hiss")
         wait("the song plays") { !["0:00", "0:01"].contains(elapsed.label) }
-        keep("top-shelf-player")
     }
 
     func testSignsInToEmbyAndOpensAnAlbum() throws {
@@ -230,15 +249,18 @@ final class TVEndToEndTests: XCTestCase {
     }
 
     /// tvOS 27 shows what's playing in a corner for some seconds, and while it does the back button goes to
-    /// that first. A second press has to close the player.
+    /// that first. It does so again for each song, and they are short here, so it may take more than a second press.
     private func closePlayer() {
         let elapsed = app.staticTexts["elapsed"]
         let isClosed = { !elapsed.exists || !elapsed.isHittable }
-        remote.press(.menu)
-        let deadline = Date().addingTimeInterval(6)
-        while !isClosed(), Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
-        if !isClosed() { remote.press(.menu) }
-        wait("the player closes", until: isClosed)
+        for _ in 0..<4 {
+            remote.press(.menu)
+            let deadline = Date().addingTimeInterval(6)
+            while !isClosed(), Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+            if isClosed() { return }
+        }
+        keep("failed")
+        XCTFail("The player stays open")
     }
 
     /// In the order of the tab bar.
