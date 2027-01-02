@@ -4,38 +4,24 @@ import TVServices
 import UIKit
 
 extension AppStore {
-    /// What a row of the Top Shelf is taken from, and what one of its cards goes on with.
-    func topShelfSongs(_ section: TopShelfSection) -> [AudioItem] {
-        switch section {
-        case .recent: recentlyPlayedSongs
-        case .daily: dailyRecommendedSongs
-        case .added: recentlyAddedSongs
-        }
-    }
-
-    /// The song a card stands for and the list to play it in. The home screen may be showing yesterday's picks, so a
-    /// song no longer in its list is played ahead of it.
+    /// The song a card on the home screen stands for and the list to play it in, 每日推荐. The card may be one of
+    /// yesterday's picks, which is then played ahead of today's.
     func topShelfPlayback(for link: TopShelfLink) -> (song: AudioItem, songs: [AudioItem])? {
-        let list = topShelfSongs(link.section)
+        let list = dailyRecommendedSongs
         if let song = list.first(where: { $0.id == link.songId }) { return (song, list) }
         return songs.first { $0.id == link.songId }.map { ($0, [$0] + list) }
     }
 }
 
-/// Keeps what the home screen shows in step with the library, for as long as the app runs.
+/// Keeps what the home screen shows in step with 每日推荐, for as long as the app runs.
 @MainActor
 final class TopShelfPublisher {
-    /// Cards in a row.
-    private static let songLimit = 12
+    /// A look at the picks rather than all 50 of them: three fit on the screen.
+    private static let songLimit = 6
 
-    private struct Row {
-        struct Card {
-            let song: AudioItem
-            let artwork: AuthenticatedURL?
-        }
-
-        let section: TopShelfSection
-        let cards: [Card]
+    private struct Card {
+        let song: AudioItem
+        let artwork: AuthenticatedURL?
     }
 
     private let store: AppStore
@@ -55,8 +41,8 @@ final class TopShelfPublisher {
 
     /// Registers again on each change: `onChange` fires once.
     private func observe() {
-        let (accountId, rows) = withObservationTracking {
-            (store.session?.account.id, currentRows())
+        let (accountId, cards) = withObservationTracking {
+            (store.session?.account.id, currentCards())
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
@@ -66,36 +52,31 @@ final class TopShelfPublisher {
             clear()
         }
         // Nothing yet while the library loads: what was there the last time stays until then.
-        guard !rows.isEmpty else { return }
+        guard !cards.isEmpty else { return }
         publishing = Task { [weak self] in
-            // Loading changes the lists several times over.
+            // Loading changes the list several times over.
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
-            await self?.publish(rows)
+            await self?.publish(cards)
         }
     }
 
-    private func currentRows() -> [Row] {
-        TopShelfSection.allCases.compactMap { section in
-            let songs = Array(store.topShelfSongs(section).lazy.filter { $0.isMissing != true }.prefix(Self.songLimit))
-            guard !songs.isEmpty else { return nil }
-            return Row(section: section, cards: songs.map { Row.Card(song: $0, artwork: store.imageURL(for: $0)) })
-        }
+    private func currentCards() -> [Card] {
+        let songs = Array(store.dailyRecommendedSongs.lazy.filter { $0.isMissing != true }.prefix(Self.songLimit))
+        return songs.map { Card(song: $0, artwork: store.imageURL(for: $0)) }
     }
 
-    private func publish(_ rows: [Row]) async {
-        let artworks = Set(rows.flatMap(\.cards).compactMap(\.artwork))
+    private func publish(_ cards: [Card]) async {
+        let artworks = Set(cards.compactMap(\.artwork))
         var covers: [AuthenticatedURL: String] = [:]
         await withTaskGroup(of: (AuthenticatedURL, String?).self) { group in
             for artwork in artworks { group.addTask { (artwork, await self.cover(artwork)) } }
             for await (artwork, name) in group { covers[artwork] = name }
         }
         guard !Task.isCancelled else { return }
-        let snapshot = TopShelfSnapshot(sections: rows.map { row in
-            TopShelfSnapshot.Section(kind: row.section, songs: row.cards.map { card in
-                let cover = card.artwork.flatMap { covers[$0] } ?? placeholder()
-                return TopShelfSnapshot.Song(id: card.song.id, title: card.song.name, cover: cover)
-            })
+        let snapshot = TopShelfSnapshot(songs: cards.map { card in
+            let cover = card.artwork.flatMap { covers[$0] } ?? placeholder()
+            return TopShelfSnapshot.Song(id: card.song.id, title: card.song.name, cover: cover)
         })
         guard snapshot != storage.load() else { return }
         do {
@@ -160,12 +141,11 @@ final class TopShelfPublisher {
 
     // MARK: Settings
 
-    /// Shown in 设置: signed by whoever installs it, the app may have lost the extension or the folder they share, and
+    /// Shown in 设置. Signed by whoever installs it, the app may have lost the extension or the folder they share, and
     /// the home screen gives no reason for showing the static image.
-    static let status: String = {
+    static let problem: String? = {
         let plugIns = Bundle.main.builtInPlugInsURL.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? []
-        guard plugIns.contains(where: { $0.hasSuffix(".appex") }) else { return "不可用，安装时去掉了扩展" }
-        guard TopShelfStorage.shared != nil else { return "不可用，签名没有 App Group 权限" }
-        return TopShelfSection.allCases.map(\.title).joined(separator: "、")
+        if !plugIns.contains(where: { $0.hasSuffix(".appex") }) { return "主屏幕推荐不可用：安装时去掉了扩展" }
+        return TopShelfStorage.shared == nil ? "主屏幕推荐不可用：签名没有 App Group 权限" : nil
     }()
 }

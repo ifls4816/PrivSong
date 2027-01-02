@@ -41,8 +41,8 @@ The build log and each simulator’s `test-ios-<major>` bundle remain separate d
 `MARKETING_VERSION` (`1.1`) and `CURRENT_PROJECT_VERSION` (`22`) live in `PrivSong.xcodeproj/project.pbxproj`;
 `Info.plist` reads them as `CFBundleShortVersionString` / `CFBundleVersion`.
 
-Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.1 (22)` identifies one build
-on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.1-22`.
+Both fields are kept in step with the Android `versionName` / `versionCode`, so `1.1 (23)` identifies one build
+on either platform. Releases are tagged `v<version>-<build>`, e.g. `v1.1-23`.
 
 ## What's in this version
 
@@ -62,10 +62,10 @@ On Apple TV there are five tabs. 正在播放 is a full-screen player with synce
 progress bar that seeks with the clickpad. 首页 leads to search, songs, albums, artists, playlists, audiobooks,
 favorites and folders through its tiles, with 最近播放 below them. 发现 has the picks of the day, 最近添加 and 最常播放.
 云音乐 signs in with a code to scan and holds the account's three lists. 设置 is the fifth. Hold the clickpad on a
-song for 下一首播放 and 喜欢. With the app in the top row of the home screen, the Top Shelf shows 最近播放, 每日推荐 and
-最近添加; a card plays its song. Playlist editing and CarPlay stay on the iPhone. tvOS may empty the only folder it
-lets an app write to, so the library cache and the saved queue can be gone after a while; audiobook positions are
-kept in the settings as well.
+song for 下一首播放 and 喜欢. With the app in the top row of the home screen, the Top Shelf shows the first six of
+每日推荐; a card plays its song. Playlist editing and CarPlay stay on the iPhone. tvOS may empty the only folder it lets
+an app write to, so the library cache and the saved queue can be gone after a while; audiobook positions are kept in
+the settings as well.
 
 ## Notes
 
@@ -76,7 +76,7 @@ plaintext.
 
 The Top Shelf's songs reach the home screen through an App Group shared with the extension, so the tool that signs the
 Apple TV package has to keep the extension and grant both an App Group. Without either the home screen shows the static
-image and everything else works as before; 设置 → 主屏幕推荐 says which one is missing.
+image and everything else works as before; 设置 says which one is missing.
 
 The extension's target is a plain `app-extension`. One of the older kind, `tv-app-extension`, is gone as soon as tvOS 26
 starts it, and the home screen shows the static image without a word.

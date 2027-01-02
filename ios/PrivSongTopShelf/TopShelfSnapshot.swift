@@ -1,20 +1,7 @@
 import Foundation
 
-/// The rows of the Top Shelf, in the order they show.
-enum TopShelfSection: String, Codable, CaseIterable, Sendable {
-    case recent, daily, added
-
-    var title: String {
-        switch self {
-        case .recent: "最近播放"
-        case .daily: "每日推荐"
-        case .added: "最近添加"
-        }
-    }
-}
-
-/// What the home screen shows above the apps while 私音 has the focus. The app writes it; the Top Shelf extension,
-/// a process of its own that knows neither the library nor the login, only reads it.
+/// What the home screen shows above the apps while 私音 has the focus: the first of 每日推荐. The app writes it; the Top
+/// Shelf extension, a process of its own that knows neither the library nor the login, only reads it.
 struct TopShelfSnapshot: Codable, Equatable, Sendable {
     struct Song: Codable, Equatable, Sendable {
         let id: String
@@ -23,41 +10,31 @@ struct TopShelfSnapshot: Codable, Equatable, Sendable {
         let cover: String
     }
 
-    struct Section: Codable, Equatable, Sendable {
-        let kind: TopShelfSection
-        let songs: [Song]
-    }
+    static let title = "每日推荐"
 
-    let sections: [Section]
+    let songs: [Song]
 
-    fileprivate var covers: Set<String> { Set(sections.flatMap(\.songs).map(\.cover)) }
+    fileprivate var covers: Set<String> { Set(songs.map(\.cover)) }
 }
 
-/// The address a card opens the app with: `privsong://play?from=recent&song=<id>`.
+/// The address a card opens the app with: `privsong://play?song=<id>`.
 struct TopShelfLink: Equatable, Sendable {
-    let section: TopShelfSection
     let songId: String
 
-    init(section: TopShelfSection, songId: String) {
-        self.section = section
-        self.songId = songId
-    }
+    init(songId: String) { self.songId = songId }
 
     init?(_ url: URL) {
         guard url.scheme == "privsong", url.host() == "play",
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              let section = items.first(where: { $0.name == "from" })?.value.flatMap(TopShelfSection.init(rawValue:)),
-              let songId = items.first(where: { $0.name == "song" })?.value, !songId.isEmpty else { return nil }
-        self.init(section: section, songId: songId)
+              let songId = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "song" })?.value, !songId.isEmpty else { return nil }
+        self.init(songId: songId)
     }
 
     var url: URL? {
         var components = URLComponents()
         components.scheme = "privsong"
         components.host = "play"
-        components.queryItems = [
-            URLQueryItem(name: "from", value: section.rawValue), URLQueryItem(name: "song", value: songId)
-        ]
+        components.queryItems = [URLQueryItem(name: "song", value: songId)]
         return components.url
     }
 }

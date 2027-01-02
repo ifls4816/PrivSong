@@ -11,19 +11,16 @@ final class TopShelfTests: XCTestCase {
     }
 
     private func snapshot(_ covers: String...) -> TopShelfSnapshot {
-        TopShelfSnapshot(sections: [TopShelfSnapshot.Section(
-            kind: .recent, songs: covers.map { TopShelfSnapshot.Song(id: "song-\($0)", title: "霓虹", cover: $0) }
-        )])
+        TopShelfSnapshot(songs: covers.map { TopShelfSnapshot.Song(id: "song-\($0)", title: "霓虹", cover: $0) })
     }
 
-    func testLinksKeepTheSongAndItsRow() throws {
+    func testLinksKeepTheSong() throws {
         for id in ["237482993fb1e46d81e9903f8b6db744", "a b&c=d/霓虹+?#%"] {
-            let link = TopShelfLink(section: .daily, songId: id)
+            let link = TopShelfLink(songId: id)
             XCTAssertEqual(TopShelfLink(try XCTUnwrap(link.url)), link)
         }
-        for address in ["privsong://play", "privsong://play?from=recent", "privsong://play?from=recent&song=",
-                        "privsong://play?from=elsewhere&song=1", "privsong://other?from=recent&song=1",
-                        "https://play?from=recent&song=1"] {
+        for address in ["privsong://play", "privsong://play?song=", "privsong://play?name=1", "privsong://other?song=1",
+                        "https://play?song=1"] {
             XCTAssertNil(TopShelfLink(try XCTUnwrap(URL(string: address))), address)
         }
     }

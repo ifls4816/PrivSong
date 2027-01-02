@@ -60,13 +60,25 @@ final class TVEndToEndTests: XCTestCase {
         keep("search")
 
         open("设置")
-        // The list makes its rows as they come into view.
-        press(.down, until: { self.element(containing: "最近播放、每日推荐").exists }, most: 20)
-        keep("settings")
-        press(.down, until: { self.element(containing: "断开连接").exists }, most: 20)
-        for _ in 0..<12 { remote.press(.down) }
-        Thread.sleep(forTimeInterval: 1)
-        keep("settings-end")
+        XCTAssertTrue(element(containing: "断开连接").waitForExistence(timeout: 15))
+        XCTAssertFalse(element(containing: "主屏幕推荐不可用").exists, "The app and its extension share a folder")
+        // Down through the rows, past the quality's choices, to the last.
+        let steps: [(name: String, moves: Int)] = [("settings-refresh", 1), ("settings-quality", 2), ("settings-sign-out", 4)]
+        for step in steps {
+            for _ in 0..<step.moves {
+                remote.press(.down)
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            Thread.sleep(forTimeInterval: 1)
+            keep(step.name)
+            guard step.name == "settings-quality" else { continue }
+            remote.press(.select)
+            XCTAssertTrue(element(containing: "192 kbps").waitForExistence(timeout: 10), "The choices show")
+            Thread.sleep(forTimeInterval: 1)
+            keep("settings-quality-choices")
+            remote.press(.menu)
+            Thread.sleep(forTimeInterval: 1.5)
+        }
     }
 
     /// Everything on the player page, with the pauses it takes to see it move: the recording of this
@@ -179,7 +191,7 @@ final class TVEndToEndTests: XCTestCase {
         try launch("fnos")
         signIn()
         // Hiss, whose ID is made from its name in tests/media-server/lib/catalog.mjs.
-        let card = try XCTUnwrap(URL(string: "privsong://play?from=added&song=237482993fb1e46d81e9903f8b6db744"))
+        let card = try XCTUnwrap(URL(string: "privsong://play?song=237482993fb1e46d81e9903f8b6db744"))
         // With a kind set the app starts signed out.
         app.launchEnvironment["PRIVSONG_TEST_KIND"] = nil
         app.open(card)

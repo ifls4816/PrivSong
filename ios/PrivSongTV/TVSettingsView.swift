@@ -1,59 +1,24 @@
 import SwiftUI
 
+/// What can be set on the right, and on the left the app with a word on the setting that has the focus, as in the
+/// system's own settings. Only what does something when pressed takes the focus.
 struct TVSettingsView: View {
+    private enum Setting: Hashable {
+        case refresh, localQuality, remoteQuality, vipSource, neteaseSignOut, cache, signOut
+    }
+
     @Environment(AppStore.self) private var store
+    @FocusState private var focused: Setting?
     @State private var confirmsSignOut = false
     @State private var confirmsClearing = false
     @State private var confirmsNeteaseSignOut = false
     @State private var cacheBytes: Int64?
 
     var body: some View {
-        @Bindable var store = store
-        List {
-            Section("连接信息") {
-                row("类型", store.session?.kind.title ?? "")
-                row("服务器", store.session?.serverURL.absoluteString ?? "")
-                row("用户", store.session?.username ?? "")
-                row("资料库", store.libraryStatus)
-                Button(store.isLoading ? "正在刷新资料库…" : "刷新资料库") { Task { await store.refreshLibrary() } }
-                    .disabled(store.isLoading)
-            }
-            Section {
-                Picker("局域网音质", selection: $store.localNetworkOnlineQuality) { qualities }
-                Picker("外网音质", selection: $store.wifiOnlineQuality) { qualities }
-            } header: {
-                Text("播放音质")
-            } footer: {
-                Text("服务器在家里的网络上时按局域网音质播放，否则按外网音质。本机不能解码的格式由服务器转码。")
-            }
-            Section("云音乐") {
-                if store.netease.isSignedIn {
-                    row("账号", store.netease.profile?.nickname ?? "云音乐用户")
-                    Toggle("VIP 歌曲用资料库音源", isOn: Bindable(store.netease).playsVIPLikesFromLibrary)
-                    Button("退出云音乐", role: .destructive) { confirmsNeteaseSignOut = true }
-                } else {
-                    row("账号", "未登录，在「云音乐」页扫码登录")
-                }
-            }
-            Section("存储空间") {
-                Button { confirmsClearing = true } label: {
-                    LabeledContent("清理缓存", value: cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
-                }
-                .disabled(cacheBytes == nil || cacheBytes == 0)
-            }
-            Section {
-                row("主屏幕推荐", TopShelfPublisher.status)
-            } footer: {
-                Text("把私音放在主屏幕最上面一排，选中它时上方会显示这些歌曲。")
-            }
-            Section {
-                Button("断开连接", role: .destructive) { confirmsSignOut = true }
-            } footer: {
-                Text("私音 Apple TV \(Self.version)")
-            }
+        HStack(spacing: 80) {
+            about.frame(width: 680)
+            settings
         }
-        // In a row of its own each, with its name; the default lines the choices up without one.
-        .pickerStyle(.navigationLink)
         .task { await updateCache(clear: false) }
         .confirmationDialog("清理缓存？", isPresented: $confirmsClearing, titleVisibility: .visible) {
             Button("清理缓存", role: .destructive) { Task { await updateCache(clear: true) } }
@@ -72,13 +37,97 @@ struct TVSettingsView: View {
         }
     }
 
-    private var qualities: some View {
-        ForEach(OnlinePlaybackQuality.allCases) { Text($0.displayTitle).tag($0) }
+    // MARK: The app
+
+    private var about: some View {
+        VStack(spacing: 32) {
+            Spacer(minLength: 0)
+            TVAppBadge()
+            VStack(spacing: 6) {
+                Text([store.session?.kind.title, store.session?.username].compactMap(\.self).joined(separator: " · "))
+                Text(store.session?.serverURL.absoluteString ?? "").lineLimit(1).truncationMode(.middle)
+                Text(store.libraryStatus)
+                if let problem = TopShelfPublisher.problem { Text(problem) }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            // As tall for every setting, so that nothing above it moves with the focus.
+            Text(explanation)
+                .font(.callout)
+                .frame(maxWidth: .infinity, minHeight: 160, alignment: .top)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.2), value: focused)
+            Spacer(minLength: 0)
+            Text("版本 \(Self.version)").font(.caption2).foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
     }
 
-    /// Focusable, so the list scrolls to it.
-    private func row(_ title: String, _ value: String) -> some View {
-        LabeledContent(title, value: value).focusable()
+    private var explanation: String {
+        switch focused {
+        case .refresh: "从服务器重新读取歌曲、专辑、歌单和有声书。"
+        case .localQuality: "服务器在家里的网络上时按此音质播放。本机不能解码的格式由服务器转码。"
+        case .remoteQuality: "从外面连接服务器时按此音质播放。本机不能解码的格式由服务器转码。"
+        case .vipSource: "需要会员的歌曲，资料库里有同一首时播放资料库里的文件。"
+        case .neteaseSignOut: "删除本机保存的云音乐登录信息。"
+        case .cache: "删除封面和资料库缓存，需要时会重新下载。播放队列、历史记录和有声书进度会保留。"
+        case .signOut: "停止播放，并清除此账号在本机的队列、播放记录和缓存。"
+        case nil: ""
+        }
+    }
+
+    // MARK: The settings
+
+    private var settings: some View {
+        @Bindable var store = store
+        return List {
+            Section {
+                // Stays enabled while it runs: a row that is disabled loses the focus.
+                Button(store.isLoading ? "正在刷新资料库…" : "刷新资料库") { Task { await store.refreshLibrary() } }
+                    .focused($focused, equals: .refresh)
+                Button { confirmsClearing = true } label: {
+                    LabeledContent("清理缓存", value: cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                }
+                .focused($focused, equals: .cache)
+            } header: {
+                header("资料库")
+            }
+            Section {
+                Picker("局域网音质", selection: $store.localNetworkOnlineQuality) { qualities }
+                    .focused($focused, equals: .localQuality)
+                Picker("外网音质", selection: $store.wifiOnlineQuality) { qualities }
+                    .focused($focused, equals: .remoteQuality)
+            } header: {
+                header("播放音质")
+            }
+            if store.netease.isSignedIn {
+                Section {
+                    Toggle("VIP 歌曲用资料库音源", isOn: Bindable(store.netease).playsVIPLikesFromLibrary)
+                        .focused($focused, equals: .vipSource)
+                    Button(role: .destructive) { confirmsNeteaseSignOut = true } label: { TVDestructiveLabel(title: "退出云音乐") }
+                        .focused($focused, equals: .neteaseSignOut)
+                } header: {
+                    header(["云音乐", store.netease.profile?.nickname].compactMap(\.self).joined(separator: " · "))
+                }
+            }
+            Section {
+                Button(role: .destructive) { confirmsSignOut = true } label: { TVDestructiveLabel(title: "断开连接") }
+                    .focused($focused, equals: .signOut)
+            } header: {
+                header("服务器")
+            }
+        }
+        // In a row of its own each, with its name; the default lines the choices up without one.
+        .pickerStyle(.navigationLink)
+    }
+
+    /// Smaller than the rows it stands over, where the list's own is larger.
+    private func header(_ title: String) -> some View {
+        Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+    }
+
+    private var qualities: some View {
+        ForEach(OnlinePlaybackQuality.allCases) { Text($0.displayTitle).tag($0) }
     }
 
     private func updateCache(clear: Bool) async {
@@ -96,6 +145,29 @@ struct TVSettingsView: View {
     }
 }
 
+/// A destructive row's title. The list gives a row with the focus a white ground, on which the system's red for dark
+/// screens is a faint pink.
+private struct TVDestructiveLabel: View {
+    @Environment(\.isFocused) private var isFocused
+    let title: String
+
+    var body: some View {
+        Text(title).foregroundStyle(isFocused ? Color(uiColor: .musicRed.resolvedColor(with: .init(userInterfaceStyle: .light))) : .musicRed)
+    }
+}
+
+/// The app's mark over its name.
+private struct TVAppBadge: View {
+    var body: some View {
+        VStack(spacing: 28) {
+            Image(systemName: "music.note.house.fill")
+                .font(.system(size: 150))
+                .foregroundStyle(LinearGradient(colors: [.musicRed, ThemeRed.coral], startPoint: .topLeading, endPoint: .bottomTrailing))
+            Text("私音").font(.largeTitle.bold())
+        }
+    }
+}
+
 struct TVSignInView: View {
     @Environment(AppStore.self) private var store
     @State private var kind = ServerKind.fnos
@@ -108,10 +180,7 @@ struct TVSignInView: View {
     var body: some View {
         HStack(spacing: 120) {
             VStack(spacing: 28) {
-                Image(systemName: "music.note.house.fill")
-                    .font(.system(size: 150))
-                    .foregroundStyle(LinearGradient(colors: [.musicRed, ThemeRed.coral], startPoint: .topLeading, endPoint: .bottomTrailing))
-                Text("私音").font(.largeTitle.bold())
+                TVAppBadge()
                 Text("连接自己的音乐服务器，在电视上听整个资料库。")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
