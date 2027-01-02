@@ -38,9 +38,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Intel runners are free when the arm64 ones are out of capacity.
-          - ios: 26
-            runner: macos-26-intel
           - ios: 27
             runner: xcode-27
 
@@ -106,8 +103,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - tvos: 26
-            runner: macos-26-intel
           - tvos: 27
             runner: xcode-27
 
